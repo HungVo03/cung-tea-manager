@@ -1,5 +1,19 @@
 # Bàn giao Cưng Tea Manager
 
+## Trạng thái hiện tại — 05/12/2026
+
+- Repository: https://github.com/HungVo03/cung-tea-manager. Checkout Windows: `C:\Users\HUNG VO\Documents\Codex\2026-12-04\ti-p-t-c-ph-t\work\cung-tea-manager-v2`. Đọc `AGENTS.md`, `README.md`, `docs/DEPLOYMENT.md`, `docs/TASKS.md` và code thực tế trước khi sửa. Mỗi nhiệm vụ cần Task ID, người phụ trách và phạm vi file.
+- Nhánh cục bộ `codex/sheets-test-pilot` dựa trên `codex/cung-tea-v2` tại `c7cd165`; kết quả thử và sửa lệnh Node 24 ở `8396433`, tài liệu này nằm ở commit tiếp theo. Nhánh pilot **chưa được push**; agent ở môi trường khác clone GitHub sẽ không có các commit cục bộ. Kiểm tra `git status -sb`, `git log` và remote trước khi tiếp tục.
+- Các mục dưới đây là lịch sử theo từng giai đoạn. Khi có khác biệt, dùng mục cập nhật T16/T23 cuối tài liệu và xác minh lại tài nguyên thực tế. Sheet tiến độ riêng: https://docs.google.com/spreadsheets/d/1KuXOHI_IKefyN5k9SwI_XuYphohI4bbjQ0FohKZ3Veo/edit ; không dùng làm database.
+- Chạy demo: Node 24, pnpm 11.25.0, `corepack pnpm install --frozen-lockfile`, `corepack pnpm dev`, mở `http://localhost:3000`. Demo độc lập Google/Firebase và lưu `.data/demo.json`; biến và secrets xem `.env.example`. Không ghi khóa, token, mật khẩu vào Git, chat, log hay sheet.
+- Database thử nghiệm: https://docs.google.com/spreadsheets/d/1ZSz-nFXmxFrAgfiL7eHHhYZaugFIxNiUE9KnPQ_5tTQ/edit ; project `cung-tea-manager-test`, 23 bảng, hiện có dữ liệu và UID hư cấu từ pilot. Không xóa hay ghi đè dữ liệu khi chưa kiểm tra; bootstrap sẽ dừng nếu bảng cấu hình đã có dữ liệu. Khóa nằm ngoài Git trong `work\private-cung-tea` cùng cấp checkout, quyền Windows giới hạn; môi trường khác cần cấu hình secrets an toàn riêng.
+- Điểm vào: `packages/contracts/src` (schema/API contracts), `apps/api/src/api.ts` và `services.ts` (API/nghiệp vụ), `infrastructure/google.ts` (Sheets), `repository.ts` (coordinator), `worker.ts` (Cloudflare Worker/Durable Object), `scripts/sheets.ts` và `scripts/bootstrap.ts`. Không thay đổi hợp đồng API hoặc làm demo phụ thuộc dịch vụ thật khi không cần thiết.
+- Sheets thật đã được API Hono đọc/ghi với định danh giả và coordinator cục bộ: idempotency, xung đột version, tranh suất cuối và tạo lại coordinator đạt. Không suy diễn thành kiểm thử Firebase hoặc Durable Object thật. Firebase Auth, Cloudflare DO thật, FCM, Drive backup, Cron, pending và quota còn phải xác minh. Không triển khai công khai hoặc bật dịch vụ trả phí.
+- Tại `8396433`: lint, typecheck, build, 17/17 test và 8/8 E2E đạt. Trước đó một E2E lỗi chờ toast nhưng đạt ở lần chạy lại. Harness `.data/sheets-pilot.ts` chỉ có cục bộ, bị Git bỏ qua và yêu cầu database trống; không chạy lại trên sheet đang có dữ liệu. Trên Windows, checkout CRLF từng khiến lint thất bại: giữ LF.
+- Bước kế: T17/T23 thiết lập Firebase thử và UID thật; kiểm thử Worker/DO, xác thực vai trò và nhân viên bị khóa; tiếp tục FCM/Drive/Cron nếu có cấu hình. T16 theo dõi pending/quota; T22/T24 cập nhật bàn giao, tiến độ và hợp đồng. Cần cách chia sẻ nhánh pilot để agent khác truy cập; không giả định GitHub có commit `8396433`.
+
+## Lịch sử bàn giao ban đầu
+
 - Task ID T01–T22. AI phụ trách Codex Cloud. Xem trạng thái từng mục trong TASKS.md.
 - Nhánh `codex/cung-tea-v2`. Commit triển khai và kiểm thử `efb4179`. Bản bàn giao gồm thêm commit cập nhật tài liệu này.
 - Phạm vi gồm toàn bộ monorepo, API và demo, giao diện, contract 23 bảng, công cụ tích hợp và CI.

@@ -4,6 +4,7 @@
       "**",
       "!**/dist",
       "!**/.data",
+      "!**/.ecc",
       "!**/pnpm-lock.yaml",
       "!**/playwright-report",
       "!**/test-results",
