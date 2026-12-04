@@ -1,0 +1,189 @@
+/// <reference types="@cloudflare/workers-types" />
+import { DurableObject } from 'cloudflare:workers'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { createApi } from './api.ts'
+import { vietnamDay } from './domain.ts'
+import { GoogleClient, SheetsStore, type GoogleConfig } from './infrastructure/google.ts'
+import { coordinated, type Repository } from './repository.ts'
+import { seed } from './seed.ts'
+import { runJobs } from './services.ts'
+import type { Tables } from '../../../packages/contracts/src/index.ts'
+
+type Env = Partial<GoogleConfig> & {
+  MODE: 'demo' | 'production'
+  FIREBASE_PROJECT_ID?: string
+  FIREBASE_API_KEY?: string
+  FIREBASE_APP_ID?: string
+  FIREBASE_MESSAGING_SENDER_ID?: string
+  FIREBASE_VAPID_KEY?: string
+  ASSETS: Fetcher
+  TEA_STORE: DurableObjectNamespace
+}
+const jwks = createRemoteJWKSet(
+  new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
+)
+const fail = () =>
+  Response.json(
+    {
+      error: {
+        code: 'CONFIG',
+        message: 'Môi trường chính thức chưa đủ cấu hình Google Sheets hoặc Firebase.',
+      },
+    },
+    { status: 503, headers: { 'Cache-Control': 'no-store' } },
+  )
+export class TeaStore extends DurableObject<Env> {
+  private repository?: Repository
+  private google?: GoogleClient
+  private handler?: ReturnType<typeof createApi>
+  private pushQueue = Promise.resolve()
+  constructor(
+    private state: DurableObjectState,
+    private config: Env,
+  ) {
+    super(state, config)
+    if (config.MODE === 'demo') {
+      this.repository = coordinated(
+        async () => (await state.storage.get<Tables>('demo')) ?? seed(),
+        async (db) => {
+          await state.storage.put('demo', db)
+        },
+      )
+      this.handler = createApi({ repository: this.repository, mode: 'demo' })
+    } else if (
+      config.MODE === 'production' &&
+      config.SHEETS_ID &&
+      config.GOOGLE_CLIENT_EMAIL &&
+      config.GOOGLE_PRIVATE_KEY &&
+      config.FIREBASE_API_KEY &&
+      config.FIREBASE_PROJECT_ID
+    ) {
+      const {
+        SHEETS_ID,
+        GOOGLE_CLIENT_EMAIL,
+        GOOGLE_PRIVATE_KEY,
+        DRIVE_FOLDER_ID,
+        FIREBASE_PROJECT_ID,
+        FIREBASE_API_KEY,
+      } = config
+      this.google = new GoogleClient({ SHEETS_ID, GOOGLE_CLIENT_EMAIL, GOOGLE_PRIVATE_KEY, DRIVE_FOLDER_ID })
+      const sheets = new SheetsStore(this.google, {
+        get: () => state.storage.get('pending'),
+        put: (v) => state.storage.put('pending', v),
+        clear: async () => {
+          await state.storage.delete('pending')
+        },
+      })
+      this.repository = coordinated(
+        () => sheets.load(),
+        (db, before) => sheets.save(db, before),
+      )
+      this.handler = createApi({
+        repository: this.repository,
+        mode: 'production',
+        identity: {
+          apiKey: FIREBASE_API_KEY,
+          push:
+            config.FIREBASE_APP_ID && config.FIREBASE_MESSAGING_SENDER_ID && config.FIREBASE_VAPID_KEY
+              ? {
+                  apiKey: FIREBASE_API_KEY,
+                  projectId: FIREBASE_PROJECT_ID,
+                  appId: config.FIREBASE_APP_ID,
+                  messagingSenderId: config.FIREBASE_MESSAGING_SENDER_ID,
+                  vapidKey: config.FIREBASE_VAPID_KEY,
+                }
+              : undefined,
+        },
+        verify: async (token) => {
+          const { payload } = await jwtVerify(token, jwks, {
+            issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
+            audience: FIREBASE_PROJECT_ID,
+            algorithms: ['RS256'],
+            requiredClaims: ['sub', 'iat', 'exp', 'auth_time'],
+          })
+          if (
+            !payload.sub ||
+            payload.sub.length > 128 ||
+            typeof payload.auth_time !== 'number' ||
+            payload.auth_time > Math.floor(Date.now() / 1000) + 5
+          )
+            throw new Error('Invalid token')
+          return payload.sub
+        },
+        afterWrite: () => this.queuePush(),
+      })
+    }
+  }
+  private queuePush() {
+    if (!this.google || !this.repository || !this.config.FIREBASE_PROJECT_ID) return
+    const google = this.google,
+      repo = this.repository,
+      project = this.config.FIREBASE_PROJECT_ID
+    this.pushQueue = this.pushQueue
+      .then(async () => {
+        const jobs = await repo.run(false, (db) =>
+          db.Notifications.filter((x) => !x.read && Date.now() - Date.parse(x.createdAt) < 86400000).flatMap(
+            (item) =>
+              db.Devices.filter(
+                (d) =>
+                  d.employeeId === item.employeeId &&
+                  d.active &&
+                  db.Employees.some((e) => e.id === d.employeeId && e.active),
+              ).map((device) => ({ item, device })),
+          ),
+        )
+        const checked = (await this.state.storage.get<Record<string, number>>('push-markers')) ?? {}
+        for (const key of Object.keys(checked)) if (Date.now() - checked[key] > 86400000) delete checked[key]
+        for (const { item, device } of jobs
+          .filter((x) => !checked[`${x.item.id}_${x.device.id}`])
+          .slice(0, 15)) {
+          try {
+            const status = await google.push(project, device.token, item)
+            if (status === 200 || status === 404 || status === 410)
+              checked[`${item.id}_${device.id}`] = Date.now()
+          } catch {
+            /* Cron retries delivery for recent notifications. */
+          }
+        }
+        await this.state.storage.put('push-markers', checked)
+      })
+      .catch(() => undefined)
+    this.state.waitUntil(this.pushQueue)
+  }
+  async fetch(request: Request) {
+    const url = new URL(request.url)
+    if (url.pathname === '/_cron' && request.method === 'POST') {
+      if (!this.repository) return fail()
+      const now = new Date()
+      await this.repository.run(true, (db) => runJobs(db, now))
+      this.queuePush()
+      if (this.google && this.config.DRIVE_FOLDER_ID) {
+        const slot = vietnamDay(now)
+        const previous = await this.state.storage.get<string>('backup-day')
+        if (previous !== slot) {
+          const db = await this.repository.run(false, (db) => structuredClone(db))
+          await this.google.backup(db, slot)
+          await this.state.storage.put('backup-day', slot)
+        }
+      }
+      return new Response(null, { status: 204 })
+    }
+    return this.handler ? this.handler.fetch(request) : fail()
+  }
+}
+export default {
+  fetch(request: Request, env: Env) {
+    const path = new URL(request.url).pathname
+    if (!path.startsWith('/api/')) return env.ASSETS.fetch(request)
+    return env.TEA_STORE.get(env.TEA_STORE.idFromName('cung-tea')).fetch(request)
+  },
+  scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(
+      env.TEA_STORE.get(env.TEA_STORE.idFromName('cung-tea'))
+        .fetch('https://internal/_cron', { method: 'POST' })
+        .then((r) => {
+          if (!r.ok) throw new Error('Scheduled job did not complete')
+        }),
+    )
+  },
+}

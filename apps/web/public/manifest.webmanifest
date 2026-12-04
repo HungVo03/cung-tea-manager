@@ -1,0 +1,16 @@
+{
+  "name": "Cưng Tea Manager",
+  "short_name": "Cưng Tea",
+  "description": "Quản lý vận hành Cưng Tea",
+  "lang": "vi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#24513F",
+  "background_color": "#F8F6F0",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" },
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

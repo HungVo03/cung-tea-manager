@@ -1,0 +1,92 @@
+import { expect, test } from '@playwright/test'
+
+test.beforeEach(async ({ request }) => {
+  const response = await request.post('/api/v1/demo-reset', {
+    headers: { Authorization: 'Bearer demo-owner' },
+    data: {},
+  })
+  expect(response.ok()).toBeTruthy()
+})
+test('nhân viên đổi vai trò, đăng ký ca, chấm công và gửi báo cáo', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Hôm nay', exact: true })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link')).toHaveCount(4)
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Ca làm' })
+    .click()
+  const start = page
+    .locator('.shift-card')
+    .filter({ has: page.getByRole('button', { name: 'Đăng ký ca', exact: true }) })
+    .first()
+  await start.getByRole('button', { name: 'Đăng ký ca', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('Đã lưu')
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Hôm nay' })
+    .click()
+  await page.getByRole('button', { name: 'Chấm công vào' }).click()
+  await expect(page.getByRole('button', { name: 'Chấm công ra', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Chấm công ra', exact: true }).click()
+  await page.getByRole('button', { name: 'Xác nhận chấm công ra' }).click()
+  await expect(page.getByText('Đã kết thúc', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Gửi báo cáo nguyên liệu', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Gửi báo cáo', exact: true }).click()
+  await expect(page.getByText('Ca này đã gửi báo cáo nguyên liệu.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Ca này đã gửi báo cáo nguyên liệu.')).toBeVisible()
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Công việc' })
+    .click()
+  await page.getByRole('button', { name: 'Báo cáo nguyên liệu', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Báo cáo nguyên liệu' })).toBeVisible()
+  await expect(page.getByText('Trân châu đen')).toBeVisible()
+})
+test('quản lý duyệt giờ công rồi xác nhận kỳ lương', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Ca làm' })
+    .click()
+  await page.getByRole('button', { name: 'Yêu cầu điều chỉnh', exact: true }).click()
+  for (const count of [1, 2, 3]) {
+    const approve = page.getByRole('button', { name: 'Phê duyệt', exact: true }).first()
+    await approve.click()
+    await expect(page.getByText('Đã duyệt', { exact: true })).toHaveCount(count)
+  }
+  await page.getByRole('button', { name: 'Tiền lương', exact: true }).click()
+  await page.getByRole('button', { name: 'Xác nhận kỳ lương', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận', exact: true }).click()
+  await expect(page.getByText('Đã xác nhận', { exact: true })).toBeVisible()
+})
+test('nhân viên không truy cập báo cáo quản lý qua API', async ({ request }) => {
+  expect(
+    (
+      await request.get('/api/v1/dashboard', { headers: { Authorization: 'Bearer demo-employee-1' } })
+    ).status(),
+  ).toBe(403)
+  expect(
+    (
+      await request.get('/api/v1/exports/backup', { headers: { Authorization: 'Bearer demo-manager' } })
+    ).status(),
+  ).toBe(403)
+})
+for (const width of [360, 390, 768, 1024, 1440]) {
+  test(`giao diện responsive ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Tổng quan', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Hoạt động cửa hàng' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await expect(
+      page.getByRole('navigation', { name: width < 850 ? 'Điều hướng trên điện thoại' : 'Điều hướng chính' }),
+    ).toBeVisible()
+  })
+}

@@ -1,0 +1,41 @@
+# Kiến trúc
+
+React/Vite → Hono /api/v1 → services/domain → Repository → lưu trữ. Query Client dùng một snapshot theo vai trò và cập nhật cache sau mutation. Các endpoint theo tài nguyên hỗ trợ phân trang. Trạng thái nội bộ dùng UTC ISO 8601. Ngày nghiệp vụ dùng YYYY-MM-DD theo Asia/Ho_Chi_Minh. Tiền VND là số nguyên.
+
+Demo Vite dùng tệp JSON ghi nguyên tử bằng rename. Demo Worker dùng Durable Object Storage. Production phối hợp mọi đọc/ghi trong một Durable Object và chỉ lưu nghiệp vụ chính thức tại Google Sheets. File tracking tiến độ là tài liệu riêng.
+
+## Schema
+
+Trường chính xác, kiểu dữ liệu, nullable và validation nằm trong packages/contracts/src/index.ts. Mỗi bảng có id, version, createdAt, updatedAt. Các khóa ngoại dưới đây đều là ID ổn định.
+
+| Bảng               | Trường nghiệp vụ và quan hệ                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------- |
+| Employees          | name, email, phone, role, active, uid Firebase tùy chọn                                                 |
+| Roles              | code OWNER/MANAGER/EMPLOYEE, name                                                                       |
+| Permissions        | role và key quyền, enabled                                                                              |
+| Devices            | employeeId, label, token FCM, active                                                                    |
+| ShiftTemplates     | name, start/end, capacity, active                                                                       |
+| Shifts             | templateId, name, date, startsAt/endsAt, opensAt/closesAt, capacity                                     |
+| ShiftRegistrations | shiftId, employeeId, CONFIRMED/WAITING/CANCELLED                                                        |
+| Attendance         | shiftId, employeeId, inAt/outAt, breakMinutes, minutes, late, early                                     |
+| AttendanceRequests | attendanceId, employeeId, đề nghị inAt/outAt, breakMinutes, reason, status, reviewedBy                  |
+| SalaryRates        | employeeId, effective, hourly                                                                           |
+| PayrollPeriods     | name, from/to, ESTIMATED/CONFIRMED/PAID                                                                 |
+| PayrollDetails     | periodId, employeeId, attendanceId, date, minutes, hourly, basePay, allowance, bonus, adjustment, total |
+| ChecklistTemplates | templateId, name, active                                                                                |
+| ChecklistItems     | checklistId, name, active                                                                               |
+| ChecklistResults   | shiftId, itemId, employeeId, DONE/ISSUE, note                                                           |
+| Ingredients        | name, group, unit, minimum, active                                                                      |
+| StockReports       | shiftId, employeeId, date                                                                               |
+| StockReportDetails | reportId, ingredientId, quantity, good, note, ENOUGH/LOW/OUT/BAD                                        |
+| Notifications      | employeeId, title, body, page, read                                                                     |
+| Settings           | name, address, ngưỡng muộn, ngày mở đăng ký, nhắc giờ ra, lịch tự động, GPS, mạng IPv4                  |
+| AuditLogs          | employeeId, action, subject, detail                                                                     |
+| Operations         | employeeId, action, SHA-256 request, result, mã xác nhận batch                                          |
+| ScheduledJobs      | key, slot, DONE/FAILED                                                                                  |
+
+## Nhất quán
+
+Queue chạy tuần tự trong một Durable Object. Trước khi ghi, API xác nhận phân quyền, phiên bản và điều kiện nghiệp vụ. Google Sheets nhận cập nhật nhiều bảng trong một batch có marker commit trong Operations. Khi mất kết nối, adapter đọc lại marker và giữ khóa ghi nếu kết quả còn bất định. Retry với backoff áp dụng cho lượt đọc và phản hồi quota ghi rõ ràng. Thiết kế giả định chỉ Worker và script khởi tạo được ghi vào spreadsheet.
+
+Thao tác ghi từ UI có Idempotency-Key. Key gắn với actor, đích và hash nội dung. Máy khách dùng lại key khi kết nối lỗi ngay trong lượt gửi. Đăng ký trùng, chấm công trùng, checklist chung và báo cáo ca được chặn bởi nghiệp vụ. Các quản lý đọc, sửa và xét duyệt trong phạm vi quyền được cấp.
