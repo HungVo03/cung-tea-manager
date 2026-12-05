@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -36,6 +36,7 @@ import {
   randomId,
   refreshFirebaseToken,
   roleLabels,
+  setUnauthorizedHandler,
   time,
 } from './lib/client'
 import type { PushConfig } from './lib/push'
@@ -91,30 +92,34 @@ function App() {
   const [signing, setSigning] = useState(false)
   const [loginError, setLoginError] = useState('')
   const active = session ?? (config.data?.mode === 'demo' && session !== '' ? 'demo-owner' : '')
-  const refreshSession = (() => {
-    let pending: Promise<string | null> | null = null
-    return () => {
-      if (pending) return pending
-      const apiKey = config.data?.mode === 'production' ? config.data.identity?.apiKey : undefined
-      const refreshToken = sessionStorage.getItem('cung-tea-refresh')
-      if (!apiKey || !refreshToken) return Promise.resolve(null)
-      pending = refreshFirebaseToken(apiKey, refreshToken)
-        .then((next) => {
-          sessionStorage.setItem('cung-tea-session', next.idToken)
-          sessionStorage.setItem('cung-tea-refresh', next.refreshToken)
-          setSession(next.idToken)
-          return next.idToken
-        })
-        .catch(() => {
-          logout()
-          return null
-        })
-        .finally(() => {
-          pending = null
-        })
-      return pending
-    }
-  })()
+  const refreshPending = useRef<Promise<string | null> | null>(null)
+  const refreshSession = () => {
+    if (refreshPending.current) return refreshPending.current
+    const apiKey = config.data?.mode === 'production' ? config.data.identity?.apiKey : undefined
+    const refreshToken = sessionStorage.getItem('cung-tea-refresh')
+    if (!apiKey || !refreshToken) return Promise.resolve(null)
+    refreshPending.current = refreshFirebaseToken(apiKey, refreshToken)
+      .then((next) => {
+        sessionStorage.setItem('cung-tea-session', next.idToken)
+        sessionStorage.setItem('cung-tea-refresh', next.refreshToken)
+        setSession(next.idToken)
+        return next.idToken
+      })
+      .catch(() => {
+        logout()
+        return null
+      })
+      .finally(() => {
+        refreshPending.current = null
+      })
+    return refreshPending.current
+  }
+  const refreshSessionRef = useRef(refreshSession)
+  refreshSessionRef.current = refreshSession
+  useEffect(() => {
+    setUnauthorizedHandler(() => refreshSessionRef.current())
+    return () => setUnauthorizedHandler(null)
+  }, [])
   const info = useQuery({
     queryKey: ['workspace', active],
     queryFn: () => api<Workspace>('workspace', active, undefined, refreshSession),
