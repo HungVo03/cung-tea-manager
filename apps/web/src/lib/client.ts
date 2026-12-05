@@ -84,7 +84,7 @@ export function setUnauthorizedHandler(handler: (() => Promise<string | null>) |
 export async function api<T>(
   path: string,
   token?: string,
-  options?: { method: 'POST' | 'PATCH'; body: unknown; key?: string },
+  options?: { method: 'POST' | 'PATCH' | 'DELETE'; body: unknown; key?: string },
   refresh?: () => Promise<string | null>,
 ): Promise<T> {
   const key = options ? (options.key ?? randomId()) : undefined

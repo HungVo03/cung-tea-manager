@@ -1,5 +1,46 @@
 # Bàn giao Cưng Tea Manager
 
+## T26-UI-3 — Tự động lặp lịch tuần cuốn chiếu & Quản lý sửa/xóa nội dung từng ca, 05/12/2026
+
+- Phụ trách: Antigravity; nhánh `antigravity/t26-spec-completion` (chưa push), tiếp nối từ `b0b4062`.
+- Phạm vi: `packages/contracts/src/index.ts`, `apps/api/src/{services,openapi}.ts`, `apps/api/src/infrastructure/google.ts`, `apps/web/src/features/operations.tsx`, `apps/web/src/style.css`, `tests/{business.test,website.spec}.ts`.
+- Đã triển khai:
+  - **Tự động lặp lịch tuần cuốn chiếu từ `Mẫu ca`**: nâng cấp `runJobs()` tự động bổ sung các ngày còn thiếu cho 21 ngày tới (`auto-day` theo từng ngày, không phụ thuộc thứ Hai, không ghi đè ca đã sửa); tạo/cập nhật `Mẫu ca` có `autoRepeat` tự sinh sẵn 14 ngày tới; tab `Mẫu ca` hiển thị rõ lịch lặp (`Hằng ngày` / `T2..CN`) và badge `Lặp hàng tuần` / `Thủ công`.
+  - **Quản lý sửa nội dung ca & xóa ca đơn lẻ**: mở rộng `PATCH /api/v1/shifts/:id` và hộp thoại `Sửa ca làm` cho phép chỉnh `Tên ca`, `Giờ bắt đầu`, `Giờ kết thúc`, `Số người`, và `Ghi chú nội dung ca` (hiển thị ngay trên thẻ ca `.shift-note`, đồng bộ cột `note` vào `ShiftSchedule` trên Google Sheets); bổ sung `DELETE /api/v1/shifts/:id` (kiểm tra quyền `shifts.edit`, `version`, chặn xóa nếu đã chấm công, hủy đăng ký & thông báo nhân viên, đánh dấu `auto-day` để không tự sinh lại ca ngày nghỉ).
+- Kiểm thử sau chỉnh sửa cuối: `pnpm lint` (71 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck` (0 lỗi), `pnpm test` (**87/87** Vitest trên 7 tệp), `pnpm build` (đạt), `pnpm test:e2e` (**26/26** Playwright trên Chrome local), `git diff --check` đạt.
+
+## T28 — Tích hợp công việc các agent, 05/12/2026
+
+- Phụ trách: Codex; thư mục làm việc chính `E:\cungteamanager`, nhánh `codex/t28-integrate-agents` (chưa push); cơ sở `b0b4062` chứa lịch sử T20–T26.
+- Giữ các thay đổi T26 chưa commit của Antigravity, đồng thời nhập T27: yêu cầu chọn tài khoản demo khi chưa có phiên, kiểm thử đăng nhập và điều chỉnh bộ Playwright. Các ghi chú T26 của Codex đã hiện diện trong tài liệu này và `docs/T26-HANDOFF.md`.
+- Đã tạo bản sao lưu từng worktree, gồm dữ liệu cục bộ, tại `C:\Users\HUNG VO\.codex\backups\cungteamanager-merge-20261205-154121` và kiểm tra tính toàn vẹn archive. Không đưa bí mật hoặc dữ liệu cục bộ vào Git.
+- Bản hợp nhất đạt build, typecheck, lint, 87 Vitest và 26 Playwright (chạy riêng cổng 3101 và dữ liệu thử riêng). Bài thử hủy ca tắt lặp tự động để tránh tạo ca trùng. Firebase, FCM, Drive và Cloudflare thật vẫn chờ xác minh.
+- Dọn dẹp chưa xong: `git worktree remove --force` gỡ đăng ký `E:\cungteamanager-storage` nhưng báo thư mục chưa rỗng; lệnh xóa đệ quy phần còn lại bị chính sách chặn. `E:\cungteamanager-t20-t24` và `E:\cungteamanager-t27` vẫn còn; junction `node_modules` của T27 đã được khôi phục. Bảng tiến độ trả HTTP 404 khi cập nhật T28.
+
+## T27 — Đăng nhập và màn hình theo vai trò, 05/12/2026
+
+- Phụ trách: Codex; nhập vào thư mục chính theo T28. Giữ vai trò và quyền theo đặc tả V2.0; demo không tự đăng nhập Chủ quán khi chưa có phiên. Production vẫn dùng Firebase; giao diện và API phân quyền đã có từ T26.
+- Trước khi tích hợp: build, typecheck, lint, 86 Vitest và 25 Playwright đạt tại worktree T27; font bị Vite chặn do liên kết thư viện sang checkout gốc. Firebase thực tế chưa được xác minh.
+
+## T26-UI-2 — Quản lý CRUD Checklist (Thêm/Sửa/Xóa/Khôi phục) & Bố cục Ca làm thẻ ngày ngang, 05/12/2026
+
+- Phụ trách: Antigravity; nhánh `antigravity/t26-spec-completion` (chưa push), tiếp nối từ `b0b4062`.
+- Phạm vi: `packages/contracts/src/index.ts`, `apps/api/src/{api,services,openapi}.ts`, `apps/web/src/lib/client.ts`, `apps/web/src/main.tsx`, `apps/web/src/features/{operations,admin}.tsx`, `apps/web/src/style.css`, `tests/{business.test,website.spec}.ts`.
+- Đã triển khai:
+  - **Quản lý CRUD mẫu checklist (`Công việc -> Mẫu checklist`) & nguyên liệu**: bổ sung `DELETE /api/v1/checklists/:id` (xóa mềm `active: false` có kiểm tra quyền `work.edit`, optimistic `version`, giữ nguyên lịch sử `ChecklistResults`, ghi `AuditLogs`) và `PATCH /api/v1/checklists/:id` hỗ trợ khôi phục nhanh `{ version, active }`; cập nhật OpenAPI, `api()` client hỗ trợ `DELETE`. Giao diện `Mẫu checklist` có chip lọc theo ca + `Đã xóa`, thẻ xem trước danh sách công việc có thể ẩn/hiện, nút `Thêm mẫu`, `Sửa`, `Xóa` (hộp thoại xác nhận) và `Khôi phục`; tab `Nguyên liệu` bổ sung nút `Xóa` (xác nhận) và `Khôi phục`.
+  - **Bố cục `Lịch làm việc` (`#shifts`) dạng thẻ ngày dọc + ca nằm ngang**: các ngày xếp dọc theo từng thẻ `.shift-day-card` (làm nổi bật `Hôm nay` và hiển thị tổng số ca/suất), bên trong mỗi thẻ ngày là dải `.shift-grid` nằm ngang cuộn mượt (`scroll-snap-type: x proximity` trên mobile, 0 tràn ngang tài liệu ở `375px`).
+- Kiểm thử sau chỉnh sửa cuối: `pnpm lint` (70 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck` (0 lỗi), `pnpm test` (**86/86** Vitest trên 7 tệp), `pnpm build` (đạt), `pnpm test:e2e` (**24/24** Playwright trên Chrome local, gồm test mobile `375px` kiểm tra bố cục ca ngang trong thẻ ngày và toàn bộ luồng thêm/sửa/xóa/khôi phục checklist + nguyên liệu), `git diff --check` đạt.
+
+## T26-UI — Antigravity tái thiết kế giao diện mobile-first (`crafting-ui`: `lucian-uxui` + `unslop`), 05/12/2026
+
+- Phụ trách: Antigravity; nhánh `antigravity/t26-spec-completion` (chưa push), tiếp nối từ `b0b4062`.
+- Phạm vi: `apps/web/src/components/{lucian-tokens.css,lucian-416.css,lucian-433.css,lucian-435.css,lucian-014.css,lucian.tsx,ui.tsx}`, `apps/web/src/{style.css,main.tsx}`, `apps/web/src/features/{dashboard.tsx,operations.tsx,admin.tsx}`, `tests/website.spec.ts`.
+- Đã triển khai theo `crafting-ui` Track B (`lucian-uxui` + `unslop`):
+  - **Hệ thống token & bề mặt ấm (`unslop`)**: chuẩn hóa bảng màu giấy trà ấm + 1 màu nhấn xanh trà `#214e3c`, lưới khoảng cách `4px`, cỡ chữ tối thiểu `12px`, số liệu `tabular-nums`, vùng chạm mobile `44px` (`16px` input tránh auto-zoom iOS), bỏ câu chào có `!` và chữ in hoa giãn cách.
+  - **Thành phần Lucian UX/UI (`#416`, `#433`, `#435`, `#014`)**: `SegmentedTabs` trượt mượt (`#416`) cho thanh tab và bộ chọn khoảng thời gian biểu đồ, `SwitchControl` co giãn mượt (`#433`) cho phân quyền và cấu hình, `LucianToast` vuốt ngang đóng và thanh đếm ngược (`#435`), `ProgressRing` vòng tiến độ SVG (`#014`) cho Checklist hôm nay và Dashboard.
+  - **Tối ưu thao tác mobile & trực quan hóa**: Dialog chuyển thành **Bottom Sheet** trượt từ đáy màn hình trên `<640px`; toàn bộ bảng dữ liệu chuyển thành **Mobile Card** trên `<768px` (0 tràn ngang); màn hình `Hôm nay` đưa thẻ ca làm hiện tại + nút chấm công lớn lên đầu trang kèm chấm sống khi đang trong ca; **Checklist nguyên liệu** được thiết kế dạng danh sách trực tiếp đồng bộ với **Checklist vệ sinh**, cả hai đều hỗ trợ **ẩn/hiện (accordion)** kèm thanh tiến độ + vòng tròn `#014` (`Xác nhận báo cáo nguyên liệu` qua bottom-sheet tóm tắt), lọc nhóm nguyên liệu và nút `- / +` stepper; `Công việc -> Checklist` (Quản lý) hỗ trợ thu gọn/mở rộng từng ca; `Ca làm` thêm nút `Tuần trước / Hôm nay / Tuần sau`, thanh lấp đầy ca và thanh đăng ký nhiều ca nổi; Dashboard sắp xếp `Trung tâm xử lý` theo mức độ cần xử lý trước và thêm thanh phân bổ nguyên liệu.
+- Kiểm thử sau chỉnh sửa cuối: `pnpm lint` (70 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck` (0 lỗi), `pnpm test` (**85/85** Vitest trên 7 tệp), `pnpm build` (đạt), `pnpm test:e2e` (**23/23** Playwright trên Chrome local, gồm 5 kích thước responsive `360–1440px` và luồng mobile `375x812` & `390x844`), và rà soát thực tế toàn bộ **38 trạng thái màn hình/hộp thoại ở `375px`** (Chủ quán & Nhân viên) đạt `scrollWidth === 375`, `0` phần tử tràn ngang và `0` chữ `< 12px` (đã sửa tràn ngang `<fieldset class="u416-tl">` ở các trang có thanh tab, thu gọn nút trình sửa checklist, ẩn spinner ô số stepper, xếp 1 cột `Cấu hình`, tách khối `Bảo mật` và căn đều nút checklist `Hôm nay`).
+
 ## T26 — Antigravity hoàn thiện đối chiếu đặc tả V2.0 (tiếp tục từ Codex `85374ab`), 05/12/2026
 
 - Phụ trách: Antigravity; nhánh `antigravity/t26-spec-completion` (chưa push), cơ sở `85374ab` (`codex/t26-spec-completion`), checkout `E:\cungteamanager`. Kế thừa toàn bộ phần Codex đã triển khai ở `85374ab` (không làm lại), không sửa checkout/worktree của Codex hay nhánh `antigravity/hardening-t14-t24`.

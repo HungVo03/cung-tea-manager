@@ -61,6 +61,7 @@ export const readableSheets: Sheet[] = [
                   .flatMap(headersFor)
                   .filter(
                     (field) =>
+                      !(title === 'ShiftSchedule' && field === 'note') &&
                       ![
                         'outstandingReason',
                         'requiresReview',
@@ -78,7 +79,7 @@ export const readableSheets: Sheet[] = [
               ...(title === 'Timekeeping' ? ['outstandingReason'] : []),
               ...(title === 'Checklists' ? ['requiresReview', 'dueTime', 'requiresPhoto', 'order'] : []),
               ...(title === 'ShiftSchedule'
-                ? ['weekdays', 'registrationDays', 'closeBeforeMinutes', 'allowedRoles', 'autoRepeat']
+                ? ['weekdays', 'registrationDays', 'closeBeforeMinutes', 'allowedRoles', 'autoRepeat', 'note']
                 : []),
               ...(title === 'InventoryReports' ? ['quantityStatus'] : []),
             ],
@@ -98,7 +99,7 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
           : sheet.title === 'InventoryReports' || sheet.title === 'StockReportDetails'
             ? ['quantityStatus']
             : sheet.title === 'ShiftTemplates' || sheet.title === 'ShiftSchedule'
-              ? ['weekdays', 'registrationDays', 'closeBeforeMinutes', 'allowedRoles', 'autoRepeat']
+              ? ['weekdays', 'registrationDays', 'closeBeforeMinutes', 'allowedRoles', 'autoRepeat', 'note']
               : sheet.title === 'Settings'
                 ? [
                     'gpsAccuracy',
@@ -125,7 +126,7 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
     sheet.title === 'Employees'
       ? ['code', 'sessionRevokedAt']
       : sheet.title === 'ShiftTemplates' || sheet.title === 'ShiftSchedule'
-        ? ['allowedRoles', 'autoRepeat']
+        ? ['allowedRoles', 'autoRepeat', 'note']
         : sheet.title === 'Settings'
           ? [
               'contactPhone',
@@ -142,10 +143,11 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
               : sheet.title === 'ChecklistResults'
                 ? ['evidenceUrl']
                 : []
+  const addedB0b4062 = sheet.title === 'Shifts' || sheet.title === 'ShiftSchedule' ? ['note'] : []
   const matches = (added: string[]) =>
     added.length > 0 &&
     JSON.stringify(current) === JSON.stringify(sheet.headers.filter((header) => !added.includes(header)))
-  if (!matches(addedFda71d5) && !matches(added85374ab))
+  if (!matches(addedFda71d5) && !matches(added85374ab) && !matches(addedB0b4062))
     throw new Error(`Tiêu đề bảng ${sheet.title} không khớp schema cũ đã biết.`)
   return sheet.headers
 }

@@ -17,6 +17,7 @@ import {
   localInstant,
   overlap,
   shiftBounds,
+  tasksFor,
 } from '../apps/api/src/domain'
 import { coordinated } from '../apps/api/src/repository'
 import { seed } from '../apps/api/src/seed'
@@ -1320,5 +1321,183 @@ describe('REST API và xung đột ghi', () => {
     expect((await call('exports/summary?days=7', undefined, 'owner')).headers.get('Content-Type')).toContain(
       'spreadsheetml.sheet',
     )
+  })
+
+  it('thêm, sửa, xóa mềm và khôi phục mẫu checklist với kiểm tra quyền và version', async () => {
+    const { call, db } = fixture()
+    const shift = db().Shifts.find((s) => s.date === today && s.templateId === 'template-0')
+    if (!shift) throw new Error('Missing shift')
+
+    const createdRes = await call(
+      'checklists',
+      {
+        name: 'Checklist mở ca test',
+        templateId: 'template-0',
+        items: ['Kiểm tra máy pha', 'Lau quầy thu ngân'],
+      },
+      'owner',
+    )
+    expect(createdRes.status).toBe(200)
+    const created = ((await createdRes.json()) as { data: { id: string; version: number } }).data
+    expect(
+      db().AuditLogs.some((log) => log.subject === created.id && log.detail.includes('Tạo mẫu checklist')),
+    ).toBe(true)
+
+    const updatedRes = await call(
+      `checklists/${created.id}`,
+      {
+        name: 'Checklist mở ca đã sửa',
+        templateId: 'template-0',
+        version: created.version,
+        items: ['Kiểm tra máy pha'],
+      },
+      'owner',
+      'PATCH',
+    )
+    expect(updatedRes.status).toBe(200)
+    const updated = ((await updatedRes.json()) as { data: { id: string; version: number } }).data
+    expect(db().ChecklistItems.filter((i) => i.checklistId === created.id && i.active).length).toBe(1)
+
+    const taskItem = db().ChecklistItems.find((i) => i.checklistId === created.id && i.active)
+    if (!taskItem) throw new Error('Missing checklist item')
+    expect(
+      (
+        await call(
+          'checklist-results',
+          { shiftId: shift.id, itemId: taskItem.id, status: 'DONE', note: 'Đã xong' },
+          'employee-1',
+        )
+      ).status,
+    ).toBe(200)
+
+    expect(
+      (await call(`checklists/${created.id}`, { version: updated.version }, 'employee-1', 'DELETE')).status,
+    ).toBe(403)
+    expect((await call(`checklists/${created.id}`, { version: 999 }, 'owner', 'DELETE')).status).toBe(409)
+
+    const delRes = await call(`checklists/${created.id}`, { version: updated.version }, 'owner', 'DELETE')
+    expect(delRes.status).toBe(200)
+    const deleted = ((await delRes.json()) as { data: { id: string; version: number; active: boolean } }).data
+    expect(deleted.active).toBe(false)
+    expect(tasksFor(db(), shift).some((i) => i.checklistId === created.id)).toBe(false)
+    expect(db().ChecklistResults.some((r) => r.shiftId === shift.id && r.itemId === taskItem.id)).toBe(true)
+    expect(
+      db().AuditLogs.some((log) => log.subject === created.id && log.detail.includes('Xóa mẫu checklist')),
+    ).toBe(true)
+
+    const restoreRes = await call(
+      `checklists/${created.id}`,
+      { version: deleted.version, active: true },
+      'owner',
+      'PATCH',
+    )
+    expect(restoreRes.status).toBe(200)
+    expect(tasksFor(db(), shift).some((i) => i.checklistId === created.id)).toBe(true)
+    expect(
+      db().AuditLogs.some(
+        (log) => log.subject === created.id && log.detail.includes('Khôi phục mẫu checklist'),
+      ),
+    ).toBe(true)
+  })
+
+  it('tự động lặp lịch tuần cuốn chiếu, cho phép quản lý sửa nội dung ca và xóa ca không bị tạo lại', async () => {
+    const { call, db } = fixture()
+    const targetDate = addDays(today, 18)
+    expect(db().Shifts.some((s) => s.date === targetDate)).toBe(false)
+
+    // Chạy runJobs trên ngày không phải thứ Hai vẫn tự động sinh lịch cuốn chiếu 21 ngày tới
+    runJobs(db(), now, false)
+    expect(db().Shifts.some((s) => s.date === targetDate)).toBe(true)
+    expect(runJobs(db(), now, false).count).toBe(0)
+
+    const targetShift = db().Shifts.find((s) => s.date === targetDate && s.templateId === 'template-0')
+    if (!targetShift) throw new Error('Missing generated shift')
+
+    // Nhân viên không được sửa hoặc xóa ca
+    expect(
+      (
+        await call(
+          `shifts/${targetShift.id}`,
+          {
+            templateId: targetShift.templateId,
+            date: targetShift.date,
+            name: 'Ca hack',
+            start: '09:00',
+            end: '13:00',
+            capacity: 5,
+            version: targetShift.version,
+          },
+          'employee-1',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(403)
+
+    // Quản lý sửa tên, giờ, số người và ghi chú riêng của ca
+    const patchRes = await call(
+      `shifts/${targetShift.id}`,
+      {
+        templateId: targetShift.templateId,
+        date: targetShift.date,
+        name: 'Ca sáng tăng cường',
+        start: '07:30',
+        end: '12:30',
+        capacity: 6,
+        note: 'Đông khách cuối tuần',
+        version: targetShift.version,
+      },
+      'manager',
+      'PATCH',
+    )
+    expect(patchRes.status).toBe(200)
+    const patched = ((await patchRes.json()) as { data: Tables['Shifts'][number] }).data
+    expect(patched.name).toBe('Ca sáng tăng cường')
+    expect(patched.capacity).toBe(6)
+    expect(patched.note).toBe('Đông khách cuối tuần')
+    expect(patched.startsAt).toBe(localInstant(targetDate, '07:30'))
+    expect(patched.endsAt).toBe(localInstant(targetDate, '12:30'))
+
+    // Chạy lại runJobs không ghi đè ca đã tùy chỉnh
+    runJobs(db(), now, true)
+    expect(db().Shifts.find((s) => s.id === targetShift.id)?.name).toBe('Ca sáng tăng cường')
+
+    // Tạo mẫu ca lặp mới tự động sinh sẵn 14 ngày tới
+    const tplRes = await call(
+      'shift-templates',
+      {
+        name: 'Ca gãy chiều',
+        start: '14:00',
+        end: '18:00',
+        capacity: 2,
+        active: true,
+        autoRepeat: true,
+      },
+      'owner',
+    )
+    expect(tplRes.status).toBe(200)
+    const newTpl = ((await tplRes.json()) as { data: { id: string } }).data
+    expect(db().Shifts.some((s) => s.templateId === newTpl.id && s.date === addDays(today, 10))).toBe(true)
+
+    // Xóa ca đơn lẻ: hủy đăng ký + gửi thông báo + không bị auto-schedule tạo lại
+    expect(
+      (await call('shift-registrations', { shiftId: targetShift.id, employeeId: 'employee-1' }, 'owner'))
+        .status,
+    ).toBe(200)
+    const delRes = await call(`shifts/${targetShift.id}`, { version: patched.version }, 'manager', 'DELETE')
+    expect(delRes.status).toBe(200)
+    expect(db().Shifts.some((s) => s.id === targetShift.id)).toBe(false)
+    expect(
+      db().Notifications.some((n) => n.employeeId === 'employee-1' && n.title === 'Ca làm đã bị hủy'),
+    ).toBe(true)
+    runJobs(db(), now, true)
+    expect(db().Shifts.some((s) => s.id === targetShift.id)).toBe(false)
+
+    // Ca đã có dữ liệu chấm công không thể xóa
+    const attendedShift = db().Shifts.find((s) => db().Attendance.some((a) => a.shiftId === s.id))
+    if (!attendedShift) throw new Error('Missing attended shift')
+    expect(
+      (await call(`shifts/${attendedShift.id}`, { version: attendedShift.version }, 'owner', 'DELETE'))
+        .status,
+    ).toBe(409)
   })
 })

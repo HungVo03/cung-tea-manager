@@ -50,13 +50,13 @@ export const writeRoutes = {
   employees: ['POST', 'PATCH'],
   roles: ['POST', 'PATCH'],
   'shift-templates': ['POST', 'PATCH'],
-  shifts: ['POST', 'PATCH'],
+  shifts: ['POST', 'PATCH', 'DELETE'],
   'shift-registrations': ['POST', 'PATCH'],
   'attendance-events': ['POST'],
   'attendance-requests': ['POST', 'PATCH'],
   'salary-rates': ['POST'],
   'payroll-periods': ['POST', 'PATCH'],
-  checklists: ['POST', 'PATCH'],
+  checklists: ['POST', 'PATCH', 'DELETE'],
   'checklist-results': ['POST', 'PATCH'],
   ingredients: ['POST', 'PATCH'],
   'stock-reports': ['POST'],
@@ -64,7 +64,7 @@ export const writeRoutes = {
   devices: ['POST', 'PATCH'],
   settings: ['PATCH'],
 } as const
-type Method = 'POST' | 'PATCH'
+type Method = 'POST' | 'PATCH' | 'DELETE'
 type Mutation = {
   method: Method
   resource: string
@@ -135,11 +135,12 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
     count++
   }
   if (settings?.autoSchedule) {
-    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay()
-    if (manual || weekday === 1)
-      job('schedule', today, () => {
-        generate(db, addDays(today, (8 - weekday) % 7 || 7), 7, now, undefined, true)
+    for (let offset = 0; offset < 21; offset++) {
+      const targetDay = addDays(today, offset)
+      job('auto-day', targetDay, () => {
+        generate(db, targetDay, 1, now, undefined, true)
       })
+    }
   }
   for (const s of db.Shifts.filter((shift) => (manual || now >= shift.opensAt) && now < shift.closesAt)) {
     job('registration', s.id, () => {
@@ -448,7 +449,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
       Date.parse(sampleBounds.startsAt) - (item.closeBeforeMinutes ?? 0) * 60000,
     ).toISOString()
     requireThat(sampleOpens < sampleCloses, 'Thời gian mở đăng ký phải trước thời gian đóng đăng ký.')
-    return method === 'PATCH' ? update(byId(db.ShiftTemplates, id), item) : insert(db.ShiftTemplates, item)
+    const saved =
+      method === 'PATCH' ? update(byId(db.ShiftTemplates, id), item) : insert(db.ShiftTemplates, item)
+    if (db.Settings[0]?.autoSchedule && saved.active && saved.autoRepeat !== false)
+      generate(db, vietnamDay(clock), 14, now, saved.id, true)
+    return saved
   }
   if (resource === 'shifts') {
     right('shifts.edit')
@@ -456,13 +461,49 @@ export function mutate(db: Tables, input: Mutation): unknown {
       const { from, days } = extraInputs['shifts/generate'].parse(body)
       return generate(db, from, days, now)
     }
-    const data = inputs.shifts.parse(body),
+    if (method === 'DELETE') {
+      const row = byId(db.Shifts, id)
+      const hasVersion =
+        body !== null &&
+        typeof body === 'object' &&
+        'version' in body &&
+        (body as { version?: unknown }).version !== undefined
+      if (hasVersion)
+        requireThat(
+          row.version === versionInput.parse(body).version,
+          'Dữ liệu đã thay đổi. Hãy tải lại và thử lại.',
+        )
+      requireThat(
+        !db.Attendance.some((a) => a.shiftId === row.id),
+        'Ca đã có dữ liệu chấm công, không thể xóa.',
+      )
+      for (const reg of activeRegistrations(db, row.id)) {
+        update(reg, { status: 'CANCELLED' }, false)
+        notify(db, reg.employeeId, 'Ca làm đã bị hủy', `${row.name} · ${row.date}`, 'shifts', now)
+      }
+      db.Shifts = db.Shifts.filter((s) => s.id !== row.id)
+      if (!db.ScheduledJobs.some((x) => x.key === 'auto-day' && x.slot === row.date && x.status === 'DONE'))
+        db.ScheduledJobs.push({
+          ...metadata(undefined, now),
+          key: 'auto-day',
+          slot: row.date,
+          status: 'DONE',
+        })
+      audit(row.id, `Xóa ca làm: ${row.name} · ${row.date}`)
+      return row
+    }
+    const data = method === 'PATCH' ? patchInputs.shifts.parse(body) : inputs.shifts.parse(body),
       t = byId(db.ShiftTemplates, data.templateId)
-    const bounds = shiftBounds(data.date, t.start, t.end)
+    const startTime = data.start ?? t.start
+    const endTime = data.end ?? t.end
+    requireThat(startTime !== endTime, 'Giờ bắt đầu và kết thúc phải khác nhau.')
+    const bounds = shiftBounds(data.date, startTime, endTime)
     const payload = {
-      ...data,
-      name: t.name,
+      templateId: data.templateId,
+      date: data.date,
+      name: data.name ?? t.name,
       capacity: data.capacity ?? t.capacity,
+      note: data.note?.trim() || undefined,
       ...bounds,
       opensAt: localInstant(
         addDays(data.date, -(t.registrationDays ?? db.Settings[0]?.registrationDays ?? 7)),
@@ -491,6 +532,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         e.active && e.id !== me.id && allowed(db, e, 'shifts') && !staff.some((r) => r.employeeId === e.id),
     ))
       notify(db, manager.id, 'Lịch làm đã thay đổi', `${payload.name} · ${payload.date}`, 'shifts', now)
+    audit(row.id, `Cập nhật ca làm: ${payload.name} · ${payload.date}`)
     return update(row, payload)
   }
   if (resource === 'shift-registrations') {
@@ -912,23 +954,99 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'checklists') {
     right('work.edit')
+    if (method === 'DELETE') {
+      const existing = byId(db.ChecklistTemplates, id)
+      const hasVersion =
+        body !== null &&
+        typeof body === 'object' &&
+        'version' in body &&
+        (body as { version?: unknown }).version !== undefined
+      const deleted = update(existing, { active: false }, hasVersion)
+      audit(deleted.id, `Xóa mẫu checklist: ${deleted.name}`)
+      return deleted
+    }
+    if (method === 'PATCH') {
+      const req = patchInputs.checklists.parse(body)
+      if (!('items' in req)) {
+        const updated = update(byId(db.ChecklistTemplates, id), { active: req.active })
+        audit(
+          updated.id,
+          req.active ? `Khôi phục mẫu checklist: ${updated.name}` : `Ẩn mẫu checklist: ${updated.name}`,
+        )
+        return updated
+      }
+      byId(db.ShiftTemplates, req.templateId)
+      const checklist = update(byId(db.ChecklistTemplates, id), {
+        name: req.name,
+        templateId: req.templateId,
+        requiresReview: req.requiresReview ?? false,
+        requiresPhoto: req.requiresPhoto ?? false,
+        ...(req.active !== undefined ? { active: req.active } : {}),
+      })
+      const configs = req.itemConfigs
+        ? req.itemConfigs
+        : req.items.map((itemName) => ({
+            name: itemName,
+            requiresReview: req.reviewItems?.includes(itemName),
+            requiresPhoto: req.photoItems?.includes(itemName),
+            dueTime: req.dueItems?.find((entry) => entry.name === itemName)?.dueTime,
+          }))
+      const dedupedConfigs = Array.from(new Map(configs.map((c) => [c.name, c])).values())
+      const activeNames = new Set(dedupedConfigs.map((c) => c.name))
+      const items = db.ChecklistItems.filter((x) => x.checklistId === checklist.id)
+      items.forEach((x) => {
+        const cfgIdx = dedupedConfigs.findIndex((c) => c.name === x.name)
+        const cfg = cfgIdx >= 0 ? dedupedConfigs[cfgIdx] : undefined
+        const active = activeNames.has(x.name)
+        const order = cfgIdx >= 0 ? cfgIdx + 1 : x.order
+        const requiresReview = req.itemConfigs
+          ? cfg?.requiresReview
+          : req.reviewItems
+            ? req.reviewItems.includes(x.name)
+            : x.requiresReview
+        const requiresPhoto = req.itemConfigs
+          ? cfg?.requiresPhoto
+          : req.photoItems
+            ? req.photoItems.includes(x.name)
+            : x.requiresPhoto
+        const dueTime = req.itemConfigs
+          ? cfg?.dueTime
+          : req.dueItems
+            ? req.dueItems.find((entry) => entry.name === x.name)?.dueTime
+            : x.dueTime
+        if (
+          x.active !== active ||
+          x.order !== order ||
+          x.requiresReview !== requiresReview ||
+          x.requiresPhoto !== requiresPhoto ||
+          x.dueTime !== dueTime
+        )
+          update(x, { active, order, requiresReview, requiresPhoto, dueTime }, false)
+      })
+      dedupedConfigs.forEach((cfg, idx) => {
+        if (!items.some((x) => x.name === cfg.name))
+          insert(db.ChecklistItems, {
+            checklistId: checklist.id,
+            name: cfg.name,
+            active: true,
+            order: idx + 1,
+            requiresReview: cfg.requiresReview,
+            requiresPhoto: cfg.requiresPhoto,
+            dueTime: cfg.dueTime,
+          })
+      })
+      audit(checklist.id, `Cập nhật mẫu checklist: ${checklist.name}`)
+      return checklist
+    }
     const req = inputs[resource].parse(body)
     byId(db.ShiftTemplates, req.templateId)
-    const checklist =
-      method === 'PATCH'
-        ? update(byId(db.ChecklistTemplates, id), {
-            name: req.name,
-            templateId: req.templateId,
-            requiresReview: req.requiresReview ?? false,
-            requiresPhoto: req.requiresPhoto ?? false,
-          })
-        : insert(db.ChecklistTemplates, {
-            name: req.name,
-            templateId: req.templateId,
-            active: true,
-            requiresReview: req.requiresReview ?? false,
-            requiresPhoto: req.requiresPhoto ?? false,
-          })
+    const checklist = insert(db.ChecklistTemplates, {
+      name: req.name,
+      templateId: req.templateId,
+      active: true,
+      requiresReview: req.requiresReview ?? false,
+      requiresPhoto: req.requiresPhoto ?? false,
+    })
     const configs = req.itemConfigs
       ? req.itemConfigs
       : req.items.map((itemName) => ({
@@ -938,49 +1056,18 @@ export function mutate(db: Tables, input: Mutation): unknown {
           dueTime: req.dueItems?.find((entry) => entry.name === itemName)?.dueTime,
         }))
     const dedupedConfigs = Array.from(new Map(configs.map((c) => [c.name, c])).values())
-    const activeNames = new Set(dedupedConfigs.map((c) => c.name))
-    const items = db.ChecklistItems.filter((x) => x.checklistId === checklist.id)
-    items.forEach((x) => {
-      const cfgIdx = dedupedConfigs.findIndex((c) => c.name === x.name)
-      const cfg = cfgIdx >= 0 ? dedupedConfigs[cfgIdx] : undefined
-      const active = activeNames.has(x.name)
-      const order = cfgIdx >= 0 ? cfgIdx + 1 : x.order
-      const requiresReview = req.itemConfigs
-        ? cfg?.requiresReview
-        : req.reviewItems
-          ? req.reviewItems.includes(x.name)
-          : x.requiresReview
-      const requiresPhoto = req.itemConfigs
-        ? cfg?.requiresPhoto
-        : req.photoItems
-          ? req.photoItems.includes(x.name)
-          : x.requiresPhoto
-      const dueTime = req.itemConfigs
-        ? cfg?.dueTime
-        : req.dueItems
-          ? req.dueItems.find((entry) => entry.name === x.name)?.dueTime
-          : x.dueTime
-      if (
-        x.active !== active ||
-        x.order !== order ||
-        x.requiresReview !== requiresReview ||
-        x.requiresPhoto !== requiresPhoto ||
-        x.dueTime !== dueTime
-      )
-        update(x, { active, order, requiresReview, requiresPhoto, dueTime }, false)
-    })
     dedupedConfigs.forEach((cfg, idx) => {
-      if (!items.some((x) => x.name === cfg.name))
-        insert(db.ChecklistItems, {
-          checklistId: checklist.id,
-          name: cfg.name,
-          active: true,
-          order: idx + 1,
-          requiresReview: cfg.requiresReview,
-          requiresPhoto: cfg.requiresPhoto,
-          dueTime: cfg.dueTime,
-        })
+      insert(db.ChecklistItems, {
+        checklistId: checklist.id,
+        name: cfg.name,
+        active: true,
+        order: idx + 1,
+        requiresReview: cfg.requiresReview,
+        requiresPhoto: cfg.requiresPhoto,
+        dueTime: cfg.dueTime,
+      })
     })
+    audit(checklist.id, `Tạo mẫu checklist: ${checklist.name}`)
     return checklist
   }
   if (resource === 'checklist-results') {

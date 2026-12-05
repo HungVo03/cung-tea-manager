@@ -1,0 +1,103 @@
+/* Lucian UX/UI Prompt #416 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#416 */
+.u416 {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  color: var(--ux-ink);
+}
+
+.u416-tl {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--ux-surface-2);
+  box-shadow: inset 0 0 0 1px var(--ux-line);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.u416-tl::-webkit-scrollbar {
+  display: none;
+}
+
+.u416-th {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: var(--l, 4px);
+  right: var(--r, 4px);
+  border-radius: 10px;
+  background: var(--ux-surface);
+  box-shadow:
+    0 0 0 1px var(--ux-line),
+    0 1px 2px var(--ux-shadow),
+    0 6px 14px -8px var(--ux-shadow-strong);
+  pointer-events: none;
+  transition:
+    left var(--tl, 0.5s) cubic-bezier(0.3, 1.25, 0.45, 1),
+    right var(--tr, 0.5s) cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+
+.u416-tab {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--ux-ink-3);
+  transition: color 0.25s var(--ux-ease);
+}
+
+.u416-tab:hover {
+  color: var(--ux-ink-2);
+}
+
+.u416-tab[aria-selected="true"],
+.u416-tab[aria-pressed="true"] {
+  color: var(--ux-ink);
+  font-weight: 600;
+}
+
+.u416-tab:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 2px;
+}
+
+.u416-compact .u416-tab {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+@media (max-width: 639px) {
+  .u416-tab {
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+
+  .u416-compact .u416-tab {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u416-th {
+    transition: none !important;
+  }
+}

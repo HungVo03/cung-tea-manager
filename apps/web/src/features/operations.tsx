@@ -2,13 +2,15 @@ import { useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   CalendarDays,
-  ClipboardCheck,
+  Check,
+  ChevronDown,
   Clock3,
   LogIn,
   LogOut,
-  PackageOpen,
+  MessageSquare,
   Pencil,
   Plus,
+  Trash2,
   Users,
 } from 'lucide-react'
 import {
@@ -17,6 +19,7 @@ import {
   type Tables,
   type Workspace,
 } from '../../../../packages/contracts/src/index'
+import { ProgressRing } from '../components/lucian'
 import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, Tabs, values } from '../components/ui'
 import {
   addDays,
@@ -30,7 +33,7 @@ import {
   time,
   uploadImage,
 } from '../lib/client'
-export type Save = (path: string, body: unknown, method?: 'POST' | 'PATCH') => Promise<boolean>
+export type Save = (path: string, body: unknown, method?: 'POST' | 'PATCH' | 'DELETE') => Promise<boolean>
 export type PageProps = {
   data: Workspace
   save: Save
@@ -46,7 +49,7 @@ export function useForm(save: Save, close: () => void) {
   const [busy, setBusy] = useState(false)
   return {
     busy,
-    submit: (path: string, body: unknown, method?: 'POST' | 'PATCH') => {
+    submit: (path: string, body: unknown, method?: 'POST' | 'PATCH' | 'DELETE') => {
       setBusy(true)
       void save(path, body, method)
         .then((success) => {
@@ -169,7 +172,7 @@ export function Employees({ data, save, token, flash }: PageProps) {
         </Field>
       </div>
       <div className="table-wrap">
-        <table>
+        <table className="responsive-table">
           <thead>
             <tr>
               <th>Nhân viên</th>
@@ -188,7 +191,7 @@ export function Employees({ data, save, token, flash }: PageProps) {
               const workingNow = data.attendance.some((a) => a.employeeId === e.id && !a.outAt)
               return (
                 <tr key={e.id}>
-                  <td>
+                  <td data-label="Nhân viên">
                     <button type="button" className="person-cell" onClick={() => setDetail(e)}>
                       <span className="avatar">
                         {e.avatarUrl ? <img src={e.avatarUrl} alt="" /> : initials(e.name)}
@@ -202,22 +205,31 @@ export function Employees({ data, save, token, flash }: PageProps) {
                       </span>
                     </button>
                   </td>
-                  <td>{data.roles.find((r) => r.code === e.role)?.name ?? roleLabels[e.role] ?? e.role}</td>
-                  <td>
+                  <td data-label="Chức vụ">
+                    {data.roles.find((r) => r.code === e.role)?.name ?? roleLabels[e.role] ?? e.role}
+                  </td>
+                  <td data-label="Trạng thái">
                     <Badge status={e.active ? 'ENOUGH' : 'CANCELLED'}>
                       {e.active ? 'Đang hoạt động' : e.employmentStatus === 'LEFT' ? 'Đã nghỉ' : 'Tạm khóa'}
                     </Badge>
                   </td>
-                  <td>
+                  <td data-label="Hiện diện">
                     <Badge status={workingNow ? 'DONE' : 'WAITING'}>
                       {workingNow ? 'Đang trong ca' : 'Ngoài ca'}
                     </Badge>
                   </td>
-                  <td>{rate ? `${money(rate.hourly)}/giờ` : '—'}</td>
+                  <td data-label="Đơn giá hiện tại" className="tabular">
+                    {rate ? `${money(rate.hourly)}/giờ` : '—'}
+                  </td>
                   {canEdit && (
-                    <td>
-                      <Button variant="ghost" onClick={() => openEdit(e)} aria-label={`Sửa ${e.name}`}>
-                        <Pencil size={16} />
+                    <td className="table-actions-cell">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openEdit(e)}
+                        aria-label={`Sửa ${e.name}`}
+                      >
+                        <Pencil size={15} /> Sửa
                       </Button>
                     </td>
                   )}
@@ -425,8 +437,37 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
   const [range, setRange] = useState('week')
   const [modal, setModal] = useState<'generate' | 'shift' | 'template'>()
   const [editShift, setEditShift] = useState<ShiftView>()
+  const [deleteShift, setDeleteShift] = useState<ShiftView>()
+  const [deleteShiftBusy, setDeleteShiftBusy] = useState(false)
+  const [shiftForm, setShiftForm] = useState({
+    templateId: '',
+    name: '',
+    date: data.today,
+    start: '08:00',
+    end: '12:00',
+    capacity: 4,
+    note: '',
+  })
   const [editTemplate, setEditTemplate] = useState<Tables['ShiftTemplates'][number]>()
   const [assign, setAssign] = useState<ShiftView>()
+  const localClock = (v: string) => new Date(Date.parse(v) + 7 * 3600000).toISOString().slice(11, 16)
+  const openShiftModal = (target?: ShiftView) => {
+    const tpl =
+      (target ? data.templates.find((t) => t.id === target.templateId) : undefined) ??
+      data.templates.find((t) => t.active) ??
+      data.templates[0]
+    setEditShift(target)
+    setShiftForm({
+      templateId: target?.templateId ?? tpl?.id ?? '',
+      name: target?.name ?? tpl?.name ?? '',
+      date: target?.date ?? selected,
+      start: target ? localClock(target.startsAt) : (tpl?.start ?? '08:00'),
+      end: target ? localClock(target.endsAt) : (tpl?.end ?? '12:00'),
+      capacity: target?.capacity ?? tpl?.capacity ?? 4,
+      note: target?.note ?? '',
+    })
+    setModal('shift')
+  }
   const close = () => {
     setModal(undefined)
     setEditShift(undefined)
@@ -457,7 +498,13 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
         <Panel>
           <SectionTitle
             title="Lịch làm việc"
-            sub={staff ? 'Đăng ký ca và theo dõi lịch cá nhân.' : 'Xem lịch theo ngày hoặc theo tuần.'}
+            sub={
+              staff
+                ? 'Đăng ký ca và theo dõi lịch cá nhân.'
+                : data.settings?.autoSchedule !== false
+                  ? 'Lịch chuẩn lặp tự động hàng tuần từ Mẫu ca; quản lý có thể sửa từng ca.'
+                  : 'Đang tắt tự tạo lịch tuần. Xem lịch hoặc tạo thủ công.'
+            }
             action={
               !staff &&
               canEditShift && (
@@ -465,13 +512,24 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                   <Button variant="secondary" onClick={() => setModal('generate')}>
                     Tạo lịch tuần
                   </Button>
-                  <Button onClick={() => setModal('shift')}>
+                  <Button onClick={() => openShiftModal()}>
                     <Plus size={16} /> Thêm ca
                   </Button>
                 </div>
               )
             }
           />
+          <div className="quick-nav-row">
+            <Button variant="secondary" size="sm" onClick={() => setSelected(addDays(selected, -7))}>
+              Tuần trước
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setSelected(data.today)}>
+              Hôm nay
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setSelected(addDays(selected, 7))}>
+              Tuần sau
+            </Button>
+          </div>
           <div className="toolbar">
             <Field label="Bắt đầu từ">
               <input
@@ -491,125 +549,177 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
             </Field>
           </div>
           {selectedShifts.length > 0 && (
-            <Button
-              onClick={() =>
-                void save('shift-registrations/bulk', { shiftIds: selectedShifts }).then((ok) => {
-                  if (ok) setSelectedShifts([])
-                })
-              }
-            >
-              Đăng ký {selectedShifts.length} ca đã chọn
-            </Button>
-          )}
-          {!dates.length && <Empty>Chưa có ca trong khoảng thời gian này.</Empty>}
-          {dates.map((day) => (
-            <div className="shift-day" key={day}>
-              <h3>
-                <CalendarDays size={16} /> {date(day, { weekday: 'long', day: 'numeric', month: 'numeric' })}
-              </h3>
-              <div className="shift-grid">
-                {shifts
-                  .filter((s) => s.date === day)
-                  .map((s) => (
-                    <article key={s.id} className="shift-card">
-                      <div className="shift-card-title">
-                        <strong>{s.name}</strong>
-                        <Badge
-                          status={
-                            s.mine && s.mine !== 'CANCELLED'
-                              ? s.mine
-                              : s.registered >= s.capacity
-                                ? 'LOW'
-                                : 'ENOUGH'
-                          }
-                        >
-                          {s.mine && s.mine !== 'CANCELLED'
-                            ? undefined
-                            : s.registered >= s.capacity
-                              ? 'Đủ người'
-                              : `Còn ${s.capacity - s.registered} suất`}
-                        </Badge>
-                      </div>
-                      <p>
-                        <Clock3 size={15} /> {time(s.startsAt)} – {time(s.endsAt)}{' '}
-                        <span>
-                          <Users size={15} /> {s.registered}/{s.capacity}
-                        </span>
-                      </p>
-                      {!staff && s.team?.length ? <p className="team-list">{s.team.join(', ')}</p> : null}
-                      {s.allowedRoles?.length && !s.allowedRoles.includes(data.me.role) ? (
-                        <Badge status="CANCELLED">Dành cho chức vụ khác</Badge>
-                      ) : (
-                        <>
-                          {data.now >= s.opensAt &&
-                            data.now < s.closesAt &&
-                            s.mine !== 'CONFIRMED' &&
-                            s.mine !== 'WAITING' && (
-                              <label className="checkbox">
-                                <input
-                                  type="checkbox"
-                                  checked={selectedShifts.includes(s.id)}
-                                  onChange={(e) =>
-                                    setSelectedShifts((previous) =>
-                                      e.target.checked
-                                        ? [...previous, s.id]
-                                        : previous.filter((id) => id !== s.id),
-                                    )
-                                  }
-                                />{' '}
-                                Chọn ca
-                              </label>
-                            )}
-                          {((data.now >= s.opensAt && data.now < s.closesAt) ||
-                            ((s.mine === 'CONFIRMED' || s.mine === 'WAITING') && data.now < s.endsAt)) && (
-                            <Button
-                              disabled={s.mineCancelStatus === 'PENDING'}
-                              variant={
-                                s.mine === 'CONFIRMED' || s.mine === 'WAITING' ? 'secondary' : 'primary'
-                              }
-                              onClick={() =>
-                                void save('shift-registrations', {
-                                  shiftId: s.id,
-                                  cancel: s.mine === 'CONFIRMED' || s.mine === 'WAITING',
-                                })
-                              }
-                            >
-                              {s.mineCancelStatus === 'PENDING'
-                                ? 'Chờ duyệt hủy ca'
-                                : s.mine === 'CONFIRMED' || s.mine === 'WAITING'
-                                  ? 'Hủy đăng ký'
-                                  : s.registered >= s.capacity
-                                    ? 'Vào danh sách chờ'
-                                    : 'Đăng ký ca'}
-                            </Button>
-                          )}
-                        </>
-                      )}
-                      {!staff && (canAssignShift || canEditShift) && (
-                        <div className="actions">
-                          {canAssignShift && (
-                            <Button variant="secondary" onClick={() => setAssign(s)}>
-                              Đăng ký
-                            </Button>
-                          )}
-                          {canEditShift && (
-                            <Button
-                              variant="ghost"
-                              onClick={() => {
-                                setEditShift(s)
-                                setModal('shift')
-                              }}
-                            >
-                              <Pencil size={15} /> Sửa ca
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                    </article>
-                  ))}
+            <div className="sticky-bulk-bar">
+              <span>Đã chọn {selectedShifts.length} ca</span>
+              <div className="actions">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSelectedShifts([])}
+                  style={{ color: '#e6f0ea' }}
+                >
+                  Bỏ chọn
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    void save('shift-registrations/bulk', { shiftIds: selectedShifts }).then((ok) => {
+                      if (ok) setSelectedShifts([])
+                    })
+                  }
+                >
+                  Đăng ký {selectedShifts.length} ca đã chọn
+                </Button>
               </div>
             </div>
-          ))}
+          )}
+          {!dates.length && (
+            <>
+              <Empty>Chưa có ca trong khoảng thời gian này.</Empty>
+              {!staff && canEditShift && (
+                <div className="shift-empty-action">
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      void save('shifts/generate', { from: selected, days: range === 'week' ? 7 : 1 })
+                    }
+                  >
+                    Tạo lịch tuần này từ mẫu
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+          <div className="shift-days-stack">
+            {dates.map((day) => {
+              const dayShifts = shifts.filter((s) => s.date === day)
+              const dayRegistered = dayShifts.reduce((n, s) => n + s.registered, 0)
+              const dayCapacity = dayShifts.reduce((n, s) => n + s.capacity, 0)
+              return (
+                <section className={`shift-day-card ${day === data.today ? 'is-today' : ''}`} key={day}>
+                  <div className="shift-day-head">
+                    <div className="shift-day-title">
+                      <h3>
+                        <CalendarDays size={16} />{' '}
+                        {date(day, { weekday: 'long', day: 'numeric', month: 'numeric' })}
+                      </h3>
+                      {day === data.today && <span className="day-today-pill">Hôm nay</span>}
+                    </div>
+                    <span className="shift-day-summary">
+                      {dayShifts.length} ca · {dayRegistered}/{dayCapacity} suất
+                    </span>
+                  </div>
+                  <div className="shift-grid">
+                    {dayShifts.map((s) => (
+                      <article key={s.id} className="shift-card">
+                        <div className="shift-card-body">
+                          <div className="shift-card-title">
+                            <strong>{s.name}</strong>
+                            <Badge
+                              status={
+                                s.mine && s.mine !== 'CANCELLED'
+                                  ? s.mine
+                                  : s.registered >= s.capacity
+                                    ? 'LOW'
+                                    : 'ENOUGH'
+                              }
+                            >
+                              {s.mine && s.mine !== 'CANCELLED'
+                                ? undefined
+                                : s.registered >= s.capacity
+                                  ? 'Đủ người'
+                                  : `Còn ${s.capacity - s.registered} suất`}
+                            </Badge>
+                          </div>
+                          <p>
+                            <Clock3 size={15} /> {time(s.startsAt)} – {time(s.endsAt)}{' '}
+                            <span>
+                              <Users size={15} /> {s.registered}/{s.capacity}
+                            </span>
+                          </p>
+                          <div className={`fill-bar ${s.registered < s.capacity ? 'warn' : ''}`}>
+                            <i
+                              style={{
+                                width: `${Math.min(100, Math.round((s.registered / Math.max(1, s.capacity)) * 100))}%`,
+                              }}
+                            />
+                          </div>
+                          {!staff && s.team?.length ? <p className="team-list">{s.team.join(', ')}</p> : null}
+                          {s.note && <p className="shift-note">{s.note}</p>}
+                        </div>
+                        <div className="shift-card-footer">
+                          {s.allowedRoles?.length && !s.allowedRoles.includes(data.me.role) ? (
+                            <Badge status="CANCELLED">Dành cho chức vụ khác</Badge>
+                          ) : (
+                            <>
+                              {data.now >= s.opensAt &&
+                                data.now < s.closesAt &&
+                                s.mine !== 'CONFIRMED' &&
+                                s.mine !== 'WAITING' && (
+                                  <label className="checkbox">
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedShifts.includes(s.id)}
+                                      onChange={(e) =>
+                                        setSelectedShifts((previous) =>
+                                          e.target.checked
+                                            ? [...previous, s.id]
+                                            : previous.filter((id) => id !== s.id),
+                                        )
+                                      }
+                                    />{' '}
+                                    Chọn ca
+                                  </label>
+                                )}
+                              {((data.now >= s.opensAt && data.now < s.closesAt) ||
+                                ((s.mine === 'CONFIRMED' || s.mine === 'WAITING') &&
+                                  data.now < s.endsAt)) && (
+                                <Button
+                                  size="sm"
+                                  disabled={s.mineCancelStatus === 'PENDING'}
+                                  variant={
+                                    s.mine === 'CONFIRMED' || s.mine === 'WAITING' ? 'secondary' : 'primary'
+                                  }
+                                  onClick={() =>
+                                    void save('shift-registrations', {
+                                      shiftId: s.id,
+                                      cancel: s.mine === 'CONFIRMED' || s.mine === 'WAITING',
+                                    })
+                                  }
+                                >
+                                  {s.mineCancelStatus === 'PENDING'
+                                    ? 'Chờ duyệt hủy ca'
+                                    : s.mine === 'CONFIRMED' || s.mine === 'WAITING'
+                                      ? 'Hủy đăng ký'
+                                      : s.registered >= s.capacity
+                                        ? 'Vào danh sách chờ'
+                                        : 'Đăng ký ca'}
+                                </Button>
+                              )}
+                            </>
+                          )}
+                          {!staff && (canAssignShift || canEditShift) && (
+                            <div className="actions">
+                              {canAssignShift && (
+                                <Button variant="secondary" size="sm" onClick={() => setAssign(s)}>
+                                  Đăng ký
+                                </Button>
+                              )}
+                              {canEditShift && (
+                                <Button variant="ghost" size="sm" onClick={() => openShiftModal(s)}>
+                                  <Pencil size={15} /> Sửa ca
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )
+            })}
+          </div>
         </Panel>
       )}
       {tab === 'Lịch của tôi' && (
@@ -646,31 +756,44 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
             }
           />
           <div className="list">
-            {data.templates.map((t) => (
-              <div className="list-row" key={t.id}>
-                <strong>{t.name}</strong>
-                <span>
-                  {t.start} – {t.end}
-                </span>
-                <span>{t.capacity} người</span>
-                <span>
-                  {data.checklists.find((c) => c.templateId === t.id && c.active)?.name ??
-                    'Chưa gắn checklist'}
-                </span>
-                <Badge status={t.active ? 'ENOUGH' : 'CANCELLED'}>
-                  {t.active ? 'Đang dùng' : 'Đã ngừng'}
-                </Badge>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setEditTemplate(t)
-                    setModal('template')
-                  }}
-                >
-                  <Pencil size={16} /> Sửa
-                </Button>
-              </div>
-            ))}
+            {data.templates.map((t) => {
+              const weekdayNames = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']
+              const dayText =
+                !t.weekdays || t.weekdays.length === 7
+                  ? 'Hằng ngày'
+                  : t.weekdays.map((d) => weekdayNames[d]).join(', ')
+              return (
+                <div className="list-row" key={t.id}>
+                  <div>
+                    <strong>{t.name}</strong>
+                    <small>
+                      {t.start} – {t.end} · {t.capacity} người · {dayText}
+                    </small>
+                    <small>
+                      {data.checklists.find((c) => c.templateId === t.id && c.active)?.name ??
+                        'Chưa gắn checklist'}
+                    </small>
+                  </div>
+                  <div className="actions">
+                    <Badge status={t.autoRepeat !== false ? 'DONE' : 'WAITING'}>
+                      {t.autoRepeat !== false ? 'Lặp hàng tuần' : 'Thủ công'}
+                    </Badge>
+                    <Badge status={t.active ? 'ENOUGH' : 'CANCELLED'}>
+                      {t.active ? 'Đang dùng' : 'Đã ngừng'}
+                    </Badge>
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        setEditTemplate(t)
+                        setModal('template')
+                      }}
+                    >
+                      <Pencil size={16} /> Sửa
+                    </Button>
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </Panel>
       )}
@@ -841,13 +964,16 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              const v = values(e)
               submit(
                 `shifts${editShift ? `/${editShift.id}` : ''}`,
                 {
-                  templateId: v.template,
-                  date: v.date,
-                  capacity: Number(v.capacity),
+                  templateId: shiftForm.templateId,
+                  name: shiftForm.name.trim(),
+                  date: shiftForm.date,
+                  start: shiftForm.start,
+                  end: shiftForm.end,
+                  capacity: Number(shiftForm.capacity),
+                  note: shiftForm.note.trim() || undefined,
                   version: editShift?.version,
                 },
                 editShift ? 'PATCH' : 'POST',
@@ -855,7 +981,27 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
             }}
           >
             <Field label="Mẫu ca">
-              <select name="template" defaultValue={editShift?.templateId} required>
+              <select
+                name="template"
+                value={shiftForm.templateId}
+                onChange={(e) => {
+                  const nextId = e.target.value
+                  const tpl = data.templates.find((t) => t.id === nextId)
+                  setShiftForm((prev) => ({
+                    ...prev,
+                    templateId: nextId,
+                    ...(editShift || !tpl
+                      ? {}
+                      : {
+                          name: tpl.name,
+                          start: tpl.start,
+                          end: tpl.end,
+                          capacity: tpl.capacity,
+                        }),
+                  }))
+                }}
+                required
+              >
                 {data.templates
                   .filter((t) => t.active || t.id === editShift?.templateId)
                   .map((t) => (
@@ -865,21 +1011,102 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                   ))}
               </select>
             </Field>
-            <Field label="Ngày làm">
-              <input type="date" name="date" defaultValue={editShift?.date ?? selected} required />
+            <Field label="Tên ca">
+              <input
+                name="name"
+                value={shiftForm.name}
+                onChange={(e) => setShiftForm((prev) => ({ ...prev, name: e.target.value }))}
+                required
+              />
             </Field>
+            <Field label="Ngày làm">
+              <input
+                type="date"
+                name="date"
+                value={shiftForm.date}
+                onChange={(e) => setShiftForm((prev) => ({ ...prev, date: e.target.value }))}
+                required
+              />
+            </Field>
+            <div className="form-grid">
+              <Field label="Giờ bắt đầu">
+                <input
+                  type="time"
+                  name="start"
+                  value={shiftForm.start}
+                  onChange={(e) => setShiftForm((prev) => ({ ...prev, start: e.target.value }))}
+                  required
+                />
+              </Field>
+              <Field label="Giờ kết thúc">
+                <input
+                  type="time"
+                  name="end"
+                  value={shiftForm.end}
+                  onChange={(e) => setShiftForm((prev) => ({ ...prev, end: e.target.value }))}
+                  required
+                />
+              </Field>
+            </div>
             <Field label="Số người">
               <input
                 type="number"
                 name="capacity"
                 min={1}
                 max={50}
-                defaultValue={editShift?.capacity ?? 4}
+                value={shiftForm.capacity}
+                onChange={(e) => setShiftForm((prev) => ({ ...prev, capacity: Number(e.target.value) || 1 }))}
                 required
               />
             </Field>
+            <Field label="Ghi chú nội dung ca">
+              <textarea
+                name="note"
+                rows={2}
+                placeholder="VD: Đông khách cuối tuần, tăng cường pha chế…"
+                value={shiftForm.note}
+                onChange={(e) => setShiftForm((prev) => ({ ...prev, note: e.target.value }))}
+              />
+            </Field>
+            {editShift && (
+              <div className="dialog-danger-row">
+                <Button type="button" variant="danger" size="sm" onClick={() => setDeleteShift(editShift)}>
+                  <Trash2 size={15} /> Xóa ca này
+                </Button>
+              </div>
+            )}
             <FormActions busy={busy} close={close} />
           </form>
+        </Dialog>
+      )}
+      {deleteShift && (
+        <Dialog title="Xóa ca làm" onClose={() => !deleteShiftBusy && setDeleteShift(undefined)}>
+          <p className="muted">
+            Bạn có chắc muốn xóa ca <strong>{deleteShift.name}</strong> ngày{' '}
+            <strong>{date(deleteShift.date)}</strong>? Nhân viên đã đăng ký sẽ nhận thông báo hủy ca.
+          </p>
+          <div className="form-actions">
+            <Button variant="secondary" disabled={deleteShiftBusy} onClick={() => setDeleteShift(undefined)}>
+              Hủy
+            </Button>
+            <Button
+              variant="danger"
+              disabled={deleteShiftBusy}
+              onClick={() => {
+                setDeleteShiftBusy(true)
+                void save(`shifts/${deleteShift.id}`, { version: deleteShift.version }, 'DELETE')
+                  .then((ok) => {
+                    if (ok) {
+                      setDeleteShift(undefined)
+                      close()
+                    }
+                  })
+                  .finally(() => setDeleteShiftBusy(false))
+              }}
+            >
+              {deleteShiftBusy ? 'Đang xóa…' : 'Xác nhận xóa'}
+            </Button>
+          </div>
         </Dialog>
       )}
       {assign && (
@@ -967,7 +1194,7 @@ export function AttendanceList({ data, save }: PageProps) {
         <Empty />
       ) : (
         <div className="table-wrap">
-          <table>
+          <table className="responsive-table">
             <thead>
               <tr>
                 <th>{isStaff(data) ? 'Ca làm' : 'Nhân viên'}</th>
@@ -983,18 +1210,26 @@ export function AttendanceList({ data, save }: PageProps) {
             <tbody>
               {rows.slice(0, 100).map((x) => (
                 <tr key={x.id}>
-                  <td>
+                  <td data-label={isStaff(data) ? 'Ca làm' : 'Nhân viên'}>
                     <strong>
                       {isStaff(data)
                         ? data.shifts.find((s) => s.id === x.shiftId)?.name
                         : staffName(data, x.employeeId)}
                     </strong>
                   </td>
-                  <td>{date(x.inAt)}</td>
-                  <td>{time(x.inAt)}</td>
-                  <td>{x.outAt ? time(x.outAt) : '—'}</td>
-                  <td>{x.minutes}</td>
-                  <td>
+                  <td data-label="Ngày" className="tabular">
+                    {date(x.inAt)}
+                  </td>
+                  <td data-label="Giờ vào" className="tabular">
+                    {time(x.inAt)}
+                  </td>
+                  <td data-label="Giờ ra" className="tabular">
+                    {x.outAt ? time(x.outAt) : '—'}
+                  </td>
+                  <td data-label="Phút công" className="tabular">
+                    {x.minutes}
+                  </td>
+                  <td data-label="Trạng thái">
                     <Badge status={x.late ? 'LOW' : 'ENOUGH'}>
                       {x.late
                         ? `Muộn ${x.late} phút`
@@ -1005,10 +1240,10 @@ export function AttendanceList({ data, save }: PageProps) {
                             : 'Đang làm'}
                     </Badge>
                   </td>
-                  <td>{x.outstandingReason || '—'}</td>
-                  <td>
+                  <td data-label="Ghi chú tồn đọng">{x.outstandingReason || '—'}</td>
+                  <td className="table-actions-cell">
                     {x.employeeId === data.me.id && (
-                      <Button variant="secondary" onClick={() => setEdit(x)}>
+                      <Button variant="secondary" size="sm" onClick={() => setEdit(x)}>
                         Yêu cầu
                       </Button>
                     )}
@@ -1266,7 +1501,7 @@ export function Payroll({ data, save, token, flash }: PageProps) {
         <Empty>Chưa có chi tiết ngày công trong kỳ.</Empty>
       ) : (
         <div className="table-wrap">
-          <table>
+          <table className="responsive-table">
             <thead>
               <tr>
                 <th>Ngày công</th>
@@ -1284,21 +1519,32 @@ export function Payroll({ data, save, token, flash }: PageProps) {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td>{date(r.date)}</td>
-                  {!staff && <td>{staffName(data, r.employeeId)}</td>}
-                  <td>{r.minutes}</td>
-                  <td>{money(r.hourly)}</td>
-                  <td>{money(r.basePay)}</td>
-                  <td>{money(r.allowance + r.bonus + r.adjustment)}</td>
-                  <td>
+                  <td data-label="Ngày công" className="tabular">
+                    {date(r.date)}
+                  </td>
+                  {!staff && <td data-label="Nhân viên">{staffName(data, r.employeeId)}</td>}
+                  <td data-label="Phút" className="tabular">
+                    {r.minutes}
+                  </td>
+                  <td data-label="Đơn giá" className="tabular">
+                    {money(r.hourly)}
+                  </td>
+                  <td data-label="Lương cơ bản" className="tabular">
+                    {money(r.basePay)}
+                  </td>
+                  <td data-label="Phụ cấp/thưởng/điều chỉnh" className="tabular">
+                    {money(r.allowance + r.bonus + r.adjustment)}
+                  </td>
+                  <td data-label="Tổng" className="tabular">
                     <strong>{money(r.total)}</strong>
                   </td>
                   {!staff &&
                     canEditPay &&
                     (period?.status === 'ESTIMATED' || period?.status === 'PENDING') && (
-                      <td>
+                      <td className="table-actions-cell">
                         <Button
                           variant="ghost"
+                          size="sm"
                           onClick={() => {
                             setDetail(r)
                             setModal('adjust')
@@ -1452,7 +1698,13 @@ export function Today({ data, save, token, flash }: PageProps) {
   const [evidenceUrl, setEvidenceUrl] = useState('')
   const [photoBusy, setPhotoBusy] = useState(false)
   const [outReason, setOutReason] = useState('')
-  const [stockDraft, setStockDraft] = useState<Record<string, { quantity: number; good: boolean }>>({})
+  const [stockOpen, setStockOpen] = useState(false)
+  const [cleanOpen, setCleanOpen] = useState(true)
+  const [stockGroup, setStockGroup] = useState('ALL')
+  const [stockNoteId, setStockNoteId] = useState<string | null>(null)
+  const [stockDraft, setStockDraft] = useState<
+    Record<string, { quantity: number; good: boolean; note: string; checked: boolean }>
+  >({})
   const close = () => {
     setModal(undefined)
     setEvidenceUrl('')
@@ -1527,22 +1779,38 @@ export function Today({ data, save, token, flash }: PageProps) {
     return r?.status !== 'DONE' && r?.status !== 'REVIEW'
   }).length
   const isLastInShift = shift ? (data.shiftTeammatesWorking?.[shift.id] ?? 0) === 0 : false
-  const stock = data.reports.some((r) => r.shiftId === shift?.id)
+  const activeIngredients = data.ingredients
+    .filter((x) => x.active)
+    .sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
+  const stockGroups = [...new Set(activeIngredients.map((x) => x.group))]
+  const stockReport = data.reports.find((r) => r.shiftId === shift?.id)
+  const stock = Boolean(stockReport)
+  const submittedStock = stockReport ? data.stock.filter((x) => x.reportId === stockReport.id) : []
+  const stockTotal = activeIngredients.length
+  const stockDone = stock ? stockTotal : activeIngredients.filter((x) => stockDraft[x.id]?.checked).length
+  const stockPercent = stockTotal ? Math.round((stockDone / stockTotal) * 100) : 0
+  const cleanPercent = checklist.length ? Math.round((done / checklist.length) * 100) : 0
+  const getDraft = (id: string) => stockDraft[id] ?? { quantity: 0, good: true, note: '', checked: false }
+  const updateIngredient = (
+    id: string,
+    patch: Partial<{ quantity: number; good: boolean; note: string; checked: boolean }>,
+  ) =>
+    setStockDraft((prev) => {
+      const cur = prev[id] ?? { quantity: 0, good: true, note: '', checked: false }
+      return { ...prev, [id]: { ...cur, checked: patch.checked ?? true, ...patch } }
+    })
   const localInput = (v: string) => new Date(Date.parse(v) + 7 * 3600000).toISOString().slice(0, 16)
   return (
     <div className="stack">
-      <section className="hero">
-        <div className="hero-content">
-          <div className="hero-kicker">
-            <CalendarDays size={15} />{' '}
-            {date(data.today, { weekday: 'long', day: 'numeric', month: 'numeric' })}
-          </div>
-          <h2>Xin chào, {data.me.name.split(' ')[0]}!</h2>
-          <p>Theo dõi ca làm và công việc hôm nay của bạn.</p>
+      <div className="today-banner">
+        <div className="today-banner-meta">
+          <CalendarDays size={16} strokeWidth={1.75} />
+          <span>{date(data.today, { weekday: 'long', day: 'numeric', month: 'numeric' })}</span>
         </div>
-      </section>
+        <strong>{data.settings?.name ?? 'Cưng Tea'}</strong>
+      </div>
       <div className="overview-grid">
-        <Panel>
+        <Panel className="today-shift-card">
           <SectionTitle
             title="Ca làm của tôi"
             action={
@@ -1562,7 +1830,7 @@ export function Today({ data, save, token, flash }: PageProps) {
               <div className="pay-summary">
                 <div>
                   <strong>{shift.name}</strong>
-                  <span>
+                  <span className="tabular">
                     {time(shift.startsAt)} – {time(shift.endsAt)}
                   </span>
                 </div>
@@ -1570,14 +1838,22 @@ export function Today({ data, save, token, flash }: PageProps) {
                   {event?.outAt ? 'Đã kết thúc' : event ? 'Đang làm' : 'Chưa vào ca'}
                 </Badge>
               </div>
-              <p className="muted">
-                {event
-                  ? `Giờ vào ${time(event.inAt)}${event.outAt ? ` · Giờ ra ${time(event.outAt)} · ${event.minutes} phút công` : ` · Đã làm ${Math.max(0, Math.floor((Date.parse(data.now) - Date.parse(event.inAt)) / 60000))} phút`}`
-                  : 'Chấm công khi bắt đầu làm việc.'}
-              </p>
+              <div className="today-shift-meta">
+                {event && !event.outAt && <span className="live-dot" aria-hidden="true" />}
+                <span>
+                  {event
+                    ? `Giờ vào ${time(event.inAt)}${event.outAt ? ` · Giờ ra ${time(event.outAt)} · ${event.minutes} phút công` : ` · Đã làm ${Math.max(0, Math.floor((Date.parse(data.now) - Date.parse(event.inAt)) / 60000))} phút`}`
+                    : 'Chấm công khi bắt đầu làm việc.'}
+                </span>
+              </div>
               {!event?.outAt && (
-                <Button disabled={working} onClick={() => (event ? setModal('out') : void record('in'))}>
-                  {event ? <LogOut size={16} /> : <LogIn size={16} />}{' '}
+                <Button
+                  size="lg"
+                  block
+                  disabled={working}
+                  onClick={() => (event ? setModal('out') : void record('in'))}
+                >
+                  {event ? <LogOut size={18} strokeWidth={1.75} /> : <LogIn size={18} strokeWidth={1.75} />}{' '}
                   {event ? 'Chấm công ra' : 'Chấm công vào'}
                 </Button>
               )}
@@ -1603,96 +1879,304 @@ export function Today({ data, save, token, flash }: PageProps) {
             <Empty>Bạn chưa có ca làm hôm nay.</Empty>
           )}
         </Panel>
-        <Panel>
-          <SectionTitle title="Báo cáo nguyên liệu đầu ca" action={<PackageOpen size={21} />} />
-          <p className="muted">
-            {stock
-              ? 'Ca này đã gửi báo cáo nguyên liệu.'
-              : 'Kiểm tra số lượng và chất lượng nguyên liệu trong ca.'}
-          </p>
-          {shift && !stock && <Button onClick={() => setModal('stock')}>Gửi báo cáo nguyên liệu</Button>}
-        </Panel>
-        <Panel>
-          <SectionTitle
-            title="Checklist trong ca"
-            sub={`${done}/${checklist.length} công việc hoàn thành`}
-            action={<ClipboardCheck size={21} />}
-          />
-          {checklist.length && shift ? (
-            <div className="list">
-              {checklist.map((task) => {
-                const result = data.results.find((x) => x.shiftId === shift.id && x.itemId === task.id)
-                const tpl = data.checklists.find((c) => c.id === task.checklistId)
-                const needsPhoto = task.requiresPhoto ?? tpl?.requiresPhoto ?? false
-                const isOverdue =
-                  result?.status !== 'DONE' && !!task.dueTime && checklistDue(shift, task.dueTime) <= data.now
-                const isBacklog = !result && shift.endsAt <= data.now
-                return (
-                  <div className="list-row" key={task.id}>
-                    <div>
-                      <strong>{task.name}</strong>
-                      {task.dueTime && (
-                        <small>
-                          Hạn {task.dueTime}
-                          {isOverdue ? ' · Quá hạn' : ''}
-                        </small>
-                      )}
-                      {isBacklog && <Badge status="BACKLOG" />}
-                      {!result && !isBacklog && isOverdue && <Badge status="OVERDUE" />}
-                      {result?.status === 'REWORK' && <small>Quản lý yêu cầu làm lại</small>}
-                      {result && (
-                        <small>
-                          {staffName(data, result.employeeId)} · {time(result.updatedAt)}
-                        </small>
-                      )}
-                      {result?.note && <small>{result.note}</small>}
-                      {result?.evidenceUrl && (
-                        <a href={result.evidenceUrl} target="_blank" rel="noreferrer">
-                          <img src={result.evidenceUrl} alt="Minh chứng" className="evidence-thumb" />
-                        </a>
-                      )}
-                    </div>
-                    {result?.status === 'DONE' || result?.status === 'REVIEW' ? (
-                      <Badge status={result.status} />
-                    ) : (
-                      <div className="actions">
-                        <Button
-                          variant="secondary"
-                          onClick={() => {
-                            setIssue(task.id)
-                            setEvidenceUrl(result?.evidenceUrl ?? '')
-                            setModal('issue')
-                          }}
-                        >
-                          Ghi chú
-                        </Button>
-                        <Button
-                          onClick={() => {
-                            if (needsPhoto) {
-                              setIssue(task.id)
-                              setEvidenceUrl(result?.evidenceUrl ?? '')
-                              setModal('photo')
-                              return
-                            }
-                            void save('checklist-results', {
-                              shiftId: shift.id,
-                              itemId: task.id,
-                              status: 'DONE',
-                              note: result?.note ?? '',
-                            })
-                          }}
-                        >
-                          Hoàn thành
-                        </Button>
+        <Panel className="checklist-panel">
+          <button
+            type="button"
+            className="accordion-trigger"
+            aria-expanded={stockOpen}
+            onClick={() => setStockOpen((v) => !v)}
+          >
+            <div className="accordion-trigger-main">
+              <div className="accordion-heading-row">
+                <h2>Checklist nguyên liệu</h2>
+                <ChevronDown size={18} className={`accordion-chevron ${stockOpen ? 'open' : ''}`} />
+              </div>
+              <p className="accordion-sub">
+                {stock
+                  ? 'Ca này đã gửi báo cáo nguyên liệu.'
+                  : `Đã kiểm ${stockDone}/${stockTotal} nguyên liệu`}
+              </p>
+              <div className="fill-bar">
+                <i style={{ width: `${stockPercent}%` }} />
+              </div>
+            </div>
+            <ProgressRing done={stockDone} total={stockTotal} />
+          </button>
+          <div className={`accordion-body ${stockOpen ? 'open' : ''}`} aria-hidden={!stockOpen}>
+            <div className="accordion-inner">
+              {!shift ? (
+                <Empty>Bạn chưa có ca làm hôm nay.</Empty>
+              ) : stock ? (
+                <div className="list">
+                  {submittedStock.map((item) => {
+                    const ing = data.ingredients.find((x) => x.id === item.ingredientId)
+                    const qStatus = item.quantityStatus ?? item.status
+                    return (
+                      <div className="list-row" key={item.id}>
+                        <div>
+                          <div className="task-title-row">
+                            <strong>{ing?.name ?? item.ingredientId}</strong>
+                            <Badge status={qStatus} />
+                            {!item.good && <Badge status="BAD" />}
+                          </div>
+                          <small className="tabular">
+                            Số lượng: {item.quantity} {ing?.unit}
+                            {item.note ? ` · ${item.note}` : ''}
+                          </small>
+                        </div>
+                        <Badge status="DONE">Đã gửi</Badge>
                       </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <>
+                  <div className="stock-filter-bar">
+                    <div className="stock-group-chips">
+                      <Button
+                        size="sm"
+                        variant={stockGroup === 'ALL' ? 'primary' : 'secondary'}
+                        onClick={() => setStockGroup('ALL')}
+                      >
+                        Tất cả ({stockTotal})
+                      </Button>
+                      {stockGroups.map((g) => (
+                        <Button
+                          key={g}
+                          size="sm"
+                          variant={stockGroup === g ? 'primary' : 'secondary'}
+                          onClick={() => setStockGroup(g)}
+                        >
+                          {g}
+                        </Button>
+                      ))}
+                    </div>
+                    {stockDone < stockTotal && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          setStockDraft((prev) => {
+                            const next = { ...prev }
+                            for (const ing of activeIngredients) {
+                              const cur = next[ing.id] ?? {
+                                quantity: 0,
+                                good: true,
+                                note: '',
+                                checked: false,
+                              }
+                              next[ing.id] = { ...cur, checked: true }
+                            }
+                            return next
+                          })
+                        }
+                      >
+                        <Check size={14} /> Đánh dấu tất cả đã kiểm
+                      </Button>
                     )}
                   </div>
-                )
-              })}
+                  <div className="list">
+                    {activeIngredients
+                      .filter((x) => stockGroup === 'ALL' || x.group === stockGroup)
+                      .map((x) => {
+                        const draft = getDraft(x.id)
+                        const liveStatus =
+                          draft.quantity === 0 ? 'OUT' : draft.quantity <= x.minimum ? 'LOW' : 'ENOUGH'
+                        const showNote = stockNoteId === x.id || Boolean(draft.note)
+                        return (
+                          <div className="list-row stock-check-row" key={x.id}>
+                            <div className="task-title-row">
+                              <strong>{x.name}</strong>
+                              <small className="stock-unit">({x.unit})</small>
+                              <Badge status={liveStatus} />
+                              {!draft.good && <Badge status="BAD" />}
+                              {draft.checked && <Badge status="DONE">Đã kiểm</Badge>}
+                            </div>
+                            <div className="stock-row-controls">
+                              <div className="stepper stepper-sm">
+                                <button
+                                  type="button"
+                                  className="stepper-btn"
+                                  aria-label={`Giảm ${x.name}`}
+                                  onClick={() =>
+                                    updateIngredient(x.id, { quantity: Math.max(0, draft.quantity - 1) })
+                                  }
+                                >
+                                  −
+                                </button>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  aria-label={`Số lượng ${x.name}`}
+                                  value={draft.quantity}
+                                  onChange={(e) =>
+                                    updateIngredient(x.id, {
+                                      quantity: Math.max(0, Number(e.target.value) || 0),
+                                    })
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  className="stepper-btn"
+                                  aria-label={`Tăng ${x.name}`}
+                                  onClick={() => updateIngredient(x.id, { quantity: draft.quantity + 1 })}
+                                >
+                                  +
+                                </button>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant={draft.good ? 'secondary' : 'danger'}
+                                onClick={() => updateIngredient(x.id, { good: !draft.good })}
+                              >
+                                {draft.good ? 'Đạt' : 'Không đạt'}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setStockNoteId((prev) => (prev === x.id ? null : x.id))}
+                              >
+                                <MessageSquare size={14} /> Ghi chú
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant={draft.checked ? 'secondary' : 'primary'}
+                                onClick={() => updateIngredient(x.id, { checked: !draft.checked })}
+                              >
+                                <Check size={14} /> {draft.checked ? 'Đã kiểm' : 'Xác nhận'}
+                              </Button>
+                            </div>
+                            {showNote && (
+                              <input
+                                type="text"
+                                className="stock-inline-note"
+                                placeholder="Ghi chú nguyên liệu…"
+                                value={draft.note}
+                                maxLength={1000}
+                                onChange={(e) => updateIngredient(x.id, { note: e.target.value })}
+                              />
+                            )}
+                          </div>
+                        )
+                      })}
+                  </div>
+                </>
+              )}
             </div>
-          ) : (
-            <Empty>Chưa có công việc cho ca này.</Empty>
+          </div>
+          {shift && !stock && (
+            <div className="checklist-footer">
+              <Button block onClick={() => setModal('stock')}>
+                Gửi báo cáo nguyên liệu
+              </Button>
+            </div>
           )}
+        </Panel>
+        <Panel className="checklist-panel">
+          <button
+            type="button"
+            className="accordion-trigger"
+            aria-expanded={cleanOpen}
+            onClick={() => setCleanOpen((v) => !v)}
+          >
+            <div className="accordion-trigger-main">
+              <div className="accordion-heading-row">
+                <h2>Checklist vệ sinh</h2>
+                <ChevronDown size={18} className={`accordion-chevron ${cleanOpen ? 'open' : ''}`} />
+              </div>
+              <p className="accordion-sub">
+                {done}/{checklist.length} công việc hoàn thành
+              </p>
+              <div className="fill-bar">
+                <i style={{ width: `${cleanPercent}%` }} />
+              </div>
+            </div>
+            <ProgressRing done={done} total={checklist.length} />
+          </button>
+          <div className={`accordion-body ${cleanOpen ? 'open' : ''}`} aria-hidden={!cleanOpen}>
+            <div className="accordion-inner">
+              {checklist.length && shift ? (
+                <div className="list">
+                  {checklist.map((task) => {
+                    const result = data.results.find((x) => x.shiftId === shift.id && x.itemId === task.id)
+                    const tpl = data.checklists.find((c) => c.id === task.checklistId)
+                    const needsPhoto = task.requiresPhoto ?? tpl?.requiresPhoto ?? false
+                    const isOverdue =
+                      result?.status !== 'DONE' &&
+                      !!task.dueTime &&
+                      checklistDue(shift, task.dueTime) <= data.now
+                    const isBacklog = !result && shift.endsAt <= data.now
+                    return (
+                      <div className="list-row" key={task.id}>
+                        <div>
+                          <div className="task-title-row">
+                            <strong>{task.name}</strong>
+                            {isBacklog && <Badge status="BACKLOG" />}
+                            {!result && !isBacklog && isOverdue && <Badge status="OVERDUE" />}
+                          </div>
+                          {task.dueTime && (
+                            <small>
+                              Hạn {task.dueTime}
+                              {isOverdue ? ' · Quá hạn' : ''}
+                            </small>
+                          )}
+                          {result?.status === 'REWORK' && <small>Quản lý yêu cầu làm lại</small>}
+                          {result && (
+                            <small>
+                              {staffName(data, result.employeeId)} · {time(result.updatedAt)}
+                            </small>
+                          )}
+                          {result?.note && <small>{result.note}</small>}
+                          {result?.evidenceUrl && (
+                            <a href={result.evidenceUrl} target="_blank" rel="noreferrer">
+                              <img src={result.evidenceUrl} alt="Minh chứng" className="evidence-thumb" />
+                            </a>
+                          )}
+                        </div>
+                        {result?.status === 'DONE' || result?.status === 'REVIEW' ? (
+                          <Badge status={result.status} />
+                        ) : (
+                          <div className="actions">
+                            <Button
+                              variant="secondary"
+                              onClick={() => {
+                                setIssue(task.id)
+                                setEvidenceUrl(result?.evidenceUrl ?? '')
+                                setModal('issue')
+                              }}
+                            >
+                              Ghi chú
+                            </Button>
+                            <Button
+                              onClick={() => {
+                                if (needsPhoto) {
+                                  setIssue(task.id)
+                                  setEvidenceUrl(result?.evidenceUrl ?? '')
+                                  setModal('photo')
+                                  return
+                                }
+                                void save('checklist-results', {
+                                  shiftId: shift.id,
+                                  itemId: task.id,
+                                  status: 'DONE',
+                                  note: result?.note ?? '',
+                                })
+                              }}
+                            >
+                              Hoàn thành
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <Empty>Chưa có công việc cho ca này.</Empty>
+              )}
+            </div>
+          </div>
         </Panel>
         <Panel>
           <SectionTitle title="Thông báo mới" />
@@ -1711,82 +2195,101 @@ export function Today({ data, save, token, flash }: PageProps) {
         </Panel>
       </div>
       {modal === 'stock' && shift && (
-        <Dialog title="Báo cáo nguyên liệu đầu ca" onClose={close}>
+        <Dialog title="Xác nhận báo cáo nguyên liệu" onClose={close}>
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              const v = values(e)
               submit('stock-reports', {
                 shiftId: shift.id,
-                items: data.ingredients
-                  .filter((x) => x.active)
-                  .map((x) => ({
+                items: activeIngredients.map((x) => {
+                  const d = getDraft(x.id)
+                  return {
                     ingredientId: x.id,
-                    quantity: Number(v[`q-${x.id}`]),
-                    good: v[`g-${x.id}`] === 'true',
-                    note: v[`n-${x.id}`],
-                  })),
+                    quantity: d.quantity,
+                    good: d.good,
+                    note: d.note,
+                  }
+                }),
               })
             }}
           >
-            <div className="stock-form">
-              {data.ingredients
-                .filter((x) => x.active)
-                .map((x) => {
-                  const draft = stockDraft[x.id] ?? { quantity: 0, good: true }
-                  const liveStatus =
-                    draft.quantity === 0 ? 'OUT' : draft.quantity <= x.minimum ? 'LOW' : 'ENOUGH'
-                  return (
-                    <fieldset key={x.id}>
-                      <legend>
-                        {x.name} <Badge status={liveStatus} /> {!draft.good && <Badge status="BAD" />}
-                      </legend>
-                      <div className="form-grid">
-                        <Field label={`Số lượng (${x.unit})`}>
-                          <input
-                            type="number"
-                            min={0}
-                            step="any"
-                            name={`q-${x.id}`}
-                            defaultValue={0}
-                            onChange={(e) =>
-                              setStockDraft((prev) => ({
-                                ...prev,
-                                [x.id]: {
-                                  quantity: Number(e.target.value) || 0,
-                                  good: prev[x.id]?.good ?? true,
-                                },
-                              }))
-                            }
-                            required
-                          />
-                        </Field>
-                        <Field label="Chất lượng">
-                          <select
-                            name={`g-${x.id}`}
-                            defaultValue="true"
-                            onChange={(e) =>
-                              setStockDraft((prev) => ({
-                                ...prev,
-                                [x.id]: {
-                                  quantity: prev[x.id]?.quantity ?? 0,
-                                  good: e.target.value === 'true',
-                                },
-                              }))
-                            }
-                          >
-                            <option value="true">Đạt</option>
-                            <option value="false">Không đạt</option>
-                          </select>
-                        </Field>
-                      </div>
-                      <Field label="Ghi chú">
-                        <input name={`n-${x.id}`} maxLength={1000} />
-                      </Field>
-                    </fieldset>
-                  )
-                })}
-            </div>
+            {(() => {
+              let enough = 0
+              let low = 0
+              let out = 0
+              let bad = 0
+              const flagged: Array<{
+                id: string
+                name: string
+                unit: string
+                quantity: number
+                good: boolean
+                status: string
+              }> = []
+              for (const x of activeIngredients) {
+                const d = getDraft(x.id)
+                const st = d.quantity === 0 ? 'OUT' : d.quantity <= x.minimum ? 'LOW' : 'ENOUGH'
+                if (st === 'ENOUGH') enough += 1
+                else if (st === 'LOW') low += 1
+                else out += 1
+                if (!d.good) bad += 1
+                if (st !== 'ENOUGH' || !d.good) {
+                  flagged.push({
+                    id: x.id,
+                    name: x.name,
+                    unit: x.unit,
+                    quantity: d.quantity,
+                    good: d.good,
+                    status: st,
+                  })
+                }
+              }
+              const unchecked = stockTotal - stockDone
+              return (
+                <>
+                  {stockTotal > 0 && (
+                    <div className="stock-bar" aria-hidden="true">
+                      {enough > 0 && <span className="seg-enough" style={{ flex: enough }} />}
+                      {low > 0 && <span className="seg-low" style={{ flex: low }} />}
+                      {out > 0 && <span className="seg-out" style={{ flex: out }} />}
+                      {bad > 0 && <span className="seg-bad" style={{ flex: bad }} />}
+                    </div>
+                  )}
+                  <div className="stock-pills">
+                    <Badge status="ENOUGH">Đủ: {enough}</Badge>
+                    <Badge status="LOW">Sắp hết: {low}</Badge>
+                    <Badge status="OUT">Hết: {out}</Badge>
+                    <Badge status="BAD">Không đạt: {bad}</Badge>
+                  </div>
+                  {unchecked > 0 && (
+                    <p className="muted">
+                      Còn {unchecked} nguyên liệu chưa đánh dấu đã kiểm (sẽ gửi với số lượng hiện tại).
+                    </p>
+                  )}
+                  {flagged.length > 0 && (
+                    <div className="list">
+                      {flagged.slice(0, 6).map((f) => (
+                        <div className="list-row" key={f.id}>
+                          <div>
+                            <strong>{f.name}</strong>
+                            <small className="tabular">
+                              {f.quantity} {f.unit}
+                            </small>
+                          </div>
+                          <div className="actions">
+                            <Badge status={f.status} />
+                            {!f.good && <Badge status="BAD" />}
+                          </div>
+                        </div>
+                      ))}
+                      {flagged.length > 6 && (
+                        <small className="muted">Và {flagged.length - 6} nguyên liệu cảnh báo khác.</small>
+                      )}
+                    </div>
+                  )}
+                </>
+              )
+            })()}
             <FormActions busy={busy} close={close} label="Gửi báo cáo" />
           </form>
         </Dialog>
@@ -2118,7 +2621,7 @@ export function StockReports({ data }: { data: Workspace }) {
         <Empty>Chưa có báo cáo nguyên liệu.</Empty>
       ) : (
         <div className="table-wrap">
-          <table>
+          <table className="responsive-table">
             <thead>
               <tr>
                 <th>Nguyên liệu</th>
@@ -2133,23 +2636,23 @@ export function StockReports({ data }: { data: Workspace }) {
                 const item = data.ingredients.find((i) => i.id === x.ingredientId)
                 return (
                   <tr key={x.id}>
-                    <td>
+                    <td data-label="Nguyên liệu">
                       <strong>{item?.name}</strong>
                     </td>
-                    <td>
+                    <td data-label="Số lượng" className="tabular">
                       {x.quantity} {item?.unit}
                     </td>
-                    <td>
+                    <td data-label="Tình trạng số lượng">
                       {x.quantityStatus || x.status !== 'BAD' ? (
                         <Badge status={x.quantityStatus ?? x.status} />
                       ) : (
                         'Chưa lưu ngưỡng'
                       )}
                     </td>
-                    <td>
+                    <td data-label="Chất lượng">
                       <Badge status={x.good ? 'ENOUGH' : 'BAD'}>{x.good ? 'Đạt' : 'Có vấn đề'}</Badge>
                     </td>
-                    <td>{x.note || '—'}</td>
+                    <td data-label="Ghi chú">{x.note || '—'}</td>
                   </tr>
                 )
               })}

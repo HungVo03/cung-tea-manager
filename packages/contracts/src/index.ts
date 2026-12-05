@@ -114,6 +114,7 @@ export const entities = {
     opensAt: instant,
     closesAt: instant,
     capacity: positive,
+    note: note.optional(),
   }),
   ShiftRegistrations: base.extend({
     shiftId: id,
@@ -348,7 +349,17 @@ export const inputs = {
   employees: employeeInput,
   roles: z.object({ code: roleSchema, name, permissions: z.array(z.enum(permissions)) }),
   'shift-templates': templateInput,
-  shifts: z.object({ templateId: id, date: day, capacity: positive.max(50).optional() }),
+  shifts: z
+    .object({
+      templateId: id,
+      date: day,
+      name: name.optional(),
+      start: clock.optional(),
+      end: clock.optional(),
+      capacity: positive.max(50).optional(),
+      note: note.optional(),
+    })
+    .refine((v) => !v.start || !v.end || v.start !== v.end, 'Giờ bắt đầu và kết thúc phải khác nhau'),
   'shift-registrations': z.object({ shiftId: id, employeeId: id.optional(), cancel: z.boolean().optional() }),
   'attendance-events': z.object({
     shiftId: id,
@@ -429,10 +440,13 @@ export const patchInputs = {
   roles: z.object({ permissions: z.array(z.enum(permissions)) }),
   'shift-registrations': version.extend({ status: review }),
   'shift-templates': inputs['shift-templates'].safeExtend(version.shape),
-  shifts: inputs.shifts.extend(version.shape),
+  shifts: inputs.shifts.safeExtend(version.shape),
   'attendance-requests': version.extend({ status: review }),
   'payroll-periods': payrollPatch,
-  checklists: inputs.checklists.extend(version.shape),
+  checklists: z.union([
+    inputs.checklists.extend(version.shape).extend({ active: z.boolean().optional() }),
+    version.extend({ active: z.boolean() }),
+  ]),
   'checklist-results': version.extend({ status: z.enum(['DONE', 'REWORK']), note: note.optional() }),
   ingredients: inputs.ingredients.extend(version.shape),
   notifications: z.object({}),

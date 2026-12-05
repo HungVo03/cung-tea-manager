@@ -16,7 +16,6 @@ import {
   Store,
   UserRound,
   Users,
-  X,
 } from 'lucide-react'
 import '@fontsource/be-vietnam-pro/vietnamese-400.css'
 import '@fontsource/be-vietnam-pro/vietnamese-500.css'
@@ -44,6 +43,12 @@ import {
 } from './lib/client'
 import type { PushConfig } from './lib/push'
 import type { Save } from './features/operations'
+import { LucianToast } from './components/lucian'
+import './components/lucian-tokens.css'
+import './components/lucian-416.css'
+import './components/lucian-433.css'
+import './components/lucian-435.css'
+import './components/lucian-014.css'
 import './style.css'
 const DashboardPage = lazy(() => import('./features/dashboard').then((x) => ({ default: x.DashboardPage })))
 const Employees = lazy(() => import('./features/operations').then((x) => ({ default: x.Employees })))
@@ -105,7 +110,7 @@ function App() {
     busy: boolean
     error?: string
   }>({ checked: false, pendingId: null, committed: false, busy: false })
-  const active = session ?? (config.data?.mode === 'demo' && session !== '' ? 'demo-owner' : '')
+  const active = session ?? ''
   const refreshPending = useRef<Promise<string | null> | null>(null)
   const refreshSession = () => {
     if (refreshPending.current) return refreshPending.current
@@ -226,7 +231,13 @@ function App() {
       await qc.invalidateQueries({
         predicate: (q) => ['workspace', 'dashboard', 'report', 'devices'].includes(String(q.queryKey[0])),
       })
-      flash(path === 'demo-reset' ? 'Đã khôi phục dữ liệu mẫu.' : 'Đã lưu thay đổi.')
+      flash(
+        path === 'demo-reset'
+          ? 'Đã khôi phục dữ liệu mẫu.'
+          : method === 'DELETE'
+            ? 'Đã xóa thành công.'
+            : 'Đã lưu thay đổi.',
+      )
       return true
     } catch (error) {
       flash((error as Error).message, true)
@@ -239,23 +250,7 @@ function App() {
         <Loading />
       </div>
     )
-  const toastView = toast && (
-    <div
-      className={`toast ${toast.error ? 'error' : ''}`}
-      role={toast.error ? 'alert' : 'status'}
-      key={toast.id}
-    >
-      {toast.error ? <X size={18} /> : <Check size={18} />} {toast.message}
-      <button
-        type="button"
-        className="icon-button"
-        aria-label="Đóng thông báo"
-        onClick={() => setToast(undefined)}
-      >
-        <X size={15} />
-      </button>
-    </div>
-  )
+  const toastView = <LucianToast toast={toast} onDismiss={() => setToast(undefined)} />
   if (config.isError || !active || info.isError) {
     const showPendingRecovery =
       config.data?.mode === 'production' &&
@@ -488,6 +483,34 @@ function App() {
   }
   const props = data ? { data, save, token: active, flash } : undefined
   const unread = data?.notifications.filter((x) => !x.read).length ?? 0
+  const pendingShiftsCount = data
+    ? data.requests.filter((r) => r.status === 'PENDING').length +
+      data.registrations.filter((r) => r.cancelStatus === 'PENDING').length
+    : 0
+  const activeTodayShift = data?.shifts.find(
+    (s) =>
+      s.mine === 'CONFIRMED' &&
+      (s.date === data.today || data.attendance.some((a) => a.shiftId === s.id && !a.outAt)),
+  )
+  const pendingTodayTasks =
+    data && activeTodayShift
+      ? data.items.filter(
+          (item) =>
+            item.active &&
+            data.checklists.some(
+              (c) => c.active && c.id === item.checklistId && c.templateId === activeTodayShift.templateId,
+            ) &&
+            !data.results.some(
+              (r) => r.shiftId === activeTodayShift.id && r.itemId === item.id && r.status === 'DONE',
+            ),
+        ).length
+      : 0
+  const navBadges: Record<string, number> = staff
+    ? { today: pendingTodayTasks }
+    : {
+        shifts: pendingShiftsCount,
+        work: data?.dashboard?.overdueTasks ?? 0,
+      }
   return (
     <div className="shell">
       <a href="#main" className="skip-link">
@@ -496,7 +519,7 @@ function App() {
       <aside className="sidebar">
         <a href={staff ? '#today' : '#overview'} className="brand">
           <span className="brand-icon">
-            <Coffee size={22} />
+            <Coffee size={20} strokeWidth={1.75} />
           </span>
           <span>
             <strong>Cưng Tea</strong>
@@ -508,7 +531,7 @@ function App() {
             {data?.settings?.logoUrl ? (
               <img src={data.settings.logoUrl} alt="" className="store-logo" />
             ) : (
-              <Store size={18} />
+              <Store size={18} strokeWidth={1.75} />
             )}
           </span>
           <span>
@@ -516,20 +539,27 @@ function App() {
             <small>{data?.settings?.contactPhone || 'Chi nhánh chính'}</small>
           </span>
         </div>
-        <div className="nav-label">KHÔNG GIAN LÀM VIỆC</div>
+        <div className="nav-label">Không gian làm việc</div>
         <nav aria-label="Điều hướng chính" className="nav">
-          {nav.map(({ id, label, icon: Icon }) => (
-            <a
-              className={current.id === id ? 'active' : ''}
-              aria-current={current.id === id ? 'page' : undefined}
-              href={`#${id}`}
-              key={id}
-            >
-              <Icon size={19} />
-              <span>{label}</span>
-              {current.id === id && <ChevronRight size={15} className="nav-chevron" />}
-            </a>
-          ))}
+          {nav.map(({ id, label, icon: Icon }) => {
+            const count = navBadges[id] ?? 0
+            return (
+              <a
+                className={current.id === id ? 'active' : ''}
+                aria-current={current.id === id ? 'page' : undefined}
+                href={`#${id}`}
+                key={id}
+              >
+                <Icon size={18} strokeWidth={1.75} />
+                <span>{label}</span>
+                {count > 0 ? (
+                  <span className="side-nav-badge">{count > 99 ? '99+' : count}</span>
+                ) : (
+                  current.id === id && <ChevronRight size={15} className="nav-chevron" />
+                )}
+              </a>
+            )
+          })}
         </nav>
         <div className="side-bottom">
           {data?.mode === 'demo' && (
@@ -577,7 +607,7 @@ function App() {
           <div className="header-actions">
             {data?.mode === 'demo' && (
               <button type="button" className="demo-pill" onClick={() => setPopup('account')}>
-                <i /> DEMO <ChevronDown size={13} />
+                <i /> Demo <ChevronDown size={13} />
               </button>
             )}
             <button
@@ -586,8 +616,8 @@ function App() {
               aria-label={`Thông báo${unread ? ` (${unread} chưa đọc)` : ''}`}
               onClick={() => setPopup('bell')}
             >
-              <Bell size={20} />
-              {unread > 0 && <i />}
+              <Bell size={18} strokeWidth={1.75} />
+              {unread > 0 && <span className="notify-badge">{unread > 9 ? '9+' : unread}</span>}
             </button>
             <button
               type="button"
@@ -616,55 +646,57 @@ function App() {
             <Loading />
           ) : (
             <Suspense fallback={<Loading />}>
-              {current.id === 'overview' && (
-                <DashboardPage
-                  data={props.data}
-                  token={active}
-                  go={go}
-                  generate={() => setPopup('generate')}
-                />
-              )}
-              {current.id === 'employees' && <Employees {...props} />}
-              {current.id === 'shifts' && (
-                <Shifts
-                  key={active + page}
-                  {...props}
-                  initialTab={
-                    page.endsWith('/payroll')
-                      ? staff
-                        ? 'Thu nhập'
-                        : 'Tiền lương'
-                      : page.endsWith('/requests')
-                        ? 'Yêu cầu điều chỉnh'
-                        : page.endsWith('/mine')
-                          ? staff
-                            ? 'Lịch của tôi'
-                            : 'Ca của tôi'
-                          : undefined
-                  }
-                />
-              )}
-              {current.id === 'work' && (
-                <Work
-                  key={page}
-                  {...props}
-                  initialTab={page.endsWith('/stock') ? 'Báo cáo nguyên liệu' : undefined}
-                />
-              )}
-              {current.id === 'more' && (
-                <More {...props} identity={config.data?.identity} onLogout={logout} />
-              )}
-              {current.id === 'today' && <Today {...props} />}
-              {current.id === 'history' && <History {...props} />}
-              {current.id === 'profile' && (
-                <Profile
-                  data={props.data}
-                  token={active}
-                  identity={config.data?.identity}
-                  flash={flash}
-                  onLogout={logout}
-                />
-              )}
+              <div className="view-stage" key={current.id}>
+                {current.id === 'overview' && (
+                  <DashboardPage
+                    data={props.data}
+                    token={active}
+                    go={go}
+                    generate={() => setPopup('generate')}
+                  />
+                )}
+                {current.id === 'employees' && <Employees {...props} />}
+                {current.id === 'shifts' && (
+                  <Shifts
+                    key={active + page}
+                    {...props}
+                    initialTab={
+                      page.endsWith('/payroll')
+                        ? staff
+                          ? 'Thu nhập'
+                          : 'Tiền lương'
+                        : page.endsWith('/requests')
+                          ? 'Yêu cầu điều chỉnh'
+                          : page.endsWith('/mine')
+                            ? staff
+                              ? 'Lịch của tôi'
+                              : 'Ca của tôi'
+                            : undefined
+                    }
+                  />
+                )}
+                {current.id === 'work' && (
+                  <Work
+                    key={page}
+                    {...props}
+                    initialTab={page.endsWith('/stock') ? 'Báo cáo nguyên liệu' : undefined}
+                  />
+                )}
+                {current.id === 'more' && (
+                  <More {...props} identity={config.data?.identity} onLogout={logout} />
+                )}
+                {current.id === 'today' && <Today {...props} />}
+                {current.id === 'history' && <History {...props} />}
+                {current.id === 'profile' && (
+                  <Profile
+                    data={props.data}
+                    token={active}
+                    identity={config.data?.identity}
+                    flash={flash}
+                    onLogout={logout}
+                  />
+                )}
+              </div>
               {popup === 'generate' && (
                 <Generate data={props.data} save={save} close={() => setPopup(undefined)} />
               )}
@@ -677,12 +709,16 @@ function App() {
         aria-label="Điều hướng trên điện thoại"
         style={{ gridTemplateColumns: `repeat(${nav.length},1fr)` }}
       >
-        {nav.map(({ id, label, icon: Icon }) => (
-          <a href={`#${id}`} aria-current={current.id === id ? 'page' : undefined} key={id}>
-            <Icon size={20} />
-            <span>{label}</span>
-          </a>
-        ))}
+        {nav.map(({ id, label, icon: Icon }) => {
+          const count = navBadges[id] ?? 0
+          return (
+            <a href={`#${id}`} aria-current={current.id === id ? 'page' : undefined} key={id}>
+              <Icon size={20} strokeWidth={1.75} />
+              {count > 0 && <span className="nav-badge">{count > 99 ? '99+' : count}</span>}
+              <span>{label}</span>
+            </a>
+          )
+        })}
       </nav>
       {popup === 'account' && data && (
         <Dialog title="Tài khoản" onClose={() => setPopup(undefined)}>

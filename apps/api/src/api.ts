@@ -155,13 +155,26 @@ export function createApi(options: Options) {
         throw new Problem(401, 'TOKEN', 'Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại.')
     }
     const method = c.req.method
-    const write = method === 'POST' || method === 'PATCH'
+    const write = method === 'POST' || method === 'PATCH' || method === 'DELETE'
     requireThat(write || method === 'GET', 'Phương thức không được hỗ trợ.', 404)
-    const body: unknown = write
-      ? await c.req.json().catch(() => {
-          throw new Problem(400, 'JSON', 'Nội dung JSON không hợp lệ.')
-        })
-      : null
+    const body: unknown =
+      method === 'DELETE'
+        ? await (async () => {
+            const raw = await c.req.text()
+            if (raw.trim()) {
+              try {
+                return JSON.parse(raw)
+              } catch {
+                throw new Problem(400, 'JSON', 'Nội dung JSON không hợp lệ.')
+              }
+            }
+            return c.req.query('version') ? { version: Number(c.req.query('version')) } : {}
+          })()
+        : write
+          ? await c.req.json().catch(() => {
+              throw new Problem(400, 'JSON', 'Nội dung JSON không hợp lệ.')
+            })
+          : null
     const op = c.req.header('Idempotency-Key')
     requireThat(!op || /^[A-Za-z0-9_.-]{1,100}$/.test(op), 'Mã thao tác không hợp lệ.', 400)
     if (resource === 'uploads' && !id) {

@@ -3,35 +3,50 @@ import { Slot } from '@radix-ui/react-slot'
 import { Inbox, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { statusLabels } from '../lib/client'
+import { SegmentedTabs } from './lucian'
 export function Button({
   className,
   variant = 'primary',
+  size = 'md',
+  block = false,
   asChild = false,
   type = 'button',
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger'
+  size?: 'sm' | 'md' | 'lg'
+  block?: boolean
   asChild?: boolean
 }) {
   const Component = asChild ? Slot : 'button'
-  return <Component className={clsx('btn', `btn-${variant}`, className)} type={type} {...props} />
+  return (
+    <Component
+      className={clsx(
+        'btn',
+        `btn-${variant}`,
+        size !== 'md' && `btn-${size}`,
+        block && 'btn-block',
+        className,
+      )}
+      type={type}
+      {...props}
+    />
+  )
 }
 export function Panel({ children, className }: { children: ReactNode; className?: string }) {
   return <section className={clsx('panel', className)}>{children}</section>
 }
 export function Badge({ status, children }: { status?: string; children?: ReactNode }) {
+  const tone = status
+    ? ['OUT', 'BAD', 'REJECTED', 'ISSUE', 'REWORK', 'CANCELLED', 'OVERDUE', 'BACKLOG'].includes(status)
+      ? 'bad'
+      : ['LOW', 'WAITING', 'PENDING', 'REVIEW', 'ESTIMATED'].includes(status)
+        ? 'warn'
+        : 'good'
+    : undefined
   return (
-    <span
-      className={clsx(
-        'badge',
-        status &&
-          (['OUT', 'BAD', 'REJECTED', 'ISSUE', 'REWORK', 'CANCELLED', 'OVERDUE', 'BACKLOG'].includes(status)
-            ? 'bad'
-            : ['LOW', 'WAITING', 'PENDING', 'REVIEW', 'ESTIMATED'].includes(status)
-              ? 'warn'
-              : 'good'),
-      )}
-    >
+    <span className={clsx('badge', tone)}>
+      {tone && <i className="badge-dot" aria-hidden="true" />}
       {children ?? statusLabels[status ?? ''] ?? status}
     </span>
   )
@@ -39,7 +54,7 @@ export function Badge({ status, children }: { status?: string; children?: ReactN
 export function Empty({ children = 'Chưa có dữ liệu.' }: { children?: ReactNode }) {
   return (
     <div className="empty">
-      <Inbox size={24} />
+      <Inbox size={24} strokeWidth={1.5} />
       <span>{children}</span>
     </div>
   )
@@ -69,14 +84,23 @@ export function Dialog({
     ref.current?.showModal()
   }, [])
   return (
-    <dialog ref={ref} className="dialog" onCancel={onClose}>
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Native dialog handles Escape via onCancel; backdrop click closes sheet.
+    <dialog
+      ref={ref}
+      className="dialog"
+      onCancel={onClose}
+      onClick={(e) => {
+        if (e.target === ref.current) onClose()
+      }}
+    >
+      <div className="dialog-handle" aria-hidden="true" />
       <div className="dialog-heading">
         <h2>{title}</h2>
         <button type="button" className="icon-button" aria-label="Đóng" onClick={onClose}>
-          <X size={19} />
+          <X size={18} strokeWidth={1.75} />
         </button>
       </div>
-      {children}
+      <div className="dialog-body">{children}</div>
     </dialog>
   )
 }
@@ -100,15 +124,7 @@ export function Tabs({
   current: string
   onChange: (value: string) => void
 }) {
-  return (
-    <fieldset className="tabs" aria-label="Chọn nội dung">
-      {tabs.map((tab) => (
-        <button type="button" key={tab} aria-pressed={current === tab} onClick={() => onChange(tab)}>
-          {tab}
-        </button>
-      ))}
-    </fieldset>
-  )
+  return <SegmentedTabs tabs={tabs} current={current} onChange={onChange} />
 }
 export function Meter({ value }: { value: number }) {
   return <progress className="meter" value={value} max={100} aria-label="Tiến độ" />
