@@ -4,7 +4,22 @@ React/Vite → Hono /api/v1 → services/domain → Repository → lưu trữ. Q
 
 Demo Vite dùng tệp JSON ghi nguyên tử bằng rename. Demo Worker dùng Durable Object Storage. Production phối hợp mọi đọc/ghi trong một Durable Object và chỉ lưu nghiệp vụ chính thức tại Google Sheets. File tracking tiến độ là tài liệu riêng.
 
-## Schema
+## Lưu trữ Google Sheets
+
+Spreadsheet mới có 15 tab, tổng 159 cột lưới. Các tab nghiệp vụ tách số, boolean và văn bản thành cột riêng, có bộ lọc. Cột type phân biệt các loại bản ghi chung tab.
+
+| Tab gộp          | Dữ liệu                                           |
+| ---------------- | ------------------------------------------------- |
+| Access           | Vai trò và quyền                                  |
+| ShiftSchedule    | Mẫu ca và lịch ca                                 |
+| Timekeeping      | Chấm công và yêu cầu điều chỉnh                   |
+| InventoryReports | Phiếu nguyên liệu và dòng chi tiết                |
+| Checklists       | Mẫu checklist và mục checklist                    |
+| System           | Thiết bị, nhật ký, thao tác ghi và tác vụ định kỳ |
+
+Chín tab riêng gồm Employees, ShiftRegistrations, SalaryRates, PayrollPeriods, PayrollDetails, ChecklistResults, Ingredients, Notifications và Settings. System lưu nội dung kỹ thuật dưới dạng JSON. API, demo và bản sao JSON tiếp tục dùng 23 nhóm dữ liệu bên dưới. Adapter tự nhận diện spreadsheet cũ.
+
+## Hợp đồng dữ liệu
 
 Trường chính xác, kiểu dữ liệu, nullable và validation nằm trong packages/contracts/src/index.ts. Mỗi bảng có id, version, createdAt, updatedAt. Các khóa ngoại dưới đây đều là ID ổn định.
 
@@ -36,6 +51,6 @@ Trường chính xác, kiểu dữ liệu, nullable và validation nằm trong p
 
 ## Nhất quán
 
-Queue chạy tuần tự trong một Durable Object. Trước khi ghi, API xác nhận phân quyền, phiên bản và điều kiện nghiệp vụ. Google Sheets nhận cập nhật nhiều bảng trong một batch có marker commit trong Operations. Khi mất kết nối, adapter đọc lại marker và giữ khóa ghi nếu kết quả còn bất định. Retry với backoff áp dụng cho lượt đọc và phản hồi quota ghi rõ ràng. Thiết kế giả định chỉ Worker và script khởi tạo được ghi vào spreadsheet.
+Queue chạy tuần tự trong một Durable Object. Trước khi ghi, API xác nhận phân quyền, phiên bản và điều kiện nghiệp vụ. Google Sheets nhận cập nhật nhiều bảng trong một batch có marker commit trong nhóm Operations. Khi mất kết nối, adapter đọc lại marker và giữ khóa ghi nếu kết quả còn bất định. Retry với backoff áp dụng cho lượt đọc và phản hồi quota ghi rõ ràng. Thiết kế giả định chỉ Worker và script khởi tạo được ghi vào spreadsheet.
 
 Thao tác ghi từ UI có Idempotency-Key. Key gắn với actor, đích và hash nội dung. Máy khách dùng lại key khi kết nối lỗi ngay trong lượt gửi. Đăng ký trùng, chấm công trùng, checklist chung và báo cáo ca được chặn bởi nghiệp vụ. Các quản lý đọc, sửa và xét duyệt trong phạm vi quyền được cấp.

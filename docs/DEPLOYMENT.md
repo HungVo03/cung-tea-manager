@@ -18,9 +18,17 @@ Cloudflare có Durable Objects SQLite ở gói Free. Google Sheets có hạn m�
 
 1. Tạo spreadsheet nghiệp vụ riêng, bật Sheets API và Drive API trong dự án Google Cloud, rồi cấp quyền chỉnh sửa spreadsheet cho service account. Thư mục sao lưu cần thuộc Shared Drive có quyền phù hợp cho service account.
 2. Nạp SHEETS_ID, GOOGLE_CLIENT_EMAIL và GOOGLE_PRIVATE_KEY vào môi trường shell riêng. Chạy `pnpm schema` để kiểm tra. Với bảng trống, chạy `pnpm schema --apply` để thêm các tab thiếu. Script dừng khi tiêu đề tab hiện có không khớp. Nó giữ nguyên dữ liệu sẵn có.
-3. Các tiêu đề cột lấy từ schema. Giá trị ô được lưu dạng văn bản chứa JSON nguyên thủy để giữ chính xác đơn vị tiền, boolean, chuỗi, mảng và giá trị rỗng. Ví dụ UID có dấu ngoặc kép trong ô văn bản. Đặt OWNER_UID, OWNER_NAME và OWNER_EMAIL, rồi chạy `pnpm bootstrap --apply` để tạo chủ quán và cấu hình ban đầu khi các tab cấu hình còn trống.
+3. Spreadsheet mới dùng 15 tab và có bộ lọc. Nếu file mới có tab mặc định, kiểm tra tab đó trống trước khi xóa. Đặt OWNER_UID, OWNER_NAME và OWNER_EMAIL, rồi chạy `pnpm bootstrap --apply` khi dữ liệu cấu hình còn trống.
 4. Thêm DRIVE_FOLDER_ID để scheduler ghi một bản sao JSON mỗi ngày (giờ Việt Nam). Có thể tải và phục hồi bản sao từ tài khoản Chủ quán. Token thiết bị được loại khỏi bản sao khi xuất, vì vậy thiết bị cần đăng ký lại sau khôi phục.
-5. Khi adapter báo chờ đối soát, xem khóa `pending` trong Durable Object và kiểm tra ID marker ở tab Operations. Nếu marker xuất hiện, lượt đọc tiếp theo tự mở khóa. Nếu provider xác nhận yêu cầu đã thất bại và marker vắng mặt, cần vận hành có kiểm soát để giải phóng pending. Lưu snapshot trước mọi thao tác phục hồi thủ công.
+5. Khi adapter báo chờ đối soát, xem khóa `pending` trong Durable Object và đối chiếu ID pending với trường request của dòng system_sheet_commit trong tab System hoặc Operations. Nếu khớp, lượt đọc tiếp theo tự mở khóa. Nếu provider xác nhận yêu cầu đã thất bại và marker vắng mặt, cần vận hành có kiểm soát để giải phóng pending. Lưu snapshot trước mọi thao tác phục hồi thủ công.
+
+### Chuyển từ 23 tab sang 15 tab
+
+1. Tạm dừng các nguồn ghi, kiểm tra Durable Object đã đối soát hết pending và giữ một bản sao JSON riêng.
+2. Dùng SHEETS_ID của spreadsheet đích trống, chạy `pnpm schema --apply`. Đặt SOURCE_SHEETS_ID là spreadsheet 23 tab.
+3. Chạy `pnpm schema:migrate` để kiểm tra. Thêm `--apply` để sao chép sang đích và đọc lại đối chiếu từng nhóm bản ghi. `pnpm schema:migrate --verify` chạy đối soát độc lập trước khi phát sinh ghi ở đích. Dữ liệu nghiệp vụ được kiểm tra đầy đủ, marker kỹ thuật được tạo mới. Bản ghi copy trực tiếp có thể chứa token thiết bị, vì vậy quyền của đích phải giới hạn như nguồn.
+4. Chỉ chuyển cấu hình SHEETS_ID của Worker sau khi đối soát thành công. Giữ nguồn để có thể quay lại trước khi ghi ở đích. Sau khi đích đã có dữ liệu mới, cần đối soát chênh lệch trước khi quay lại.
+5. Mỗi ô JSON giới hạn an toàn 49.000 ký tự và mỗi lô ghi 1,8 MB. Với snapshot lớn hơn giới hạn, cần chia kế hoạch chuyển đổi và đối soát trước khi dùng dữ liệu thật.
 
 ## Firebase
 

@@ -10,9 +10,11 @@
     "lint": "biome check .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage --coverage.include=apps/api/src/** --coverage.include=packages/contracts/src/** --coverage.reportsDirectory=.data/coverage",
     "test:e2e": "playwright test",
     "dev:worker": "wrangler dev",
     "schema": "node --experimental-transform-types scripts/sheets.ts",
+    "schema:migrate": "node --experimental-transform-types scripts/sheets-migrate.ts",
     "bootstrap": "node --experimental-transform-types scripts/bootstrap.ts"
   },
   "dependencies": {
@@ -40,6 +42,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "@vitest/coverage-v8": "4.1.12",
     "tailwindcss": "^4.3.5",
     "typescript": "~5.9.3",
     "vite": "^7.3.8",

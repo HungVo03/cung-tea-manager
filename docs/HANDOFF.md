@@ -1,5 +1,13 @@
 # Bàn giao Cưng Tea Manager
 
+## T03 / T14 / T16 / T19 / T20 / T23 / T24 — Google Sheets và hợp đồng API, 05/12/2026
+
+- Phụ trách Codex Desktop. Nhánh `codex/t20-t24-minimal-storage`, worktree `E:/cungteamanager-t20-t24`. Schema `e1bad7c`, API `653f40d`. Phạm vi `apps/api/src`, `packages/contracts/src/index.ts`, `scripts/sheets*.ts`, `scripts/bootstrap.ts`, `tests` và tài liệu bàn giao.
+- Spreadsheet pilot riêng có dữ liệu hư cấu. Đã tạo 15 tab có cột riêng theo nghiệp vụ, giảm từ 598 xuống 159 cột lưới tính trên toàn bộ file. Đã chuyển và đối chiếu sau khi đọc lại 1.014 bản ghi nguồn gồm marker kỹ thuật. Schema cũ vẫn được adapter hỗ trợ. Bản thử 5 tab đã được thay thế. [Google Sheets pilot 15 tab](https://docs.google.com/spreadsheets/d/1I2qDVESIVT9azItaedb6zUjleOcLMmMdm0HIPjwfB_g/edit)
+- API Google Sheets thật dùng định danh pilot giả. Đạt ghi sau 429 giả lập, mất phản hồi sau khi batch đã commit, đọc đối soát marker, gọi lặp không nhân bản và đọc lại bằng store mới. Worker/Durable Object demo trên Wrangler local đọc/ghi được và chạy thử scheduled event HTTP 200.
+- OpenAPI có schema request và response cho các tuyến chính, bản sao, Excel và các thao tác. API lịch sử hỗ trợ from/to, tối đa 90 ngày mỗi truy vấn, phân trang sau khi lọc và áp dụng quyền hiện có. Chỉ lưu một marker commit đang dùng. Thời hạn giữ dữ liệu nghiệp vụ và idempotency chờ chốt theo nhu cầu cửa hàng.
+- Kiểm thử cục bộ đạt lint, typecheck, build, 21 Vitest và 8 Playwright. Coverage dòng API/contracts 71,2%. Còn xác minh Firebase Auth, Worker/DO và cron production, FCM trên thiết bị thật, Drive Shared Drive, GPS/mạng tại cửa hàng và hạn mức dưới tải. Bước tiếp theo là chạy T23 với tài khoản thử chính thức rồi chốt chính sách retention T24.
+
 ## T18 / T23 — bảo vệ khôi phục, 05/12/2026
 
 - Phụ trách Codex; nhánh `codex/production-readiness`, checkout `E:\cungteamanager`. Cơ sở `54ffcb6`. Phạm vi: xác thực bản sao lưu trong `apps/api/src/services.ts`, kiểm thử `tests/business.test.ts` và quy ước LF trong `.gitattributes`.
