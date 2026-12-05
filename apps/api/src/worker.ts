@@ -74,19 +74,21 @@ export class TeaStore extends DurableObject<Env> {
           await state.storage.delete('pending')
         },
       })
-      this.repository = coordinated(
+      const repo = coordinated(
         () => sheets.load(),
         (db, before) => sheets.save(db, before),
       )
+      this.repository = repo
       this.handler = createApi({
         repository: this.repository,
         mode: 'production',
         pending: {
-          inspect: async () => {
-            const { pending, committedOnSheets, db } = await sheets.inspectPending()
-            return { id: pending?.id ?? null, committed: committedOnSheets, db }
-          },
-          clear: (id) => sheets.clearPending(id),
+          inspect: () =>
+            repo.serialize(async () => {
+              const { pending, committedOnSheets, db } = await sheets.inspectPending()
+              return { id: pending?.id ?? null, committed: committedOnSheets, db }
+            }),
+          clear: (id) => repo.serialize(() => sheets.clearPending(id)),
         },
         identity: {
           apiKey: FIREBASE_API_KEY,

@@ -100,6 +100,7 @@ function App() {
     if (!apiKey || !refreshToken) return Promise.resolve(null)
     refreshPending.current = refreshFirebaseToken(apiKey, refreshToken)
       .then((next) => {
+        if (!sessionStorage.getItem('cung-tea-refresh')) return null
         sessionStorage.setItem('cung-tea-session', next.idToken)
         sessionStorage.setItem('cung-tea-refresh', next.refreshToken)
         setSession(next.idToken)
