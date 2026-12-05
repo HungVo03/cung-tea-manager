@@ -11,7 +11,7 @@
 
 ## T28 — Tích hợp công việc các agent, 05/12/2026
 
-- Phụ trách: Codex; thư mục làm việc chính `E:\cungteamanager`, nhánh `codex/t28-integrate-agents` (chưa push); cơ sở `b0b4062` chứa lịch sử T20–T26.
+- Phụ trách: Codex; thư mục làm việc chính `E:\cungteamanager`, nhánh `codex/t28-integrate-agents` (chưa push); commit mã tích hợp `c870d3b`, cơ sở `b0b4062` chứa lịch sử T20–T26.
 - Giữ các thay đổi T26 chưa commit của Antigravity, đồng thời nhập T27: yêu cầu chọn tài khoản demo khi chưa có phiên, kiểm thử đăng nhập và điều chỉnh bộ Playwright. Các ghi chú T26 của Codex đã hiện diện trong tài liệu này và `docs/T26-HANDOFF.md`.
 - Đã tạo bản sao lưu từng worktree, gồm dữ liệu cục bộ, tại `C:\Users\HUNG VO\.codex\backups\cungteamanager-merge-20261205-154121` và kiểm tra tính toàn vẹn archive. Không đưa bí mật hoặc dữ liệu cục bộ vào Git.
 - Bản hợp nhất đạt build, typecheck, lint, 87 Vitest và 26 Playwright (chạy riêng cổng 3101 và dữ liệu thử riêng). Bài thử hủy ca tắt lặp tự động để tránh tạo ca trùng. Firebase, FCM, Drive và Cloudflare thật vẫn chờ xác minh.
