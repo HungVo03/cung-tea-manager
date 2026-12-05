@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { strFromU8, unzipSync } from 'fflate'
 import {
   apiGroups,
   databaseSchema,
@@ -163,6 +164,42 @@ describe('Quy tắc dùng chung', () => {
   })
 })
 describe('REST API và xung đột ghi', () => {
+  it('báo cáo lọc theo khoảng ngày, nhân viên và ca; từ chối khoảng không hợp lệ', async () => {
+    const { call, db } = fixture()
+    const record = db().Attendance.find((x) => x.outAt && x.employeeId === 'employee-1')
+    const shift = db().Shifts.find((x) => x.id === record?.shiftId)
+    if (!record || !shift) throw new Error('Missing report fixture')
+    const query = `from=${shift.date}&to=${shift.date}&employee=${record.employeeId}&shiftId=${shift.id}`
+    const response = await call(`dashboard?${query}`)
+    expect(response.status).toBe(200)
+    const result = (await response.json()) as { data: { hours: number; chart: { date: string }[] } }
+    expect(result.data.chart.map((x) => x.date)).toEqual([shift.date])
+    expect(result.data.hours).toBe(Math.round(record.minutes / 6) / 10)
+    expect((await call('dashboard?from=2026-12-01')).status).toBe(400)
+    expect((await call('exports/attendance?from=2026-12-03&to=2026-12-01')).status).toBe(400)
+    const exported = await call(`exports/attendance?${query}`)
+    expect(exported.status).toBe(200)
+    const sheet = strFromU8(
+      unzipSync(new Uint8Array(await exported.arrayBuffer()))['xl/worksheets/sheet1.xml'],
+    )
+    expect(sheet).toContain(record.id)
+    const other = db().Attendance.find((x) => x.id !== record.id && x.employeeId !== record.employeeId)
+    if (other) expect(sheet).not.toContain(other.id)
+  })
+  it('dashboard phân biệt chỉ số hôm nay và số ca chưa gửi báo cáo', async () => {
+    const { call, db } = fixture()
+    const view = (await (await call('workspace')).json()) as { data: Workspace }
+    expect(view.data.dashboard?.todayHours).toBeDefined()
+    expect(view.data.dashboard?.missingStockReports).toBe(
+      db().Shifts.filter(
+        (s) =>
+          s.date === today &&
+          s.startsAt <= now.toISOString() &&
+          !db().StockReports.some((r) => r.shiftId === s.id),
+      ).length,
+    )
+    expect(view.data.dashboard?.tasksDone).toBeLessThanOrEqual(view.data.dashboard?.tasksTotal ?? 0)
+  })
   it('production không khôi phục bản sao làm đổi UID chủ quán hoặc trùng UID', async () => {
     let state = seed(now)
     const owner = state.Employees.find((e) => e.role === 'OWNER')
@@ -279,6 +316,77 @@ describe('REST API và xung đột ghi', () => {
     expect((await call('attendance-events?from=2026-09-03&to=2026-12-05')).status).toBe(400)
     expect((await call('attendance-events?from=2026-09-03')).status).toBe(400)
   })
+  it('mặc định hủy trong 2 giờ cần duyệt, hủy sớm hơn không cần duyệt', async () => {
+    for (const [minutes, expected] of [
+      [60, 'PENDING'],
+      [180, undefined],
+    ] as const) {
+      const { call, db, setClock } = fixture()
+      const shift = db().Shifts.find((s) => s.id === `${today}-0`)
+      const reg = db().ShiftRegistrations.find(
+        (r) => r.shiftId === shift?.id && r.employeeId === 'employee-1',
+      )
+      if (!shift || !reg) throw new Error('Missing registration')
+      db().Settings[0].lateCancelHours = undefined
+      setClock(new Date(Date.parse(shift.startsAt) - minutes * 60000))
+      expect(
+        (await call('shift-registrations', { shiftId: shift.id, cancel: true }, 'employee-1')).status,
+      ).toBe(200)
+      expect(db().ShiftRegistrations.find((x) => x.id === reg.id)?.cancelStatus).toBe(expected)
+    }
+  })
+  it('hủy ca sát giờ cần duyệt và chỉ đôn danh sách chờ sau khi duyệt', async () => {
+    const { call, db, setClock } = fixture()
+    const shiftId = `${today}-0`
+    const shift = db().Shifts.find((x) => x.id === shiftId)
+    const registration = db().ShiftRegistrations.find(
+      (x) => x.shiftId === shiftId && x.employeeId === 'employee-1',
+    )
+    if (!shift || !registration) throw new Error('Missing registration')
+    db().Settings[0].lateCancelHours = 24
+    db().ShiftRegistrations = db().ShiftRegistrations.filter(
+      (r) =>
+        r.employeeId !== 'employee-12' ||
+        !db().Shifts.some((other) => other.id === r.shiftId && overlap(other, shift)),
+    )
+    db().ShiftRegistrations.push({
+      ...registration,
+      id: 'waiting-for-cancel',
+      employeeId: 'employee-12',
+      status: 'WAITING',
+    })
+    setClock(new Date(Date.parse(shift.startsAt) - 60 * 60000))
+    expect((await call('shift-registrations', { shiftId, cancel: true }, 'employee-1')).status).toBe(200)
+    const requested = db().ShiftRegistrations.find((x) => x.id === registration.id)
+    expect(requested).toMatchObject({ status: 'CONFIRMED', cancelStatus: 'PENDING' })
+    expect(db().ShiftRegistrations.find((r) => r.id === 'waiting-for-cancel')?.status).toBe('WAITING')
+    if (!requested) throw new Error('Missing cancellation request')
+    expect(
+      (
+        await call(
+          `shift-registrations/${requested.id}`,
+          { version: requested.version, status: 'APPROVED' },
+          'employee-1',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await call(
+          `shift-registrations/${requested.id}`,
+          { version: requested.version, status: 'APPROVED' },
+          'manager',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    expect(db().ShiftRegistrations.find((x) => x.id === registration.id)).toMatchObject({
+      status: 'CANCELLED',
+      cancelStatus: 'APPROVED',
+    })
+    expect(db().ShiftRegistrations.find((r) => r.id === 'waiting-for-cancel')?.status).toBe('CONFIRMED')
+  })
   it('chỉ giữ một suất cuối cùng rồi đôn người chờ', async () => {
     const { call, db } = fixture()
     const shift = db().Shifts.find((s) => s.date === future && s.templateId === 'template-2')
@@ -304,6 +412,49 @@ describe('REST API và xung đột ghi', () => {
     ).toBe(200)
     expect(db().ShiftRegistrations.find((r) => r.id === waiting?.id)?.status).toBe('CONFIRMED')
   })
+  it('tạo lịch theo ngày áp dụng và cửa sổ đăng ký riêng của mẫu ca', async () => {
+    const { call, db } = fixture()
+    const template = db().ShiftTemplates.find((x) => x.id === 'template-0')
+    if (!template) throw new Error('Missing template')
+    expect(
+      (
+        await call(
+          `shift-templates/${template.id}`,
+          { ...template, weekdays: [1, 3], registrationDays: 3, closeBeforeMinutes: 60 },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    expect((await call('shifts/generate', { from: '2026-12-21', days: 7 }, 'owner')).status).toBe(200)
+    const shifts = db().Shifts.filter((x) => x.templateId === template.id && x.date >= '2026-12-21')
+    expect(shifts.map((x) => x.date)).toEqual(['2026-12-21', '2026-12-23'])
+    expect(shifts[0].opensAt).toBe(localInstant('2026-12-18', '00:00'))
+    expect(Date.parse(shifts[0].startsAt) - Date.parse(shifts[0].closesAt)).toBe(3600000)
+  })
+  it('đăng ký nhiều ca trong một yêu cầu và không ghi dở nếu có ca lỗi', async () => {
+    const { call, db } = fixture()
+    const first = `${future}-0`,
+      second = `${future}-1`
+    db().ShiftRegistrations = db().ShiftRegistrations.filter(
+      (r) => r.employeeId !== 'employee-1' || ![first, second].includes(r.shiftId),
+    )
+    expect(
+      (await call('shift-registrations/bulk', { shiftIds: [first, 'unknown'] }, 'employee-1')).status,
+    ).toBe(404)
+    expect(db().ShiftRegistrations.some((r) => r.employeeId === 'employee-1' && r.shiftId === first)).toBe(
+      false,
+    )
+    expect((await call('shift-registrations/bulk', { shiftIds: [first, second] }, 'employee-1')).status).toBe(
+      200,
+    )
+    expect(
+      db().ShiftRegistrations.filter(
+        (r) =>
+          r.employeeId === 'employee-1' && [first, second].includes(r.shiftId) && r.status === 'CONFIRMED',
+      ),
+    ).toHaveLength(2)
+  })
   it('chấm công vào, ra và chống nhấn trùng', async () => {
     const { call, db, setClock } = fixture()
     const shiftId = `${today}-0`
@@ -324,6 +475,74 @@ describe('REST API và xung đột ghi', () => {
     expect(
       (await call('attendance-events', { shiftId, action: 'out' }, 'employee-1', 'POST', 'ik-in')).status,
     ).toBe(409)
+  })
+  it('cho gửi và duyệt yêu cầu khi quên chấm công vào hoặc ra', async () => {
+    const { call, db } = fixture()
+    const shiftId = `${today}-0`
+    db().Attendance = db().Attendance.filter((a) => !(a.shiftId === shiftId && a.employeeId === 'employee-1'))
+    const request = {
+      shiftId,
+      inAt: '2026-12-04T01:00:00.000Z',
+      outAt: '2026-12-04T03:00:00.000Z',
+      breakMinutes: 0,
+      reason: 'Quên chấm công',
+    }
+    expect((await call('attendance-requests', request, 'employee-1')).status).toBe(200)
+    const row = db().AttendanceRequests.find((x) => x.shiftId === shiftId && x.employeeId === 'employee-1')
+    if (!row) throw new Error('Missing request')
+    expect(
+      (
+        await call(
+          `attendance-requests/${row.id}`,
+          { version: row.version, status: 'APPROVED' },
+          'manager',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    expect(db().Attendance.find((x) => x.shiftId === shiftId && x.employeeId === 'employee-1')?.minutes).toBe(
+      120,
+    )
+  })
+  it('yêu cầu nhân viên cuối ca ghi lý do khi còn checklist và báo quản lý', async () => {
+    const { call, db, setClock } = fixture()
+    const shiftId = `${today}-0`
+    db().Attendance = db().Attendance.filter((a) => a.shiftId !== shiftId)
+    db().ChecklistResults = db().ChecklistResults.filter((r) => r.shiftId !== shiftId)
+    expect((await call('attendance-events', { shiftId, action: 'in' }, 'employee-1')).status).toBe(200)
+    setClock(new Date('2026-12-04T04:00:00.000Z'))
+    expect((await call('attendance-events', { shiftId, action: 'out' }, 'employee-1')).status).toBe(409)
+    expect(
+      (
+        await call(
+          'attendance-events',
+          { shiftId, action: 'out', outstandingReason: 'Thiếu dụng cụ' },
+          'employee-1',
+        )
+      ).status,
+    ).toBe(200)
+    expect(db().Attendance.find((a) => a.shiftId === shiftId)?.outstandingReason).toBe('Thiếu dụng cụ')
+    expect(
+      db().Notifications.some((n) => n.title === 'Công việc tồn đọng' && n.body.includes('Thiếu dụng cụ')),
+    ).toBe(true)
+  })
+  it('kỳ lương chờ xác nhận vẫn tính lại và chỉ khóa sau khi được xác nhận', async () => {
+    const { call, db } = fixture()
+    const period = db().PayrollPeriods.find((x) => x.status === 'ESTIMATED')
+    if (!period) throw new Error('Missing period')
+    expect(
+      (
+        await call(
+          `payroll-periods/${period.id}`,
+          { version: period.version, status: 'PENDING' },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    expect(db().PayrollPeriods.find((x) => x.id === period.id)?.status).toBe('PENDING')
+    const view = (await (await call('workspace')).json()) as { data: Workspace }
+    expect(view.data.payroll.some((x: { periodId: string }) => x.periodId === period.id)).toBe(true)
   })
   it('xét duyệt yêu cầu, khóa kỳ và giữ chi tiết lương', async () => {
     const { call, db } = fixture()
@@ -348,6 +567,143 @@ describe('REST API và xung đột ghi', () => {
     expect(
       (await call('payroll-periods/pay-current', { version: 2, status: 'PAID' }, 'owner', 'PATCH')).status,
     ).toBe(200)
+  })
+  it('báo việc checklist quá hạn theo giờ đặt riêng và không nhắc lặp', () => {
+    const db = seed(now)
+    const shift = db.Shifts.find((x) => x.id === `${today}-0`)
+    const item = db.ChecklistItems.find((x) => x.id === 'item-0-1')
+    if (!shift || !item) throw new Error('Missing shift or checklist')
+    item.dueTime = '09:00'
+    db.ChecklistResults = db.ChecklistResults.filter((x) => x.shiftId !== shift.id || x.itemId !== item.id)
+    runJobs(db, now)
+    const reminders = db.Notifications.filter(
+      (x) => x.title === 'Công việc quá hạn' && x.body.includes(item.name),
+    ).length
+    expect(reminders).toBeGreaterThan(0)
+    runJobs(db, now)
+    expect(
+      db.Notifications.filter((x) => x.title === 'Công việc quá hạn' && x.body.includes(item.name)),
+    ).toHaveLength(reminders)
+  })
+  it('cấu hình kiểm duyệt riêng từng công việc checklist', async () => {
+    const { call, db } = fixture()
+    const template = db().ChecklistTemplates.find((x) => x.id === 'check-0')
+    if (!template) throw new Error('Missing checklist')
+    const items = db().ChecklistItems.filter((x) => x.checklistId === template.id)
+    expect(
+      (
+        await call(
+          `checklists/${template.id}`,
+          {
+            name: template.name,
+            templateId: template.templateId,
+            version: template.version,
+            items: items.map((x) => x.name),
+            reviewItems: [items[1].name],
+            dueItems: [{ name: items[1].name, dueTime: '10:00' }],
+          },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    expect(db().ChecklistItems.find((x) => x.id === items[1].id)?.requiresReview).toBe(true)
+    expect(db().ChecklistItems.find((x) => x.id === items[0].id)?.requiresReview).toBe(false)
+    expect(db().ChecklistItems.find((x) => x.id === items[1].id)?.dueTime).toBe('10:00')
+    expect(
+      (
+        await call(
+          'checklist-results',
+          { shiftId: `${today}-0`, itemId: items[1].id, status: 'DONE', note: '' },
+          'employee-1',
+        )
+      ).status,
+    ).toBe(200)
+    expect(
+      db().ChecklistResults.find((x) => x.shiftId === `${today}-0` && x.itemId === items[1].id)?.status,
+    ).toBe('REVIEW')
+  })
+  it('chỉ quản lý mới duyệt checklist cần kiểm tra và có thể yêu cầu làm lại', async () => {
+    const { call, db } = fixture()
+    const shiftId = `${today}-0`
+    const itemId = 'item-0-1'
+    const template = db().ChecklistTemplates.find((x) => x.id === 'check-0')
+    if (!template) throw new Error('Missing checklist')
+    template.requiresReview = true
+    db().ChecklistResults = db().ChecklistResults.filter((x) => x.shiftId !== shiftId || x.itemId !== itemId)
+    expect(
+      (await call('checklist-results', { shiftId, itemId, status: 'DONE', note: '' }, 'employee-1')).status,
+    ).toBe(200)
+    let result = db().ChecklistResults.find((x) => x.shiftId === shiftId && x.itemId === itemId)
+    if (!result) throw new Error('Missing checklist result')
+    expect(result.status).toBe('REVIEW')
+    expect(
+      (
+        await call(
+          `checklist-results/${result.id}`,
+          { version: result.version, status: 'DONE' },
+          'employee-1',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await call(
+          `checklist-results/${result.id}`,
+          { version: result.version, status: 'REWORK' },
+          'manager',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    expect(
+      (await call('checklist-results', { shiftId, itemId, status: 'DONE', note: '' }, 'employee-1')).status,
+    ).toBe(200)
+    result = db().ChecklistResults.find((x) => x.shiftId === shiftId && x.itemId === itemId)
+    if (!result) throw new Error('Missing checklist result')
+    expect(result.status).toBe('REVIEW')
+    expect(
+      (
+        await call(
+          `checklist-results/${result.id}`,
+          { version: result.version, status: 'DONE' },
+          'manager',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    expect(db().ChecklistResults.find((x) => x.id === result.id)?.status).toBe('DONE')
+  })
+  it('danh mục nguyên liệu được sắp theo thứ tự quản lý thiết lập', async () => {
+    const { call, db } = fixture()
+    const first = db().Ingredients[0]
+    const second = db().Ingredients[1]
+    expect((await call(`ingredients/${first.id}`, { ...first, order: 20 }, 'owner', 'PATCH')).status).toBe(
+      200,
+    )
+    expect((await call(`ingredients/${second.id}`, { ...second, order: 1 }, 'owner', 'PATCH')).status).toBe(
+      200,
+    )
+    const view = (await (await call('workspace')).json()) as { data: Workspace }
+    const items = view.data.ingredients as { id: string }[]
+    expect(items.findIndex((x) => x.id === second.id)).toBeLessThan(items.findIndex((x) => x.id === first.id))
+  })
+  it('lưu trạng thái số lượng và chất lượng nguyên liệu độc lập', async () => {
+    const { call, db } = fixture()
+    const shiftId = `${today}-0`
+    const items = db().Ingredients.map((x, i) => ({
+      ingredientId: x.id,
+      quantity: i === 0 ? 0 : 9,
+      good: i !== 0,
+      note: '',
+    }))
+    expect((await call('stock-reports', { shiftId, items }, 'employee-1')).status).toBe(200)
+    const report = db().StockReports.find((x) => x.shiftId === shiftId)
+    const detail = db().StockReportDetails.find(
+      (x) => x.reportId === report?.id && x.ingredientId === items[0].ingredientId,
+    )
+    expect(detail).toMatchObject({ quantityStatus: 'OUT', good: false })
   })
   it('mỗi ca chỉ có một kết quả checklist chung và một báo cáo nguyên liệu', async () => {
     const { call, db } = fixture()
@@ -463,13 +819,34 @@ describe('REST API và xung đột ghi', () => {
         .status,
     ).toBe(403)
 
-    // Valid window + IP + GPS -> 200
+    // GPS accuracy must be available and within the configured limit.
+    state.Settings[0].gpsAccuracy = 40
     expect(
       (
         await postIn({
           shiftId: shift.id,
           action: 'in',
           location: { latitude: 10.7769, longitude: 106.7009 },
+        })
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await postIn({
+          shiftId: shift.id,
+          action: 'in',
+          location: { latitude: 10.7769, longitude: 106.7009, accuracy: 41 },
+        })
+      ).status,
+    ).toBe(403)
+
+    // Valid window + IP + GPS -> 200
+    expect(
+      (
+        await postIn({
+          shiftId: shift.id,
+          action: 'in',
+          location: { latitude: 10.7769, longitude: 106.7009, accuracy: 40 },
         })
       ).status,
     ).toBe(200)
@@ -485,6 +862,97 @@ describe('REST API và xung đột ghi', () => {
         })
       ).status,
     ).toBe(409)
+  })
+  it('lưu hồ sơ và trạng thái nghỉ việc đồng thời giữ lịch sử', async () => {
+    const { call, db } = fixture()
+    const emp = db().Employees.find((e) => e.id === 'employee-1')
+    if (!emp) throw new Error('Missing employee')
+    const previous = db().Attendance.filter((a) => a.employeeId === emp.id).length
+    expect(
+      (
+        await call(
+          `employees/${emp.id}`,
+          { ...emp, active: false, employmentStatus: 'LEFT', startedOn: '2025-01-02', notes: 'Nghỉ việc' },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    expect(db().Employees.find((e) => e.id === emp.id)).toMatchObject({
+      active: false,
+      employmentStatus: 'LEFT',
+      startedOn: '2025-01-02',
+      notes: 'Nghỉ việc',
+    })
+    expect(db().Attendance.filter((a) => a.employeeId === emp.id)).toHaveLength(previous)
+    expect((await call('workspace', undefined, 'employee-1')).status).toBe(403)
+  })
+  it('chủ quán tạo chức vụ tùy chỉnh và phân quyền, quản lý không được tự nâng quyền', async () => {
+    const { call, db } = fixture()
+    expect(
+      (
+        await call(
+          'roles',
+          { code: 'SHIFT_LEAD', name: 'Ca trưởng', permissions: ['work', 'work.review'] },
+          'manager',
+        )
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await call(
+          'roles',
+          { code: 'SHIFT_LEAD', name: 'Ca trưởng', permissions: ['work', 'work.review'] },
+          'owner',
+        )
+      ).status,
+    ).toBe(200)
+    const emp = db().Employees.find((e) => e.id === 'employee-1')
+    if (!emp) throw new Error('Missing employee')
+    expect(
+      (await call(`employees/${emp.id}`, { ...emp, role: 'SHIFT_LEAD' }, 'manager', 'PATCH')).status,
+    ).toBe(403)
+    expect((await call(`employees/${emp.id}`, { ...emp, role: 'SHIFT_LEAD' }, 'owner', 'PATCH')).status).toBe(
+      200,
+    )
+    expect(
+      (
+        await call(
+          'ingredients',
+          { name: 'Trà', group: 'Trà', unit: 'kg', minimum: 1, active: true },
+          'employee-1',
+        )
+      ).status,
+    ).toBe(403)
+    expect((await call('workspace', undefined, 'employee-1')).status).toBe(200)
+  })
+  it('phân biệt quyền xem và sửa nhân viên tại backend', async () => {
+    const { call, db } = fixture()
+    expect((await call('roles/MANAGER', { permissions: ['employees'] }, 'owner', 'PATCH')).status).toBe(200)
+    expect((await call('employees', undefined, 'manager')).status).toBe(200)
+    expect(
+      (
+        await call(
+          'employees',
+          { name: 'Thử', email: 'test@example.com', phone: '', role: 'EMPLOYEE', active: true },
+          'manager',
+        )
+      ).status,
+    ).toBe(403)
+    expect(
+      (await call('roles/MANAGER', { permissions: ['employees', 'employees.create'] }, 'owner', 'PATCH'))
+        .status,
+    ).toBe(200)
+    expect(
+      (
+        await call(
+          'employees',
+          { name: 'Thử', email: 'test@example.com', phone: '', role: 'EMPLOYEE', active: true },
+          'manager',
+        )
+      ).status,
+    ).toBe(200)
+    expect(db().Employees.some((x) => x.email === 'test@example.com')).toBe(true)
   })
   it('cập nhật phân quyền quản lý, điều chỉnh lương và bảo vệ sửa ca', async () => {
     const { call, db } = fixture()

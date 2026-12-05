@@ -195,7 +195,12 @@ export function createApi(options: Options) {
       if (resource === 'dashboard') {
         requireThat(allowed(db, me, 'reports'), 'Bạn không có quyền xem báo cáo.', 403)
         const filter = dashboardFilter.parse(c.req.query())
-        return dashboard(db, today, filter.days, filter.employee)
+        const range = filter.from || filter.to ? historyRange.parse(filter) : undefined
+        const end = range?.to ?? today
+        const days = range
+          ? Math.floor((Date.parse(range.to) - Date.parse(range.from)) / 86400000) + 1
+          : filter.days
+        return dashboard(db, end, days, filter.employee, now, filter.shiftId)
       }
       if (resource === 'roles')
         return {
@@ -228,16 +233,24 @@ export function createApi(options: Options) {
         const allowedRows = (type: string) =>
           type === 'payroll' ? view.payroll : type === 'stock' ? view.stock : view.attendance
         const filter = exportFilter.parse(c.req.query())
-        const first = filter.days ? addDays(today, 1 - filter.days) : undefined
+        const range = filter.from || filter.to ? historyRange.parse(filter) : undefined
+        const end = range?.to ?? today
+        const first = range?.from ?? (filter.days ? addDays(today, 1 - filter.days) : undefined)
         const records = allowedRows(kind).filter((row) => {
-          if ('employeeId' in row && filter.employee && row.employeeId !== filter.employee) return false
+          const report = 'reportId' in row ? db.StockReports.find((r) => r.id === row.reportId) : undefined
+          const attendance =
+            'attendanceId' in row ? db.Attendance.find((a) => a.id === row.attendanceId) : undefined
+          const rowEmployee = 'employeeId' in row ? row.employeeId : report?.employeeId
+          const rowShift = 'shiftId' in row ? row.shiftId : (report?.shiftId ?? attendance?.shiftId)
+          if (filter.employee && rowEmployee !== filter.employee) return false
+          if (filter.shiftId && rowShift !== filter.shiftId) return false
           const rowDate =
             'date' in row
               ? row.date
               : 'inAt' in row
-                ? vietnamDay(row.inAt)
+                ? (db.Shifts.find((s) => s.id === row.shiftId)?.date ?? vietnamDay(row.inAt))
                 : db.StockReports.find((r) => r.id === row.reportId)?.date
-          return !first || (!!rowDate && rowDate >= first && rowDate <= today)
+          return !first || (!!rowDate && rowDate >= first && rowDate <= end)
         })
         const cols = Object.keys(records[0] ?? { id: '' }).filter(
           (k) => !['version', 'updatedAt', 'createdAt'].includes(k),
@@ -287,9 +300,13 @@ export function createApi(options: Options) {
                 'date' in item
                   ? item.date
                   : 'shiftId' in item
-                    ? dates.get(item.shiftId)
+                    ? dates.get(
+                        item.shiftId ??
+                          ('attendanceId' in item ? attendanceShifts?.get(item.attendanceId ?? '') : '') ??
+                          '',
+                      )
                     : 'attendanceId' in item
-                      ? dates.get(attendanceShifts?.get(item.attendanceId) ?? '')
+                      ? dates.get(attendanceShifts?.get(item.attendanceId ?? '') ?? '')
                       : undefined
               return !!date && date >= range.from && date <= range.to
             })

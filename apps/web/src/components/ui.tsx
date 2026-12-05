@@ -25,9 +25,9 @@ export function Badge({ status, children }: { status?: string; children?: ReactN
       className={clsx(
         'badge',
         status &&
-          (['OUT', 'BAD', 'REJECTED', 'ISSUE', 'CANCELLED'].includes(status)
+          (['OUT', 'BAD', 'REJECTED', 'ISSUE', 'REWORK', 'CANCELLED'].includes(status)
             ? 'bad'
-            : ['LOW', 'WAITING', 'PENDING', 'ESTIMATED'].includes(status)
+            : ['LOW', 'WAITING', 'PENDING', 'REVIEW', 'ESTIMATED'].includes(status)
               ? 'warn'
               : 'good'),
       )}

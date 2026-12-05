@@ -1,8 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Bell, ClipboardList, Download, HardDrive, LogOut, Pencil, Plus, ShieldCheck } from 'lucide-react'
-import type { Dashboard, Tables, Workspace } from '../../../../packages/contracts/src/index'
-import { permissions } from '../../../../packages/contracts/src/permissions'
+import {
+  checklistDue,
+  type Dashboard,
+  type Tables,
+  type Workspace,
+} from '../../../../packages/contracts/src/index'
+import { permissionParent, permissions } from '../../../../packages/contracts/src/permissions'
 import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, Tabs, values } from '../components/ui'
 import { api, date, download, firebaseAuth, initials, money, number, roleLabels, time } from '../lib/client'
 import type { PushConfig } from '../lib/push'
@@ -15,6 +20,17 @@ const rightLabels = {
   work: 'Công việc',
   settings: 'Cấu hình và tự động hóa',
   reports: 'Báo cáo',
+  'employees.create': 'Thêm nhân viên',
+  'employees.edit': 'Sửa nhân viên',
+  'employees.lock': 'Khóa nhân viên',
+  'shifts.edit': 'Tạo và sửa ca',
+  'shifts.assign': 'Điều phối nhân viên',
+  'attendance.approve': 'Duyệt điều chỉnh chấm công',
+  'payroll.edit': 'Thiết lập lương',
+  'payroll.confirm': 'Xác nhận và thanh toán lương',
+  'work.edit': 'Thiết lập checklist',
+  'work.review': 'Kiểm tra checklist',
+  'ingredients.edit': 'Thiết lập nguyên liệu',
 }
 
 export function Work(props: PageProps & { initialTab?: string }) {
@@ -73,6 +89,14 @@ export function Work(props: PageProps & { initialTab?: string }) {
                       <div className="list-row" key={i.id}>
                         <div>
                           <strong>{i.name}</strong>
+                          {i.dueTime && (
+                            <small>
+                              Hạn {i.dueTime}
+                              {r?.status !== 'DONE' && checklistDue(s, i.dueTime) <= data.now
+                                ? ' · Quá hạn'
+                                : ''}
+                            </small>
+                          )}
                           {r && (
                             <small>
                               {data.employees.find((e) => e.id === r.employeeId)?.name ?? 'Nhân viên'} ·{' '}
@@ -81,6 +105,33 @@ export function Work(props: PageProps & { initialTab?: string }) {
                           )}
                         </div>
                         <Badge status={r?.status ?? 'PENDING'}>{r ? undefined : 'Chưa thực hiện'}</Badge>
+                        {r?.status === 'REVIEW' && (
+                          <div className="actions">
+                            <Button
+                              variant="secondary"
+                              onClick={() =>
+                                void save(
+                                  `checklist-results/${r.id}`,
+                                  { version: r.version, status: 'REWORK' },
+                                  'PATCH',
+                                )
+                              }
+                            >
+                              Yêu cầu làm lại
+                            </Button>
+                            <Button
+                              onClick={() =>
+                                void save(
+                                  `checklist-results/${r.id}`,
+                                  { version: r.version, status: 'DONE' },
+                                  'PATCH',
+                                )
+                              }
+                            >
+                              Duyệt công việc
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     )
                   })}
@@ -179,6 +230,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
                   group: v.group,
                   unit: v.unit,
                   minimum: Number(v.minimum),
+                  order: v.order ? Number(v.order) : undefined,
                   active: v.active === 'on',
                   version: ingredient?.version,
                 },
@@ -207,6 +259,9 @@ export function Work(props: PageProps & { initialTab?: string }) {
                 />
               </Field>
             </div>
+            <Field label="Thứ tự kiểm tra">
+              <input type="number" min={0} max={99999} name="order" defaultValue={ingredient?.order} />
+            </Field>
             <label className="checkbox">
               <input type="checkbox" name="active" defaultChecked={ingredient?.active ?? true} /> Theo dõi
               nguyên liệu
@@ -226,6 +281,13 @@ export function Work(props: PageProps & { initialTab?: string }) {
                 {
                   name: v.name,
                   templateId: v.shift,
+                  requiresReview: v.requiresReview === 'on',
+                  reviewItems: current ? new FormData(e.currentTarget).getAll('reviewItems') : undefined,
+                  dueItems: current
+                    ? data.items
+                        .filter((x) => x.checklistId === current.id && x.active)
+                        .map((x) => ({ name: x.name, dueTime: v[`due-${x.id}`] || undefined }))
+                    : undefined,
                   items: String(v.items)
                     .split('\n')
                     .map((x) => x.trim())
@@ -248,6 +310,14 @@ export function Work(props: PageProps & { initialTab?: string }) {
                 ))}
               </select>
             </Field>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                name="requiresReview"
+                defaultChecked={current?.requiresReview ?? false}
+              />{' '}
+              Yêu cầu quản lý kiểm tra công việc
+            </label>
             <Field label="Công việc, mỗi dòng một mục">
               <textarea
                 name="items"
@@ -259,6 +329,29 @@ export function Work(props: PageProps & { initialTab?: string }) {
                   .join('\n')}
               />
             </Field>
+            {current && (
+              <fieldset>
+                <legend>Công việc cần quản lý kiểm tra</legend>
+                {data.items
+                  .filter((x) => x.checklistId === current.id && x.active)
+                  .map((x) => (
+                    <div key={x.id}>
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          name="reviewItems"
+                          value={x.name}
+                          defaultChecked={x.requiresReview ?? current.requiresReview ?? false}
+                        />{' '}
+                        {x.name}
+                      </label>
+                      <Field label={`Hạn ${x.name}`}>
+                        <input type="time" name={`due-${x.id}`} defaultValue={x.dueTime ?? ''} />
+                      </Field>
+                    </div>
+                  ))}
+              </fieldset>
+            )}
             <FormActions busy={busy} close={close} />
           </form>
         </Dialog>
@@ -273,7 +366,11 @@ export function More(
   const [tab, setTab] = useState('Báo cáo')
   const [days, setDays] = useState(7)
   const [employee, setEmployee] = useState('')
+  const [reportShift, setReportShift] = useState('')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
   const [dialog, setDialog] = useState<'reset' | 'restore'>()
+  const [selectedRole, setSelectedRole] = useState('MANAGER')
   const [file, setFile] = useState<File>()
   const close = () => {
     setDialog(undefined)
@@ -282,14 +379,23 @@ export function More(
   const { busy, submit } = useForm(save, close)
   const owner = data.me.role === 'OWNER'
   const settings = data.settings
+  const query = new URLSearchParams()
+  if (dateFrom && dateTo) {
+    query.set('from', dateFrom)
+    query.set('to', dateTo)
+  } else query.set('days', String(days))
+  if (employee) query.set('employee', employee)
+  if (reportShift) query.set('shiftId', reportShift)
+  const validRange =
+    (!dateFrom && !dateTo) ||
+    (!!dateFrom &&
+      !!dateTo &&
+      dateFrom <= dateTo &&
+      Date.parse(dateTo) - Date.parse(dateFrom) < 90 * 86400000)
   const report = useQuery({
-    queryKey: ['report', token, days, employee],
-    queryFn: () =>
-      api<Dashboard>(
-        `dashboard?days=${days}${employee ? `&employee=${encodeURIComponent(employee)}` : ''}`,
-        token,
-      ),
-    enabled: tab === 'Báo cáo' && !!data.dashboard,
+    queryKey: ['report', token, query.toString()],
+    queryFn: () => api<Dashboard>(`dashboard?${query}`, token),
+    enabled: tab === 'Báo cáo' && !!data.dashboard && validRange,
   })
   const exportFile = (kind: string) => void download(kind, token).catch((e) => flash(e.message, true))
   const updateSettings = (e: FormEvent<HTMLFormElement>) => {
@@ -310,6 +416,8 @@ export function More(
         latitude: Number(v.latitude),
         longitude: Number(v.longitude),
         radius: Number(v.radius),
+        gpsAccuracy: Number(v.gpsAccuracy),
+        lateCancelHours: v.lateCancelHours ? Number(v.lateCancelHours) : undefined,
         allowedIps: String(v.allowedIps ?? '')
           .split(',')
           .map((x) => x.trim())
@@ -342,6 +450,22 @@ export function More(
                 <option value={30}>30 ngày qua</option>
               </select>
             </Field>
+            <Field label="Từ ngày">
+              <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+            </Field>
+            <Field label="Đến ngày">
+              <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+            </Field>
+            <Field label="Ca làm">
+              <select value={reportShift} onChange={(e) => setReportShift(e.target.value)}>
+                <option value="">Tất cả</option>
+                {data.shifts.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {date(s.date)} · {s.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Nhân viên">
               <select value={employee} onChange={(e) => setEmployee(e.target.value)}>
                 <option value="">Tất cả</option>
@@ -353,7 +477,8 @@ export function More(
               </select>
             </Field>
           </div>
-          {report.data ? (
+          {!validRange && <p className="muted">Chọn đủ hai ngày, theo thứ tự và tối đa 90 ngày.</p>}
+          {report.data && validRange ? (
             <>
               <div className="pay-summary">
                 <div>
@@ -379,17 +504,10 @@ export function More(
                 ))}
               </div>
               <div className="actions">
-                <Button
-                  variant="secondary"
-                  onClick={() =>
-                    exportFile(
-                      `attendance?days=${days}${employee ? `&employee=${encodeURIComponent(employee)}` : ''}`,
-                    )
-                  }
-                >
+                <Button variant="secondary" onClick={() => exportFile(`attendance?${query}`)}>
                   <Download size={16} /> Excel giờ công
                 </Button>
-                <Button variant="secondary" onClick={() => exportFile(`stock?days=${days}`)}>
+                <Button variant="secondary" onClick={() => exportFile(`stock?${query}`)}>
                   <Download size={16} /> Excel nguyên liệu
                 </Button>
               </div>
@@ -415,6 +533,15 @@ export function More(
               </Field>
               <Field label="Địa chỉ">
                 <input name="address" defaultValue={settings.address} />
+              </Field>
+              <Field label="Hủy ca cần duyệt trước giờ ca (giờ)">
+                <input
+                  type="number"
+                  min={1}
+                  max={168}
+                  name="lateCancelHours"
+                  defaultValue={settings.lateCancelHours ?? 2}
+                />
               </Field>
               <Field label="Số phút cho phép đi muộn">
                 <input type="number" min={0} max={120} name="lateGrace" defaultValue={settings.lateGrace} />
@@ -460,6 +587,16 @@ export function More(
                   max={180}
                   name="longitude"
                   defaultValue={settings.longitude}
+                />
+              </Field>
+              <Field label="Độ sai lệch GPS tối đa (m)">
+                <input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  name="gpsAccuracy"
+                  defaultValue={settings.gpsAccuracy ?? settings.radius}
+                  required
                 />
               </Field>
               <Field label="Bán kính cho phép (m)">
@@ -559,8 +696,36 @@ export function More(
               className="settings-form"
               onSubmit={(e) => {
                 e.preventDefault()
+                const v = values(e)
+                void save('roles', { code: v.code, name: v.name, permissions: [] })
+              }}
+            >
+              <Field label="Mã chức vụ (chữ in hoa, không dấu)">
+                <input name="code" pattern="[A-Z][A-Z0-9_]{1,39}" required />
+              </Field>
+              <Field label="Tên chức vụ">
+                <input name="name" required />
+              </Field>
+              <Button type="submit">Thêm chức vụ</Button>
+            </form>
+            <Field label="Chức vụ">
+              <select value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)}>
+                {data.roles
+                  .filter((r) => r.code !== 'OWNER' && r.code !== 'EMPLOYEE')
+                  .map((r) => (
+                    <option key={r.code} value={r.code}>
+                      {r.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <form
+              key={selectedRole}
+              className="settings-form"
+              onSubmit={(e) => {
+                e.preventDefault()
                 void save(
-                  'roles/MANAGER',
+                  `roles/${selectedRole}`,
                   { permissions: new FormData(e.currentTarget).getAll('rights') },
                   'PATCH',
                 )
@@ -572,7 +737,16 @@ export function More(
                     type="checkbox"
                     name="rights"
                     value={p}
-                    defaultChecked={data.permissions.some((x) => x.key === p && x.enabled)}
+                    defaultChecked={
+                      data.permissions.find((x) => x.role === selectedRole && x.key === p)?.enabled ??
+                      (p in permissionParent &&
+                        data.permissions.some(
+                          (x) =>
+                            x.role === selectedRole &&
+                            x.key === permissionParent[p as keyof typeof permissionParent] &&
+                            x.enabled,
+                        ))
+                    }
                   />{' '}
                   {rightLabels[p]}
                 </label>
@@ -713,7 +887,11 @@ export function Profile({
           <span className="avatar">{initials(data.me.name)}</span>
           <div>
             <h2>{data.me.name}</h2>
-            <span>{roleLabels[data.me.role]}</span>
+            <span>
+              {data.roles.find((r) => r.code === data.me.role)?.name ??
+                roleLabels[data.me.role] ??
+                data.me.role}
+            </span>
           </div>
         </div>
         <dl className="definition">

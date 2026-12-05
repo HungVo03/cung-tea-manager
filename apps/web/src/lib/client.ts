@@ -14,6 +14,8 @@ export const statusLabels: Record<string, string> = {
   ESTIMATED: 'Dự kiến',
   PAID: 'Đã thanh toán',
   DONE: 'Hoàn thành',
+  REVIEW: 'Chờ kiểm tra',
+  REWORK: 'Yêu cầu làm lại',
   ISSUE: 'Có vấn đề',
   ENOUGH: 'Đủ',
   LOW: 'Sắp hết',

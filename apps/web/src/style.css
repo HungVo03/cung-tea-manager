@@ -178,6 +178,12 @@ small {
   font-size: 12px;
   font-weight: 700;
 }
+.avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
 .main {
   max-width: 1600px;
   margin: 0 auto;

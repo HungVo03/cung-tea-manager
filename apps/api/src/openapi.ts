@@ -168,7 +168,16 @@ export function openapi() {
     if (post) collection.post = write(post, output)
     if (patch) {
       if (group === 'settings') collection.patch = write(patch, record)
-      else item.patch = write(patch, group === 'notifications' ? entities.Notifications : output, [pathId])
+      else
+        item.patch = write(
+          patch,
+          group === 'notifications'
+            ? entities.Notifications
+            : group === 'shift-registrations'
+              ? entities.ShiftRegistrations
+              : output,
+          [pathId],
+        )
     }
     paths[path] = collection
     if (Object.keys(item).length) paths[`${path}/{id}`] = item
@@ -191,6 +200,9 @@ export function openapi() {
           },
         },
       },
+    },
+    [`${prefix}/shift-registrations/bulk`]: {
+      post: write(extraInputs['shift-registrations/bulk'], z.array(entities.ShiftRegistrations)),
     },
     [`${prefix}/shifts/generate`]: {
       post: write(extraInputs['shifts/generate'], z.object({ created: z.number().int() })),

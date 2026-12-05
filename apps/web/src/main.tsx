@@ -87,7 +87,9 @@ function Loading() {
 function App() {
   const qc = useQueryClient()
   const config = useQuery({ queryKey: ['config'], queryFn: () => api<Config>('config') })
-  const [session, setSession] = useState<string | null>(() => sessionStorage.getItem('cung-tea-session'))
+  const [session, setSession] = useState<string | null>(
+    () => sessionStorage.getItem('cung-tea-session') ?? localStorage.getItem('cung-tea-session'),
+  )
   const [page, setPage] = useState(() => location.hash.slice(1))
   const [popup, setPopup] = useState<'bell' | 'account' | 'generate'>()
   const [toast, setToast] = useState<{ message: string; error: boolean; id: number }>()
@@ -106,13 +108,17 @@ function App() {
   const refreshSession = () => {
     if (refreshPending.current) return refreshPending.current
     const apiKey = config.data?.mode === 'production' ? config.data.identity?.apiKey : undefined
-    const refreshToken = sessionStorage.getItem('cung-tea-refresh')
+    const refreshToken =
+      localStorage.getItem('cung-tea-refresh') ?? sessionStorage.getItem('cung-tea-refresh')
     if (!apiKey || !refreshToken) return Promise.resolve(null)
     refreshPending.current = refreshFirebaseToken(apiKey, refreshToken)
       .then((next) => {
-        if (!sessionStorage.getItem('cung-tea-refresh')) return null
+        if (!localStorage.getItem('cung-tea-refresh') && !sessionStorage.getItem('cung-tea-refresh'))
+          return null
+        localStorage.setItem('cung-tea-session', next.idToken)
+        localStorage.setItem('cung-tea-refresh', next.refreshToken)
         sessionStorage.setItem('cung-tea-session', next.idToken)
-        sessionStorage.setItem('cung-tea-refresh', next.refreshToken)
+        sessionStorage.removeItem('cung-tea-refresh')
         setSession(next.idToken)
         return next.idToken
       })
@@ -131,6 +137,18 @@ function App() {
     setUnauthorizedHandler(() => refreshSessionRef.current())
     return () => setUnauthorizedHandler(null)
   }, [])
+  useEffect(() => {
+    const syncLogout = (event: StorageEvent) => {
+      if ((event.key === 'cung-tea-refresh' && event.newValue === null) || event.key === null) {
+        sessionStorage.setItem('cung-tea-session', '')
+        sessionStorage.removeItem('cung-tea-refresh')
+        setSession('')
+        qc.removeQueries({ queryKey: ['workspace'] })
+      }
+    }
+    window.addEventListener('storage', syncLogout)
+    return () => window.removeEventListener('storage', syncLogout)
+  }, [qc])
   const info = useQuery({
     queryKey: ['workspace', active],
     queryFn: () => api<Workspace>('workspace', active, undefined, refreshSession),
@@ -154,8 +172,15 @@ function App() {
   }
   const login = (token: string, refreshToken?: string) => {
     sessionStorage.setItem('cung-tea-session', token)
-    if (refreshToken) sessionStorage.setItem('cung-tea-refresh', refreshToken)
-    else sessionStorage.removeItem('cung-tea-refresh')
+    if (refreshToken) {
+      localStorage.setItem('cung-tea-session', token)
+      localStorage.setItem('cung-tea-refresh', refreshToken)
+      sessionStorage.removeItem('cung-tea-refresh')
+    } else {
+      localStorage.removeItem('cung-tea-session')
+      localStorage.removeItem('cung-tea-refresh')
+      sessionStorage.removeItem('cung-tea-refresh')
+    }
     setSession(token)
     setPopup(undefined)
     go(token === 'demo-employee-1' ? 'today' : 'overview')
@@ -166,6 +191,8 @@ function App() {
   const logout = () => {
     sessionStorage.setItem('cung-tea-session', '')
     sessionStorage.removeItem('cung-tea-refresh')
+    localStorage.removeItem('cung-tea-session')
+    localStorage.removeItem('cung-tea-refresh')
     setSession('')
     setPopup(undefined)
     setResetMode(false)
@@ -420,7 +447,11 @@ function App() {
     )
   }
   const data = info.data
-  const staff = data?.me.role === 'EMPLOYEE'
+  const staff =
+    data?.me.role === 'EMPLOYEE' ||
+    (data?.me.role !== 'OWNER' &&
+      data?.me.role !== 'MANAGER' &&
+      !data?.permissions.some((p) => !p.key.includes('.') && p.enabled))
   const nav = staff ? staffNav : adminNav
   const current = nav.find((x) => x.id === page.split('/')[0]) ?? nav[0]
   const description: Record<string, string> = {
@@ -486,7 +517,13 @@ function App() {
             <span className="avatar">{initials(data?.me.name ?? 'Cưng Tea')}</span>
             <span>
               <strong>{data?.me.name ?? 'Cưng Tea'}</strong>
-              <small>{data ? roleLabels[data.me.role] : ''}</small>
+              <small>
+                {data
+                  ? (data.roles.find((r) => r.code === data.me.role)?.name ??
+                    roleLabels[data.me.role] ??
+                    data.me.role)
+                  : ''}
+              </small>
             </span>
             <ChevronDown size={15} />
           </button>
@@ -561,7 +598,15 @@ function App() {
                 <Shifts
                   key={active + page}
                   {...props}
-                  initialTab={page.endsWith('/payroll') ? (staff ? 'Thu nhập' : 'Tiền lương') : undefined}
+                  initialTab={
+                    page.endsWith('/payroll')
+                      ? staff
+                        ? 'Thu nhập'
+                        : 'Tiền lương'
+                      : page.endsWith('/requests')
+                        ? 'Yêu cầu điều chỉnh'
+                        : undefined
+                  }
                 />
               )}
               {current.id === 'work' && (
@@ -610,7 +655,11 @@ function App() {
             <span className="avatar">{initials(data.me.name)}</span>
             <div>
               <strong>{data.me.name}</strong>
-              <small>{roleLabels[data.me.role]}</small>
+              <small>
+                {data.roles.find((r) => r.code === data.me.role)?.name ??
+                  roleLabels[data.me.role] ??
+                  data.me.role}
+              </small>
             </div>
           </div>
           {data.mode === 'demo' && (

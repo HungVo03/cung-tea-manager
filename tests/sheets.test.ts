@@ -4,6 +4,7 @@ import {
   legacySheets,
   readableSheets,
   sheetLayout,
+  upgradeHeaders,
   SheetsStore,
 } from '../apps/api/src/infrastructure/google'
 import { coordinated } from '../apps/api/src/repository'
@@ -14,7 +15,22 @@ import type { Tables } from '../packages/contracts/src/index'
 it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
   const db = seed(new Date('2026-12-04T03:00:00Z'))
   const columns = {
-    Employees: ['id', 'version', 'createdAt', 'updatedAt', 'name', 'email', 'phone', 'role', 'active', 'uid'],
+    Employees: [
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'name',
+      'email',
+      'phone',
+      'role',
+      'active',
+      'uid',
+      'startedOn',
+      'avatarUrl',
+      'notes',
+      'employmentStatus',
+    ],
     Settings: [
       'id',
       'version',
@@ -32,6 +48,8 @@ it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
       'longitude',
       'radius',
       'allowedIps',
+      'gpsAccuracy',
+      'lateCancelHours',
     ],
   }
   const data = empty()
@@ -565,4 +583,226 @@ describe('GoogleClient and SheetsStore resilience', () => {
     expect(pending).toBeUndefined()
     await expect(store.load()).resolves.toBeDefined()
   })
+})
+
+it('chỉ cho nâng cấp tiêu đề schema cũ được nhận diện và không xóa dữ liệu', () => {
+  const sheet = readableSheets.find((x) => x.title === 'Timekeeping')
+  if (!sheet) throw new Error('Missing Timekeeping sheet')
+  const old = sheet.headers.filter((x) => x !== 'outstandingReason')
+  expect(upgradeHeaders(sheet, old)).toEqual(sheet.headers)
+  expect(() => upgradeHeaders(sheet, ['unexpected'])).toThrow()
+  expect(upgradeHeaders(sheet, sheet.headers)).toBeNull()
+})
+
+it('nâng cấp đúng các tiêu đề 15 tab ở bản fda71d5', () => {
+  const old: Record<string, string[]> = {
+    Employees: ['id', 'version', 'createdAt', 'updatedAt', 'name', 'email', 'phone', 'role', 'active', 'uid'],
+    Ingredients: ['id', 'version', 'createdAt', 'updatedAt', 'name', 'group', 'unit', 'minimum', 'active'],
+    Settings: [
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'name',
+      'address',
+      'lateGrace',
+      'registrationDays',
+      'checkoutReminder',
+      'autoSchedule',
+      'gpsEnabled',
+      'networkEnabled',
+      'latitude',
+      'longitude',
+      'radius',
+      'allowedIps',
+    ],
+    ShiftSchedule: [
+      'type',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'name',
+      'start',
+      'end',
+      'capacity',
+      'active',
+      'templateId',
+      'date',
+      'startsAt',
+      'endsAt',
+      'opensAt',
+      'closesAt',
+    ],
+    Timekeeping: [
+      'type',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'shiftId',
+      'employeeId',
+      'inAt',
+      'outAt',
+      'breakMinutes',
+      'minutes',
+      'late',
+      'early',
+      'attendanceId',
+      'reason',
+      'status',
+      'reviewedBy',
+    ],
+    InventoryReports: [
+      'type',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'shiftId',
+      'employeeId',
+      'date',
+      'reportId',
+      'ingredientId',
+      'quantity',
+      'good',
+      'note',
+      'status',
+    ],
+    Checklists: [
+      'type',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'templateId',
+      'name',
+      'active',
+      'checklistId',
+    ],
+  }
+  for (const [title, headers] of Object.entries(old)) {
+    const sheet = readableSheets.find((x) => x.title === title)
+    if (!sheet) throw new Error(`Missing ${title}`)
+    expect(upgradeHeaders(sheet, headers)).toEqual(sheet.headers)
+    expect(sheet.headers.slice(0, headers.length)).toEqual(headers)
+  }
+})
+
+it('đọc mẫu ca có ngày áp dụng từ Google Sheets', async () => {
+  const client = new GoogleClient({ SHEETS_ID: 'fake', GOOGLE_CLIENT_EMAIL: '', GOOGLE_PRIVATE_KEY: '' })
+  const sample = {
+    id: 'shift-template',
+    version: 1,
+    createdAt: '2026-12-04T03:00:00.000Z',
+    updatedAt: '2026-12-04T03:00:00.000Z',
+    name: 'Sáng',
+    start: '08:00',
+    end: '12:00',
+    capacity: 3,
+    active: true,
+    weekdays: [1, 3],
+    registrationDays: 3,
+    closeBeforeMinutes: 60,
+  }
+  client.read = async <T>(url: string) =>
+    (url.includes('batchGet')
+      ? {
+          valueRanges: readableSheets.map(({ title, headers }) => ({
+            values:
+              title === 'ShiftSchedule'
+                ? [
+                    headers,
+                    headers.map((key) =>
+                      key === 'type'
+                        ? 'ShiftTemplates'
+                        : key === 'weekdays'
+                          ? JSON.stringify(sample.weekdays)
+                          : (Reflect.get(sample, key) ?? ''),
+                    ),
+                  ]
+                : [headers],
+          })),
+        }
+      : { sheets: readableSheets.map(({ title }, sheetId) => ({ properties: { title, sheetId } })) }) as T
+  const store = new SheetsStore(client, {
+    get: async () => undefined,
+    put: async () => {},
+    clear: async () => {},
+  })
+  expect((await store.load()).ShiftTemplates[0]).toMatchObject(sample)
+})
+
+it('nâng cấp đúng các tiêu đề 23 tab legacy ở bản fda71d5', () => {
+  const old: Record<string, string[]> = {
+    Employees: ['id', 'version', 'createdAt', 'updatedAt', 'name', 'email', 'phone', 'role', 'active', 'uid'],
+    Ingredients: ['id', 'version', 'createdAt', 'updatedAt', 'name', 'group', 'unit', 'minimum', 'active'],
+    ShiftTemplates: ['id', 'version', 'createdAt', 'updatedAt', 'name', 'start', 'end', 'capacity', 'active'],
+    Attendance: [
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'shiftId',
+      'employeeId',
+      'inAt',
+      'outAt',
+      'breakMinutes',
+      'minutes',
+      'late',
+      'early',
+    ],
+    AttendanceRequests: [
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'attendanceId',
+      'employeeId',
+      'inAt',
+      'outAt',
+      'breakMinutes',
+      'reason',
+      'status',
+      'reviewedBy',
+    ],
+    ChecklistTemplates: ['id', 'version', 'createdAt', 'updatedAt', 'templateId', 'name', 'active'],
+    ChecklistItems: ['id', 'version', 'createdAt', 'updatedAt', 'checklistId', 'name', 'active'],
+    StockReportDetails: [
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'reportId',
+      'ingredientId',
+      'quantity',
+      'good',
+      'note',
+      'status',
+    ],
+    Settings: [
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'name',
+      'address',
+      'lateGrace',
+      'registrationDays',
+      'checkoutReminder',
+      'autoSchedule',
+      'gpsEnabled',
+      'networkEnabled',
+      'latitude',
+      'longitude',
+      'radius',
+      'allowedIps',
+    ],
+  }
+  for (const [title, headers] of Object.entries(old)) {
+    const sheet = legacySheets.find((x) => x.title === title)
+    if (!sheet) throw new Error(`Missing ${title}`)
+    expect(upgradeHeaders(sheet, headers)).toEqual(sheet.headers)
+    expect(sheet.headers.slice(0, headers.length)).toEqual(headers)
+  }
 })

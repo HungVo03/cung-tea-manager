@@ -77,11 +77,11 @@ export function DashboardPage({
     },
     {
       label: 'Lương dự kiến',
-      value: money(summary.payroll),
+      value: money(summary.todayPayroll),
       unit: '',
       icon: Wallet,
       tone: 'lavender',
-      hint: `${number(summary.hours)} giờ công trong 7 ngày`,
+      hint: `${number(summary.todayHours)} giờ công hôm nay`,
       arrow: ArrowUpRight,
     },
   ]
@@ -123,6 +123,26 @@ export function DashboardPage({
           </button>
         ))}
       </div>
+      <Panel>
+        <SectionTitle
+          title="Trung tâm xử lý"
+          sub={`Báo cáo nguyên liệu: ${summary.stockReports}/${summary.shiftCount} ca`}
+        />
+        <div className="actions">
+          <Button variant="secondary" onClick={() => go('work')}>
+            Công việc quá hạn: {summary.overdueTasks}
+          </Button>
+          <Button variant="secondary" onClick={() => go('work/stock')}>
+            Chưa gửi báo cáo: {summary.missingStockReports}
+          </Button>
+          <Button variant="secondary" onClick={() => go('shifts/requests')}>
+            Yêu cầu giờ công: {summary.pendingRequests}
+          </Button>
+          <Button variant="secondary" onClick={() => go('shifts/payroll')}>
+            Kỳ lương chờ xác nhận: {summary.pendingPayroll}
+          </Button>
+        </div>
+      </Panel>
       <div className="overview-grid">
         <Panel className="chart-panel">
           <SectionTitle
@@ -267,7 +287,9 @@ export function DashboardPage({
           />
           <div className="check-rate">
             <strong>{summary.progress}%</strong>
-            <span>hoàn thành</span>
+            <span>
+              {summary.tasksDone}/{summary.tasksTotal} công việc hoàn thành
+            </span>
           </div>
           <Meter value={summary.progress} />
           <p className="pending">

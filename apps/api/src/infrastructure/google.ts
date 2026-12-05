@@ -51,10 +51,64 @@ export const readableSheets: Sheet[] = [
       title,
       tables,
       format: title === 'System' ? 'system' : 'rows',
-      headers: title === 'System' ? ['type', 'id', 'data'] : ['type', ...new Set(tables.flatMap(headersFor))],
+      headers:
+        title === 'System'
+          ? ['type', 'id', 'data']
+          : [
+              'type',
+              ...new Set(
+                tables
+                  .flatMap(headersFor)
+                  .filter(
+                    (field) =>
+                      ![
+                        'outstandingReason',
+                        'requiresReview',
+                        'dueTime',
+                        'weekdays',
+                        'registrationDays',
+                        'closeBeforeMinutes',
+                      ].includes(field),
+                  ),
+              ),
+              ...(title === 'Timekeeping' ? ['outstandingReason'] : []),
+              ...(title === 'Checklists' ? ['requiresReview', 'dueTime'] : []),
+              ...(title === 'ShiftSchedule' ? ['weekdays', 'registrationDays', 'closeBeforeMinutes'] : []),
+              ...(title === 'InventoryReports' ? ['quantityStatus'] : []),
+            ],
     }),
   ),
 ]
+// Only additive changes from the previous released schema may be upgraded in place.
+export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | null {
+  if (JSON.stringify(current) === JSON.stringify(sheet.headers)) return null
+  const added =
+    sheet.title === 'ShiftRegistrations'
+      ? ['cancelStatus', 'cancelReviewedBy']
+      : sheet.title === 'Ingredients'
+        ? ['order']
+        : sheet.title === 'Employees'
+          ? ['startedOn', 'avatarUrl', 'notes', 'employmentStatus']
+          : sheet.title === 'InventoryReports' || sheet.title === 'StockReportDetails'
+            ? ['quantityStatus']
+            : sheet.title === 'ShiftTemplates' || sheet.title === 'ShiftSchedule'
+              ? ['weekdays', 'registrationDays', 'closeBeforeMinutes']
+              : sheet.title === 'Settings'
+                ? ['gpsAccuracy', 'lateCancelHours']
+                : sheet.title === 'Timekeeping' || sheet.title === 'Attendance'
+                  ? ['outstandingReason']
+                  : sheet.title === 'AttendanceRequests'
+                    ? ['shiftId']
+                    : sheet.title === 'ChecklistTemplates'
+                      ? ['requiresReview']
+                      : sheet.title === 'Checklists' || sheet.title === 'ChecklistItems'
+                        ? ['requiresReview', 'dueTime']
+                        : []
+  const previous = sheet.headers.filter((header) => !added.includes(header))
+  if (!added.length || JSON.stringify(current) !== JSON.stringify(previous))
+    throw new Error(`Tiêu đề bảng ${sheet.title} không khớp schema cũ đã biết.`)
+  return sheet.headers
+}
 export const sheetMetadata = '?fields=sheets.properties(title,sheetId,gridProperties(columnCount))'
 export type SheetMetadata = {
   sheets?: {
@@ -104,7 +158,8 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number]): Cell
   return sheet.headers.map((col) => {
     if (col === 'type') return table
     const value = Reflect.get(row, col)
-    if (col === 'allowedIps' || (col === 'uid' && value === '')) return encodeJson(value)
+    if (col === 'allowedIps' || col === 'weekdays' || (col === 'uid' && value === ''))
+      return encodeJson(value)
     return value ?? ''
   })
 }
@@ -116,7 +171,7 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[]) {
   const row: Record<string, unknown> = {}
   for (const column of headersFor(table)) {
     const value = cells[sheet.headers.indexOf(column)]
-    if (column === 'allowedIps') row[column] = parseCell(value)
+    if (column === 'allowedIps' || column === 'weekdays') row[column] = parseCell(value)
     else if (column === 'uid' && value === '""') row[column] = ''
     else if (value !== undefined && value !== '') row[column] = value
     else if (column === 'outAt') row[column] = null

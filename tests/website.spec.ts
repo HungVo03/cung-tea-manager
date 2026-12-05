@@ -67,6 +67,192 @@ test('quản lý duyệt giờ công rồi xác nhận kỳ lương', async ({ p
   await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận', exact: true }).click()
   await expect(page.getByText('Đã xác nhận', { exact: true })).toBeVisible()
 })
+test('chấm công trình duyệt từ chối GPS sai lệch rồi chấp nhận GPS đạt ngưỡng', async ({
+  page,
+  context,
+  request,
+}) => {
+  const owner = { Authorization: 'Bearer demo-owner' }
+  const workspace = await (await request.get('/api/v1/workspace', { headers: owner })).json()
+  const settings = workspace.data.settings
+  expect(
+    (
+      await request.patch('/api/v1/settings', {
+        headers: owner,
+        data: {
+          ...settings,
+          gpsEnabled: true,
+          latitude: 10.7769,
+          longitude: 106.7009,
+          radius: 100,
+          gpsAccuracy: 20,
+        },
+      })
+    ).ok(),
+  ).toBeTruthy()
+  await context.grantPermissions(['geolocation'])
+  await context.setGeolocation({ latitude: 10.7769, longitude: 106.7009, accuracy: 100 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  await page.getByRole('button', { name: 'Chấm công vào' }).click()
+  await expect(page.getByRole('alert')).toContainText('Độ chính xác GPS')
+  await context.setGeolocation({ latitude: 10.7769, longitude: 106.7009, accuracy: 10 })
+  await page.getByRole('button', { name: 'Chấm công vào' }).click()
+  await expect(page.getByRole('button', { name: 'Chấm công ra', exact: true })).toBeVisible()
+})
+test('hủy ca trong 2 giờ được quản lý duyệt trên giao diện', async ({ page, request }) => {
+  const owner = { Authorization: 'Bearer demo-owner' }
+  const workspace = await (await request.get('/api/v1/workspace', { headers: owner })).json()
+  const current = new Date(workspace.data.now)
+  const local = (date: Date) => new Date(date.getTime() + 7 * 3600000).toISOString()
+  const start = local(new Date(current.getTime() + 45 * 60000))
+  const end = local(new Date(current.getTime() + 105 * 60000))
+  const day = start.slice(0, 10)
+  const old = workspace.data.shifts.find((s: { id: string }) => s.id === `${workspace.data.today}-0`)
+  if (old)
+    await request.post('/api/v1/shift-registrations', {
+      headers: owner,
+      data: { shiftId: old.id, employeeId: 'employee-1', cancel: true },
+    })
+  const template = await (
+    await request.post('/api/v1/shift-templates', {
+      headers: owner,
+      data: {
+        name: 'Ca kiểm thử hủy',
+        start: start.slice(11, 16),
+        end: end.slice(11, 16),
+        capacity: 3,
+        active: true,
+      },
+    })
+  ).json()
+  const shift = await (
+    await request.post('/api/v1/shifts', {
+      headers: owner,
+      data: { templateId: template.data.id, date: day },
+    })
+  ).json()
+  expect(
+    (
+      await request.post('/api/v1/shift-registrations', {
+        headers: owner,
+        data: { shiftId: shift.data.id, employeeId: 'employee-1' },
+      })
+    ).ok(),
+  ).toBe(true)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Ca làm' })
+    .click()
+  await page.getByLabel('Chọn ngày bắt đầu').fill(day)
+  const card = page.locator('.shift-card').filter({ hasText: 'Ca kiểm thử hủy' })
+  await card.getByRole('button', { name: 'Hủy đăng ký' }).click()
+  await expect(card.getByRole('button', { name: 'Chờ duyệt hủy ca' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Ca làm' })
+    .click()
+  await page.getByRole('button', { name: 'Yêu cầu hủy ca', exact: true }).click()
+  const row = page.locator('.list-row').filter({ hasText: 'Ca kiểm thử hủy' })
+  await row.getByRole('button', { name: 'Duyệt hủy ca' }).click()
+  await expect(row).toHaveCount(0)
+})
+test('nhân viên chọn nhiều ca và gửi một lần', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Ca làm' })
+    .click()
+  const boxes = page.getByRole('checkbox', { name: 'Chọn ca' })
+  await boxes.nth(0).check()
+  await boxes.nth(1).check()
+  await page.getByRole('button', { name: 'Đăng ký 2 ca đã chọn' }).click()
+  await expect(page.getByRole('status')).toContainText('Đã lưu')
+  await expect(page.getByRole('button', { name: 'Đăng ký 2 ca đã chọn' })).toHaveCount(0)
+})
+test('nhân viên gửi bổ sung chấm công và quản lý phê duyệt trên giao diện', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Lịch sử' })
+    .click()
+  await page.getByRole('button', { name: 'Yêu cầu bổ sung' }).first().click()
+  await page.getByRole('dialog').getByLabel('Lý do').fill('Quên chấm công vào')
+  await page.getByRole('dialog').getByRole('button', { name: 'Gửi yêu cầu' }).click()
+  await expect(page.getByRole('status')).toContainText('Đã lưu')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Ca làm' })
+    .click()
+  await page.getByRole('button', { name: 'Yêu cầu điều chỉnh', exact: true }).click()
+  const request = page.locator('.request-row').filter({ hasText: 'Quên chấm công vào' })
+  await request.getByRole('button', { name: 'Phê duyệt' }).click()
+  await expect(request).toContainText('Đã duyệt')
+})
+test('chủ quán tạo chức vụ và đặt quyền trên giao diện', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: 'Thêm' }).click()
+  await page.getByRole('button', { name: 'Bảo mật', exact: true }).click()
+  await page.getByLabel('Mã chức vụ (chữ in hoa, không dấu)').fill('SHIFT_LEAD')
+  await page.getByLabel('Tên chức vụ').fill('Ca trưởng')
+  await page.getByRole('button', { name: 'Thêm chức vụ' }).click()
+  await expect(page.getByRole('status')).toContainText('Đã lưu')
+  await page.getByRole('combobox', { name: 'Chức vụ' }).selectOption('SHIFT_LEAD')
+  await page.getByLabel('Công việc', { exact: true }).check()
+  await page.getByLabel('Kiểm tra checklist', { exact: true }).check()
+  await page.getByRole('button', { name: 'Lưu quyền' }).click()
+  await expect(page.getByRole('status')).toContainText('Đã lưu')
+  await page.reload()
+  await page.getByRole('button', { name: 'Bảo mật', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Chức vụ' }).selectOption('SHIFT_LEAD')
+  await expect(page.getByLabel('Kiểm tra checklist', { exact: true })).toBeChecked()
+})
+test('checklist cần duyệt hiển thị đúng cho nhân viên và quản lý', async ({ page, request }) => {
+  const owner = { Authorization: 'Bearer demo-owner' }
+  const workspace = await (await request.get('/api/v1/workspace', { headers: owner })).json()
+  const template = workspace.data.checklists.find((x: { id: string }) => x.id === 'check-0')
+  const items = workspace.data.items.filter(
+    (x: { checklistId: string; active: boolean }) => x.checklistId === template.id && x.active,
+  )
+  const updated = await request.patch(`/api/v1/checklists/${template.id}`, {
+    headers: owner,
+    data: {
+      name: template.name,
+      templateId: template.templateId,
+      version: template.version,
+      requiresReview: true,
+      items: items.map((x: { name: string }) => x.name),
+    },
+  })
+  expect(updated.ok()).toBeTruthy()
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  const task = page.locator('.list-row').filter({ hasText: items[1].name }).first()
+  await task.getByRole('button', { name: 'Hoàn thành' }).click()
+  await expect(task).toContainText('Chờ kiểm tra')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Công việc' })
+    .click()
+  const review = page.locator('.list-row').filter({ hasText: items[1].name }).first()
+  await review.getByRole('button', { name: 'Duyệt công việc' }).click()
+  await expect(review).toContainText('Hoàn thành')
+})
 test('nhân viên không truy cập báo cáo quản lý qua API', async ({ request }) => {
   expect(
     (
@@ -158,6 +344,32 @@ test('tài nguyên PWA trả về HTTP 200 với nội dung hợp lệ', async (
   const offlineText = await offlineResponse.text()
   expect(offlineText).toContain('Cưng Tea')
   expect(offlineText).toContain('mất kết nối')
+})
+test('phiên production được khôi phục sau khi đóng tab và xóa khi đăng xuất', async ({ page, request }) => {
+  const demo = await (
+    await request.get('/api/v1/workspace', { headers: { Authorization: 'Bearer demo-owner' } })
+  ).json()
+  await page.route('**/api/v1/config', (route) =>
+    route.fulfill({ json: { data: { mode: 'production', identity: { apiKey: 'test-key' } } } }),
+  )
+  await page.route('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword*', (route) =>
+    route.fulfill({ json: { idToken: 'mock-token', refreshToken: 'mock-refresh' } }),
+  )
+  await page.route('**/api/v1/workspace', (route) =>
+    route.fulfill({ json: { data: { ...demo.data, mode: 'production' } } }),
+  )
+  await page.goto('/')
+  await page.getByLabel('Email').fill('owner@example.com')
+  await page.getByLabel('Mật khẩu').fill('sample-password')
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Tổng quan', exact: true })).toBeVisible()
+  await page.evaluate(() => sessionStorage.clear())
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Tổng quan', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => JSON.stringify(localStorage).includes('sample-password'))).toBe(false)
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Đăng xuất' }).click()
+  await expect(page.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible()
 })
 test('màn hình đăng nhập production hỗ trợ gửi email đặt lại mật khẩu', async ({ page }) => {
   let resetPayload: Record<string, unknown> | undefined
