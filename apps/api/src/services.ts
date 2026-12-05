@@ -215,12 +215,19 @@ export function mutate(db: Tables, input: Mutation) {
   if (resource === 'restore') {
     owner()
     const restored = databaseSchema.parse(body)
+    const currentUid = db.Employees.find((e) => e.id === me.id)?.uid
     requireThat(
       restored.Employees.some(
-        (e) => e.active && e.role === 'OWNER' && e.id === me.id && (mode === 'demo' || !!e.uid),
+        (e) =>
+          e.active &&
+          e.role === 'OWNER' &&
+          e.id === me.id &&
+          (mode === 'demo' || (!!currentUid && e.uid === currentUid)),
       ),
       'Bản sao lưu phải giữ tài khoản chủ quán đang hoạt động.',
     )
+    const uids = restored.Employees.flatMap((e) => (e.uid ? [e.uid] : []))
+    requireThat(new Set(uids).size === uids.length, 'Bản sao lưu có mã tài khoản Firebase bị trùng.')
     for (const key of tableNames)
       requireThat(
         new Set(restored[key].map((x) => x.id)).size === restored[key].length,
