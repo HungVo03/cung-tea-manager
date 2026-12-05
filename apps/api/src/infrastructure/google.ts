@@ -1,11 +1,5 @@
 import { importPKCS8, SignJWT } from 'jose'
-import {
-  databaseSchema,
-  entities,
-  tableNames,
-  type Table,
-  type Tables,
-} from '../../../../packages/contracts/src/index.ts'
+import { entities, tableNames, type Table, type Tables } from '../../../../packages/contracts/src/index.ts'
 import { empty, metadata } from '../domain.ts'
 import { Problem } from '../services.ts'
 export type GoogleConfig = {
@@ -20,9 +14,126 @@ const parseCell = (value: unknown) =>
 const backoff = (attempt: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, 300 * 2 ** attempt + Math.random() * 100))
 const unavailable = (message: string) => new Problem(503, 'GOOGLE', message)
-type Row = { id: string; index: number; cells: unknown[] }
-type Snapshot = { db: Tables; ids: Map<Table, number>; positions: Map<Table, Map<string, Row>> }
+type Row = { index: number; cells: unknown[] }
+type Sheet = {
+  title: string
+  tables: readonly Table[]
+  headers: string[]
+  format: 'legacy' | 'rows' | 'system'
+}
+const mergedTables = {
+  Access: ['Roles', 'Permissions'],
+  ShiftSchedule: ['ShiftTemplates', 'Shifts'],
+  Timekeeping: ['Attendance', 'AttendanceRequests'],
+  InventoryReports: ['StockReports', 'StockReportDetails'],
+  Checklists: ['ChecklistTemplates', 'ChecklistItems'],
+  System: ['Devices', 'AuditLogs', 'Operations', 'ScheduledJobs'],
+} satisfies Record<string, Table[]>
+const merged = new Set<Table>(Object.values(mergedTables).flat())
+export const legacySheets: Sheet[] = tableNames.map((table) => ({
+  title: table,
+  tables: [table],
+  headers: headersFor(table),
+  format: 'legacy',
+}))
+export const readableSheets: Sheet[] = [
+  ...legacySheets
+    .filter((sheet) => !merged.has(sheet.tables[0]))
+    .map(
+      (sheet): Sheet => ({
+        ...sheet,
+        format: 'rows',
+      }),
+    ),
+  ...Object.entries(mergedTables).map(
+    ([title, tables]): Sheet => ({
+      title,
+      tables,
+      format: title === 'System' ? 'system' : 'rows',
+      headers: title === 'System' ? ['type', 'id', 'data'] : ['type', ...new Set(tables.flatMap(headersFor))],
+    }),
+  ),
+]
+export const sheetMetadata = '?fields=sheets.properties(title,sheetId,gridProperties(columnCount))'
+export type SheetMetadata = {
+  sheets?: {
+    properties: {
+      title: string
+      sheetId: number
+      gridProperties?: { columnCount: number }
+    }
+  }[]
+}
+export function sheetLayout(meta: SheetMetadata) {
+  const titles = new Set(meta.sheets?.map(({ properties }) => properties.title))
+  const readable = Object.keys(mergedTables).some((title) => titles.has(title))
+  const legacy = Array.from(merged).some((title) => titles.has(title))
+  if (readable && legacy)
+    throw unavailable('Phát hiện hai định dạng. Dùng một spreadsheet riêng cho mỗi định dạng.')
+  if (titles.has('People') || titles.has('Schedule'))
+    throw unavailable('Bản thử 5 tab không còn được hỗ trợ. Tạo spreadsheet mới để chuyển dữ liệu.')
+  return legacy || (!readable && tableNames.some((title) => titles.has(title)))
+    ? legacySheets
+    : readableSheets
+}
+type Cell = string | boolean | number
+const cellData = (cells: Cell[]) => ({
+  values: cells.map((value) =>
+    typeof value === 'number'
+      ? { userEnteredValue: { numberValue: value } }
+      : typeof value === 'boolean'
+        ? { userEnteredValue: { boolValue: value } }
+        : value
+          ? { userEnteredValue: { stringValue: value } }
+          : {},
+  ),
+})
+const encodeJson = (value: unknown) => {
+  const text = JSON.stringify(value) ?? ''
+  if (text.length > 49000) throw unavailable('Một bản ghi vượt giới hạn ô của Google Sheets.')
+  return text
+}
+function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number]): Cell[] {
+  if (sheet.format === 'legacy')
+    return sheet.headers.map((col) => JSON.stringify(Reflect.get(row, col)) ?? '')
+  if (sheet.format === 'system') {
+    const { id, ...data } = row
+    return [table, id, encodeJson(data)]
+  }
+  return sheet.headers.map((col) => {
+    if (col === 'type') return table
+    const value = Reflect.get(row, col)
+    if (col === 'allowedIps' || (col === 'uid' && value === '')) return encodeJson(value)
+    return value ?? ''
+  })
+}
+const emptyStrings = new Set(['phone', 'address', 'note', 'body'])
+function decodeRow(sheet: Sheet, table: Table, cells: unknown[]) {
+  if (sheet.format === 'system') return { ...(parseCell(cells[2]) as Record<string, unknown>), id: cells[1] }
+  if (sheet.format === 'legacy')
+    return Object.fromEntries(sheet.headers.map((col, k) => [col, parseCell(cells[k])]))
+  const row: Record<string, unknown> = {}
+  for (const column of headersFor(table)) {
+    const value = cells[sheet.headers.indexOf(column)]
+    if (column === 'allowedIps') row[column] = parseCell(value)
+    else if (column === 'uid' && value === '""') row[column] = ''
+    else if (value !== undefined && value !== '') row[column] = value
+    else if (column === 'outAt') row[column] = null
+    else if (emptyStrings.has(column)) row[column] = ''
+  }
+  return row
+}
+const endColumn = (size: number) => String.fromCharCode(64 + size)
+type Snapshot = {
+  db: Tables
+  sheets: (Sheet & { sheetId: number })[]
+  positions: Map<Table, Map<string, Row>>
+}
 type Pending = { id: string }
+export const isCommitMarker = (row: Tables['Operations'][number]) =>
+  row.employeeId === 'system' && row.action === 'Google Sheets commit'
+const committed = (db: Tables, id: string) =>
+  db.Operations.some((row) => row.id === id || (row.id === 'system_sheet_commit' && row.request === id))
 type PendingStore = {
   get: () => Promise<Pending | undefined>
   put: (value: Pending) => Promise<void>
@@ -128,7 +239,6 @@ export class GoogleClient {
     return response.status
   }
 }
-type Metadata = { sheets?: { properties: { title: string; sheetId: number } }[] }
 type Values = { valueRanges?: { values?: unknown[][] }[] }
 export class SheetsStore {
   private snapshot?: Snapshot
@@ -138,33 +248,50 @@ export class SheetsStore {
     private pending: PendingStore,
   ) {}
   private async fresh(): Promise<Snapshot> {
-    const meta = await this.google.read<Metadata>(this.google.url('?fields=sheets.properties(title,sheetId)'))
-    const ids = new Map(meta.sheets?.map(({ properties: p }) => [p.title as Table, p.sheetId]))
-    if (tableNames.some((t) => !ids.has(t)))
-      throw unavailable('Google Sheets thiếu bảng. Hãy chạy lệnh kiểm tra schema.')
+    const meta = await this.google.read<SheetMetadata>(this.google.url(sheetMetadata))
+    const sheets = sheetLayout(meta).map((sheet) => {
+      const match = meta.sheets?.find(({ properties }) => properties.title === sheet.title)?.properties
+      if (!match) throw unavailable('Google Sheets thiếu bảng. Hãy chạy lệnh kiểm tra schema.')
+      if (
+        sheet.format !== 'legacy' &&
+        match.gridProperties &&
+        match.gridProperties.columnCount !== sheet.headers.length
+      )
+        throw unavailable(`Số cột không khớp ở bảng ${sheet.title}.`)
+      return { ...sheet, sheetId: match.sheetId }
+    })
     const args = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' })
-    for (const table of tableNames) args.append('ranges', `${table}!A:Z`)
+    for (const sheet of sheets)
+      args.append(
+        'ranges',
+        `${sheet.title}!A:${sheet.format === 'legacy' ? 'Z' : endColumn(sheet.headers.length)}`,
+      )
     const { valueRanges = [] } = await this.google.read<Values>(this.google.url(`/values:batchGet?${args}`))
     const db = empty()
-    const positions = new Map<Table, Map<string, Row>>()
-    tableNames.forEach((table, i) => {
+    const positions = new Map(tableNames.map((table) => [table, new Map<string, Row>()]))
+    for (const [i, sheet] of sheets.entries()) {
       const [header, ...rows] = valueRanges[i]?.values ?? []
-      const cols = headersFor(table)
-      if (JSON.stringify(header) !== JSON.stringify(cols))
-        throw unavailable(`Google Sheets có tiêu đề cột không khớp ở bảng ${table}.`)
-      const map = new Map<string, Row>()
-      const parsed = rows.flatMap((cells, j) => {
-        if (!cells.some((x) => x !== '' && x !== undefined)) return []
-        const row = Object.fromEntries(cols.map((col, k) => [col, parseCell(cells[k])]))
-        if (typeof row.id !== 'string' || map.has(row.id))
+      if (JSON.stringify(header) !== JSON.stringify(sheet.headers))
+        throw unavailable(`Google Sheets có tiêu đề cột không khớp ở bảng ${sheet.title}.`)
+      for (const [j, cells] of rows.entries()) {
+        if (!cells.some((value) => value !== '' && value !== undefined)) continue
+        const table =
+          sheet.tables.length > 1 ? sheet.tables.find((entry) => entry === cells[0]) : sheet.tables[0]
+        if (!table) throw unavailable(`Loại bản ghi không hợp lệ ở bảng ${sheet.title}.`)
+        const row = decodeRow(sheet, table, cells)
+        const rowMap = positions.get(table)
+        if (!rowMap || typeof row.id !== 'string' || rowMap.has(row.id))
           throw unavailable(`Dữ liệu có ID thiếu hoặc trùng ở bảng ${table}.`)
-        map.set(row.id, { id: row.id, index: j + 1, cells })
-        return [row]
-      })
-      positions.set(table, map)
-      Object.assign(db, { [table]: parsed })
-    })
-    this.snapshot = { db: databaseSchema.parse(db), ids, positions }
+        const parsed = entities[table].parse(row)
+        rowMap.set(row.id, {
+          index: j + 1,
+          cells: sheet.format === 'system' ? encodeRow(sheet, table, parsed) : cells,
+        })
+        const records = db[table] as Tables[Table][number][]
+        records.push(parsed)
+      }
+    }
+    this.snapshot = { db, sheets, positions }
     this.readAt = Date.now()
     return this.snapshot
   }
@@ -172,7 +299,7 @@ export class SheetsStore {
     const pending = await this.pending.get()
     if (pending) {
       const current = await this.fresh()
-      if (!current.db.Operations.some((x) => x.id === pending.id))
+      if (!committed(current.db, pending.id))
         throw unavailable('Đang chờ đối soát thao tác ghi Google Sheets. Liên hệ chủ quán.')
       await this.pending.clear()
       return current.db
@@ -184,50 +311,53 @@ export class SheetsStore {
     if (!snapshot) throw unavailable('Chưa tải bảng dữ liệu để ghi.')
     if (JSON.stringify(db) === JSON.stringify(before)) return
     const marker = `commit_${crypto.randomUUID()}`
-    db.Operations.push({
-      ...metadata(marker),
+    const markerRow = {
+      ...metadata('system_sheet_commit'),
       employeeId: 'system',
       action: 'Google Sheets commit',
-      request: '',
+      request: marker,
       result: null,
-    })
+    }
+    db.Operations = db.Operations.filter((op) => op.id !== markerRow.id && !isCommitMarker(op))
+    db.Operations.push(markerRow)
     const requests: unknown[] = []
-    for (const table of tableNames) {
-      const rowMap = snapshot.positions.get(table) ?? new Map<string, Row>()
-      const newIds = new Set<string>()
-      const sheetId = snapshot.ids.get(table)
-      const cols = headersFor(table)
-      const appended: { values: unknown[] }[] = []
-      for (const row of db[table]) {
-        newIds.add(row.id)
-        const prev = rowMap.get(row.id)
-        const cells = cols.map((col) => JSON.stringify(Reflect.get(row, col)) ?? '')
-        if (prev && cells.every((v, i) => v === (prev.cells[i] ?? ''))) continue
-        const values = cells.map((stringValue) => (stringValue ? { userEnteredValue: { stringValue } } : {}))
-        if (!prev) appended.push({ values })
-        else
-          requests.push({
-            updateCells: {
-              start: { sheetId, rowIndex: prev.index, columnIndex: 0 },
-              rows: [{ values }],
-              fields: 'userEnteredValue',
-            },
-          })
-      }
-      for (const old of rowMap.values())
-        if (!newIds.has(old.id))
-          requests.push({
-            updateCells: {
-              range: {
-                sheetId,
-                startRowIndex: old.index,
-                endRowIndex: old.index + 1,
-                startColumnIndex: 0,
-                endColumnIndex: cols.length,
+    for (const sheet of snapshot.sheets) {
+      const { sheetId, headers } = sheet
+      const appended: ReturnType<typeof cellData>[] = []
+      for (const table of sheet.tables) {
+        const rowMap = snapshot.positions.get(table) ?? new Map<string, Row>()
+        const newIds = new Set<string>()
+        for (const row of db[table]) {
+          newIds.add(row.id)
+          const prev = rowMap.get(row.id)
+          const cells = encodeRow(sheet, table, row)
+          if (prev && cells.every((value, i) => value === (prev.cells[i] ?? ''))) continue
+          const values = cellData(cells)
+          if (!prev) appended.push(values)
+          else
+            requests.push({
+              updateCells: {
+                start: { sheetId, rowIndex: prev.index, columnIndex: 0 },
+                rows: [values],
+                fields: 'userEnteredValue',
               },
-              fields: 'userEnteredValue',
-            },
-          })
+            })
+        }
+        for (const [id, old] of rowMap)
+          if (!newIds.has(id))
+            requests.push({
+              updateCells: {
+                range: {
+                  sheetId,
+                  startRowIndex: old.index,
+                  endRowIndex: old.index + 1,
+                  startColumnIndex: 0,
+                  endColumnIndex: headers.length,
+                },
+                fields: 'userEnteredValue',
+              },
+            })
+      }
       if (appended.length)
         requests.push({ appendCells: { sheetId, rows: appended, fields: 'userEnteredValue' } })
     }
@@ -260,7 +390,7 @@ export class SheetsStore {
       throw unavailable('Google Sheets từ chối lô cập nhật. Kiểm tra quyền và schema.')
     }
     const current = await this.fresh()
-    if (current.db.Operations.some((x) => x.id === marker)) {
+    if (committed(current.db, marker)) {
       await this.pending.clear()
       return
     }

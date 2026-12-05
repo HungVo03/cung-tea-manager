@@ -1,6 +1,6 @@
-import { GoogleClient, headersFor } from '../apps/api/src/infrastructure/google.ts'
+import { GoogleClient, SheetsStore } from '../apps/api/src/infrastructure/google.ts'
 import { metadata } from '../apps/api/src/domain.ts'
-import { employeeInput, permissions, settingsInput, type Table } from '../packages/contracts/src/index.ts'
+import { employeeInput, permissions, settingsInput, type Tables } from '../packages/contracts/src/index.ts'
 
 const { GOOGLE_CLIENT_EMAIL, GOOGLE_PRIVATE_KEY, SHEETS_ID, OWNER_UID, OWNER_NAME, OWNER_EMAIL } = process.env
 if (!GOOGLE_CLIENT_EMAIL || !GOOGLE_PRIVATE_KEY || !SHEETS_ID || !OWNER_UID || !OWNER_NAME || !OWNER_EMAIL)
@@ -42,40 +42,18 @@ const initial = {
     enabled: key !== 'settings',
   })),
   Settings: [{ ...metadata('store'), ...settings }],
-}
-const tables = Object.keys(initial) as (keyof typeof initial)[]
-const { sheets } = await google.read<{ sheets: { properties: { title: string; sheetId: number } }[] }>(
-  google.url('?fields=sheets.properties(title,sheetId)'),
-)
-const args = new URLSearchParams()
-tables.forEach((table) => {
-  args.append('ranges', `${table}!A:Z`)
+} satisfies Pick<Tables, 'Employees' | 'Roles' | 'Permissions' | 'Settings'>
+const store = new SheetsStore(google, {
+  get: async () => undefined,
+  put: async () => {},
+  clear: async () => {},
 })
-const { valueRanges } = await google.read<{ valueRanges: { values: unknown[][] }[] }>(
-  google.url(`/values:batchGet?${args}`),
-)
-for (const [index, name] of tables.entries()) {
-  const [header, ...rows] = valueRanges[index]?.values ?? []
-  if (JSON.stringify(header) !== JSON.stringify(headersFor(name)))
-    throw new Error(`Schema chưa hợp lệ ở bảng ${name}.`)
-  if (rows.some((row) => row.some(Boolean))) throw new Error(`Bảng ${name} đã có dữ liệu. Dừng bootstrap.`)
-}
+const before = await store.load()
+for (const table of ['Employees', 'Roles', 'Permissions', 'Settings'] as const)
+  if (before[table].length) throw new Error('Bảng cấu hình đã có dữ liệu. Dừng bootstrap.')
 if (!process.argv.includes('--apply'))
   console.log('Bảng cấu hình trống. Thêm --apply để tạo dữ liệu ban đầu.')
 else {
-  const requests = tables.map((name: Table) => ({
-    appendCells: {
-      sheetId: sheets.find((s) => s.properties.title === name)?.properties.sheetId,
-      fields: 'userEnteredValue',
-      rows: initial[name as keyof typeof initial].map((row) => ({
-        values: headersFor(name).map((column) => {
-          const stringValue = JSON.stringify(Reflect.get(row, column))
-          return stringValue === undefined ? {} : { userEnteredValue: { stringValue } }
-        }),
-      })),
-    },
-  }))
-  const response = await google.batch(requests)
-  if (!response.ok) throw new Error(`Khởi tạo không thành công (${response.status}).`)
+  await store.save({ ...before, ...initial }, before)
   console.log('Đã tạo tài khoản chủ quán và cấu hình ban đầu.')
 }
