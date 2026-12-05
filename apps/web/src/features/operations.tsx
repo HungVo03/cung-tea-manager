@@ -970,13 +970,17 @@ export function Today({ data, save, token, flash }: PageProps) {
     try {
       const me = await api<{ needsLocation: boolean }>('me', token)
       const location = me.needsLocation
-        ? await new Promise<{ latitude: number; longitude: number }>((resolve, reject) =>
+        ? await new Promise<{ latitude: number; longitude: number }>((resolve, reject) => {
+            if (!navigator.geolocation) {
+              reject(new Error('Trình duyệt không hỗ trợ định vị.'))
+              return
+            }
             navigator.geolocation.getCurrentPosition(
               ({ coords }) => resolve({ latitude: coords.latitude, longitude: coords.longitude }),
               () => reject(new Error('Không thể lấy vị trí hiện tại.')),
-              { timeout: 12000 },
-            ),
-          )
+              { enableHighAccuracy: true, timeout: 12000 },
+            )
+          })
         : undefined
       if (await save('attendance-events', { shiftId: shift.id, action, breakMinutes, location })) close()
     } catch (e) {

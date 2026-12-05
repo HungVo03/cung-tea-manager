@@ -134,6 +134,7 @@ export class TeaStore extends DurableObject<Env> {
         )
         const checked = (await this.state.storage.get<Record<string, number>>('push-markers')) ?? {}
         for (const key of Object.keys(checked)) if (Date.now() - checked[key] > 86400000) delete checked[key]
+        const staleDevices = new Set<string>()
         for (const { item, device } of jobs
           .filter((x) => !checked[`${x.item.id}_${x.device.id}`])
           .slice(0, 15)) {
@@ -141,11 +142,24 @@ export class TeaStore extends DurableObject<Env> {
             const status = await google.push(project, device.token, item)
             if (status === 200 || status === 404 || status === 410)
               checked[`${item.id}_${device.id}`] = Date.now()
+            if (status === 404 || status === 410) staleDevices.add(device.id)
           } catch {
             /* Cron retries delivery for recent notifications. */
           }
         }
         await this.state.storage.put('push-markers', checked)
+        if (staleDevices.size > 0) {
+          const now = new Date().toISOString()
+          await repo.run(true, (db) => {
+            for (const d of db.Devices) {
+              if (staleDevices.has(d.id) && d.active) {
+                d.active = false
+                d.version++
+                d.updatedAt = now
+              }
+            }
+          })
+        }
       })
       .catch(() => undefined)
     this.state.waitUntil(this.pushQueue)

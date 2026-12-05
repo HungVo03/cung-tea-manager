@@ -28,7 +28,16 @@ import '@fontsource/be-vietnam-pro/latin-600.css'
 import '@fontsource/be-vietnam-pro/latin-700.css'
 import type { Workspace } from '../../../packages/contracts/src/index'
 import { Button, Dialog, Empty, Field, values } from './components/ui'
-import { api, date, firebaseAuth, initials, roleLabels, time } from './lib/client'
+import {
+  api,
+  date,
+  firebaseAuth,
+  initials,
+  randomId,
+  refreshFirebaseToken,
+  roleLabels,
+  time,
+} from './lib/client'
 import type { PushConfig } from './lib/push'
 import type { Save } from './features/operations'
 import './style.css'
@@ -82,9 +91,33 @@ function App() {
   const [signing, setSigning] = useState(false)
   const [loginError, setLoginError] = useState('')
   const active = session ?? (config.data?.mode === 'demo' && session !== '' ? 'demo-owner' : '')
+  const refreshSession = (() => {
+    let pending: Promise<string | null> | null = null
+    return () => {
+      if (pending) return pending
+      const apiKey = config.data?.mode === 'production' ? config.data.identity?.apiKey : undefined
+      const refreshToken = sessionStorage.getItem('cung-tea-refresh')
+      if (!apiKey || !refreshToken) return Promise.resolve(null)
+      pending = refreshFirebaseToken(apiKey, refreshToken)
+        .then((next) => {
+          sessionStorage.setItem('cung-tea-session', next.idToken)
+          sessionStorage.setItem('cung-tea-refresh', next.refreshToken)
+          setSession(next.idToken)
+          return next.idToken
+        })
+        .catch(() => {
+          logout()
+          return null
+        })
+        .finally(() => {
+          pending = null
+        })
+      return pending
+    }
+  })()
   const info = useQuery({
     queryKey: ['workspace', active],
-    queryFn: () => api<Workspace>('workspace', active),
+    queryFn: () => api<Workspace>('workspace', active, undefined, refreshSession),
     enabled: !!active && !!config.data,
   })
   useEffect(() => {
@@ -103,8 +136,10 @@ function App() {
     setPage(target)
     window.scrollTo(0, 0)
   }
-  const login = (token: string) => {
+  const login = (token: string, refreshToken?: string) => {
     sessionStorage.setItem('cung-tea-session', token)
+    if (refreshToken) sessionStorage.setItem('cung-tea-refresh', refreshToken)
+    else sessionStorage.removeItem('cung-tea-refresh')
     setSession(token)
     setPopup(undefined)
     go(token === 'demo-employee-1' ? 'today' : 'overview')
@@ -112,6 +147,7 @@ function App() {
   }
   const logout = () => {
     sessionStorage.setItem('cung-tea-session', '')
+    sessionStorage.removeItem('cung-tea-refresh')
     setSession('')
     setPopup(undefined)
     qc.removeQueries({ queryKey: ['workspace'] })
@@ -119,12 +155,12 @@ function App() {
   }
   const save: Save = async (path, body, method = 'POST') => {
     try {
-      const key = crypto.randomUUID()
+      const key = randomId()
       try {
-        await api(path, active, { method, body, key })
+        await api(path, active, { method, body, key }, refreshSession)
       } catch (error) {
         if (!(error instanceof TypeError)) throw error
-        await api(path, active, { method, body, key })
+        await api(path, active, { method, body, key }, refreshSession)
       }
       await qc.invalidateQueries({
         predicate: (q) => ['workspace', 'dashboard', 'report', 'devices'].includes(String(q.queryKey[0])),
@@ -209,7 +245,7 @@ function App() {
                   returnSecureToken: true,
                 })
                   .then((r) => {
-                    if (r.idToken) login(r.idToken)
+                    if (r.idToken) login(r.idToken, r.refreshToken)
                   })
                   .catch((e) => setLoginError(e.message))
                   .finally(() => setSigning(false))
@@ -385,7 +421,9 @@ function App() {
                   initialTab={page.endsWith('/stock') ? 'Báo cáo nguyên liệu' : undefined}
                 />
               )}
-              {current.id === 'more' && <More {...props} onLogout={logout} />}
+              {current.id === 'more' && (
+                <More {...props} identity={config.data?.identity} onLogout={logout} />
+              )}
               {current.id === 'today' && <Today {...props} />}
               {current.id === 'history' && <History {...props} />}
               {current.id === 'profile' && (

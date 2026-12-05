@@ -98,6 +98,69 @@ describe('Quy tắc dùng chung', () => {
     expect(runJobs(db, now, true).count).toBe(0)
     expect(new Set(db.Shifts.map((x) => x.date + x.templateId)).size).toBe(db.Shifts.length)
   })
+  it('dọn dẹp Operations quá 30 ngày (giữ marker commit) và ScheduledJobs quá 90 ngày', () => {
+    const db = seed(now)
+    const oldOpDate = new Date(now.getTime() - 31 * 86400000).toISOString()
+    const recentOpDate = new Date(now.getTime() - 10 * 86400000).toISOString()
+    const oldJobDate = new Date(now.getTime() - 91 * 86400000).toISOString()
+    const recentJobDate = new Date(now.getTime() - 15 * 86400000).toISOString()
+    db.Operations.push(
+      {
+        id: 'op-old',
+        version: 1,
+        createdAt: oldOpDate,
+        updatedAt: oldOpDate,
+        employeeId: 'owner',
+        action: 'POST ingredients',
+        request: 'h1',
+        result: { ok: true },
+      },
+      {
+        id: 'op-recent',
+        version: 1,
+        createdAt: recentOpDate,
+        updatedAt: recentOpDate,
+        employeeId: 'owner',
+        action: 'POST ingredients',
+        request: 'h2',
+        result: { ok: true },
+      },
+      {
+        id: 'system_sheet_commit',
+        version: 1,
+        createdAt: oldOpDate,
+        updatedAt: oldOpDate,
+        employeeId: 'system',
+        action: 'Google Sheets commit',
+        request: 'commit_1',
+        result: null,
+      },
+    )
+    db.ScheduledJobs.push(
+      {
+        id: 'job-old',
+        version: 1,
+        createdAt: oldJobDate,
+        updatedAt: oldJobDate,
+        key: 'k',
+        slot: 's1',
+        status: 'DONE',
+      },
+      {
+        id: 'job-recent',
+        version: 1,
+        createdAt: recentJobDate,
+        updatedAt: recentJobDate,
+        key: 'k',
+        slot: 's2',
+        status: 'DONE',
+      },
+    )
+    runJobs(db, now, false)
+    expect(db.Operations.map((x) => x.id)).toEqual(['op-recent', 'system_sheet_commit'])
+    expect(db.ScheduledJobs.some((x) => x.id === 'job-old')).toBe(false)
+    expect(db.ScheduledJobs.some((x) => x.id === 'job-recent')).toBe(true)
+  })
 })
 describe('REST API và xung đột ghi', () => {
   it('production không khôi phục bản sao làm đổi UID chủ quán hoặc trùng UID', async () => {
@@ -339,5 +402,236 @@ describe('REST API và xung đột ghi', () => {
       }),
     ).rejects.toThrow('disconnected')
     expect(state.Employees[0].active).toBe(true)
+  })
+  it('áp dụng khung giờ, GPS và IPv4 khi chấm công trong production', async () => {
+    let state = seed(now)
+    const emp = state.Employees.find((e) => e.id === 'employee-1')
+    const shift = state.Shifts.find((s) => s.id === `${today}-0`)
+    if (!emp || !shift) throw new Error('Missing production attendance fixture')
+    emp.uid = 'emp-1-uid'
+    state.Settings[0].gpsEnabled = true
+    state.Settings[0].latitude = 10.7769
+    state.Settings[0].longitude = 106.7009
+    state.Settings[0].radius = 150
+    state.Settings[0].networkEnabled = true
+    state.Settings[0].allowedIps = ['203.0.113.10']
+    let clock = new Date(Date.parse(shift.startsAt) - 90 * 60000)
+
+    const app = createApi({
+      repository: coordinated(
+        async () => state,
+        async (db) => {
+          state = db
+        },
+      ),
+      mode: 'production',
+      clock: () => clock,
+      identity: { apiKey: 'test' },
+      verify: async () => 'emp-1-uid',
+    })
+    const postIn = (body: unknown, ip = '203.0.113.10') =>
+      app.request('/api/v1/attendance-events', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer tok',
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': ip,
+        },
+        body: JSON.stringify(body),
+      })
+
+    // Too early (> 1h before shift start)
+    expect((await postIn({ shiftId: shift.id, action: 'in' })).status).toBe(409)
+
+    // Within time window, but wrong IP -> 403
+    clock = new Date(Date.parse(shift.startsAt) - 10 * 60000)
+    expect(
+      (
+        await postIn(
+          { shiftId: shift.id, action: 'in', location: { latitude: 10.7769, longitude: 106.7009 } },
+          '198.51.100.1',
+        )
+      ).status,
+    ).toBe(403)
+
+    // Missing GPS -> 403
+    expect((await postIn({ shiftId: shift.id, action: 'in' })).status).toBe(403)
+
+    // Outside radius -> 403
+    expect(
+      (await postIn({ shiftId: shift.id, action: 'in', location: { latitude: 10.79, longitude: 106.72 } }))
+        .status,
+    ).toBe(403)
+
+    // Valid window + IP + GPS -> 200
+    expect(
+      (
+        await postIn({
+          shiftId: shift.id,
+          action: 'in',
+          location: { latitude: 10.7769, longitude: 106.7009 },
+        })
+      ).status,
+    ).toBe(200)
+
+    // > 12h after shift end -> 409
+    clock = new Date(Date.parse(shift.endsAt) + 13 * 3600000)
+    expect(
+      (
+        await postIn({
+          shiftId: shift.id,
+          action: 'out',
+          location: { latitude: 10.7769, longitude: 106.7009 },
+        })
+      ).status,
+    ).toBe(409)
+  })
+  it('cập nhật phân quyền quản lý, điều chỉnh lương và bảo vệ sửa ca', async () => {
+    const { call, db } = fixture()
+    expect((await call('roles/OWNER', { permissions: ['settings'] }, 'owner', 'PATCH')).status).toBe(409)
+    expect((await call('roles/MANAGER', { permissions: ['settings'] }, 'owner', 'PATCH')).status).toBe(200)
+    expect((await call('settings', undefined, 'manager')).status).toBe(200)
+    expect(
+      (
+        await call(
+          'employees',
+          { name: 'Test', email: 't@cungtea.vn', phone: '', role: 'EMPLOYEE', active: true },
+          'manager',
+        )
+      ).status,
+    ).toBe(403)
+
+    const period = db().PayrollPeriods.find((p) => p.status === 'ESTIMATED')
+    if (!period) throw new Error('Missing estimated period')
+    const att = db().Attendance.find((a) => {
+      if (!a.outAt) return false
+      const s = db().Shifts.find((x) => x.id === a.shiftId)
+      return !!s && s.date >= period.from && s.date <= period.to
+    })
+    if (!att) throw new Error('Missing attendance in estimated period')
+    expect(
+      (
+        await call(
+          `payroll-periods/${period.id}`,
+          {
+            version: period.version,
+            attendanceId: att.id,
+            allowance: 20000,
+            bonus: 10000,
+            adjustment: -5000,
+          },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    const detail = db().PayrollDetails.find((d) => d.periodId === period.id && d.attendanceId === att.id)
+    if (!detail) throw new Error('Missing payroll detail')
+    expect(detail.total).toBe(detail.basePay + 25000)
+
+    expect((await call('shifts/generate', { from: addDays(today, 20), days: 3 }, 'owner')).status).toBe(200)
+    const attendedShift = db().Shifts.find((s) => db().Attendance.some((a) => a.shiftId === s.id))
+    if (!attendedShift) throw new Error('Missing attended shift')
+    expect(
+      (
+        await call(
+          `shifts/${attendedShift.id}`,
+          { templateId: attendedShift.templateId, date: attendedShift.date, version: attendedShift.version },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(409)
+  })
+  it('quản lý thông báo, thiết bị, xuất Excel/backup, lọc lịch sử và bảo mật API', async () => {
+    const { call, db } = fixture()
+    expect((await call('notifications', { title: 'Thông báo', body: 'Nội dung' }, 'owner')).status).toBe(200)
+    const ownNotif = db().Notifications.find((n) => n.employeeId === 'employee-1' && !n.read)
+    if (!ownNotif) throw new Error('Missing notification')
+    expect((await call(`notifications/${ownNotif.id}`, {}, 'employee-1', 'PATCH')).status).toBe(200)
+    expect((await call('notifications/all', {}, 'employee-1', 'PATCH')).status).toBe(200)
+
+    expect(
+      (await call('devices', { label: 'Phone A', token: 'shared-fcm', active: true }, 'employee-1')).status,
+    ).toBe(200)
+    expect(
+      (await call('devices', { label: 'Phone B', token: 'shared-fcm', active: true }, 'manager')).status,
+    ).toBe(200)
+    expect(db().Devices.find((d) => d.employeeId === 'employee-1' && d.token === 'shared-fcm')?.active).toBe(
+      false,
+    )
+    const devRes = (await (await call('devices', undefined, 'manager')).json()) as {
+      data: { id: string }[]
+    }
+    expect(devRes.data[0]).not.toHaveProperty('token')
+    expect((await call(`devices/${devRes.data[0].id}`, { active: false }, 'manager', 'PATCH')).status).toBe(
+      200,
+    )
+
+    const backupRes = await call('exports/backup', undefined, 'owner')
+    expect(backupRes.status).toBe(200)
+    expect(((await backupRes.json()) as Tables).Devices).toEqual([])
+    expect(
+      (await call('exports/attendance?days=7', undefined, 'owner')).headers.get('Content-Type'),
+    ).toContain('spreadsheetml.sheet')
+    expect((await call('exports/payroll?days=7', undefined, 'employee-1')).status).toBe(200)
+    expect((await call('exports/stock?days=7', undefined, 'employee-1')).status).toBe(403)
+
+    const req = db().AttendanceRequests[0]
+    const reqShift = db().Shifts.find((s) =>
+      db().Attendance.some((a) => a.id === req.attendanceId && a.shiftId === s.id),
+    )
+    if (!reqShift) throw new Error('Missing request shift')
+    expect(
+      (await call(`attendance-requests?from=${reqShift.date}&to=${reqShift.date}`, undefined, 'owner'))
+        .status,
+    ).toBe(200)
+    const chk = db().ChecklistResults[0]
+    const chkShift = db().Shifts.find((s) => s.id === chk.shiftId)
+    if (!chkShift) throw new Error('Missing checklist shift')
+    expect(
+      (await call(`checklist-results?from=${chkShift.date}&to=${chkShift.date}`, undefined, 'owner')).status,
+    ).toBe(200)
+    const stk = db().StockReports[0]
+    expect((await call(`stock-reports?from=${stk.date}&to=${stk.date}`, undefined, 'owner')).status).toBe(200)
+
+    // Security guards: cross-origin, invalid JSON, invalid Idempotency-Key
+    const state = seed(now)
+    const app = createApi({
+      repository: coordinated(
+        async () => state,
+        async () => {},
+      ),
+      mode: 'demo',
+    })
+    expect(
+      (
+        await app.request('http://localhost/api/v1/workspace', {
+          headers: { Authorization: 'Bearer demo-owner', Origin: 'https://evil.example' },
+        })
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await app.request('/api/v1/ingredients', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' },
+          body: '{bad',
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await app.request('/api/v1/ingredients', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer demo-owner',
+            'Content-Type': 'application/json',
+            'Idempotency-Key': 'bad key!',
+          },
+          body: '{}',
+        })
+      ).status,
+    ).toBe(400)
   })
 })

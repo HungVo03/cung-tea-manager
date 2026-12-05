@@ -1,8 +1,15 @@
-import { expect, it } from 'vitest'
-import { GoogleClient, readableSheets, SheetsStore } from '../apps/api/src/infrastructure/google'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  GoogleClient,
+  legacySheets,
+  readableSheets,
+  sheetLayout,
+  SheetsStore,
+} from '../apps/api/src/infrastructure/google'
 import { coordinated } from '../apps/api/src/repository'
 import { empty } from '../apps/api/src/domain'
 import { seed } from '../apps/api/src/seed'
+import type { Tables } from '../packages/contracts/src/index'
 
 it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
   const db = seed(new Date('2026-12-04T03:00:00Z'))
@@ -93,4 +100,324 @@ it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
     },
     { appendCells: expect.objectContaining({ sheetId: system, rows: expect.any(Array) }) },
   ])
+})
+
+describe('GoogleClient and SheetsStore resilience', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('sheetLayout detects 15-tab, 23-tab legacy, and rejects mixed or 5-tab layouts', () => {
+    expect(sheetLayout({ sheets: [{ properties: { title: 'Access', sheetId: 1 } }] })).toBe(readableSheets)
+    expect(sheetLayout({ sheets: [{ properties: { title: 'Roles', sheetId: 1 } }] })).toBe(legacySheets)
+    expect(() =>
+      sheetLayout({
+        sheets: [
+          { properties: { title: 'Access', sheetId: 1 } },
+          { properties: { title: 'Roles', sheetId: 2 } },
+        ],
+      }),
+    ).toThrow('Phát hiện hai định dạng')
+    expect(() => sheetLayout({ sheets: [{ properties: { title: 'People', sheetId: 1 } }] })).toThrow(
+      'Bản thử 5 tab',
+    )
+  })
+
+  it('GoogleClient.read retries 429/500, fails fast on 403, and throws after 3 failures', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const client = new GoogleClient({ SHEETS_ID: 's1', GOOGLE_CLIENT_EMAIL: 'e', GOOGLE_PRIVATE_KEY: 'k' })
+    client.token = async () => 'tok'
+
+    let calls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls++
+        if (calls === 1) return new Response('rate', { status: 429 })
+        if (calls === 2) return new Response('err', { status: 502 })
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }),
+    )
+    await expect(client.read('https://example.com')).resolves.toEqual({ ok: true })
+    expect(calls).toBe(3)
+
+    let forbiddenCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        forbiddenCalls++
+        return new Response('denied', { status: 403 })
+      }),
+    )
+    await expect(client.read('https://example.com')).rejects.toMatchObject({ status: 503, code: 'GOOGLE' })
+    expect(forbiddenCalls).toBe(1)
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('down', { status: 500 })),
+    )
+    await expect(client.read('https://example.com')).rejects.toMatchObject({ status: 503, code: 'GOOGLE' })
+  })
+
+  it('GoogleClient.backup validates config, skips existing slot, and strips Devices on upload', async () => {
+    const db = seed(new Date('2026-12-04T03:00:00Z'))
+    const noFolder = new GoogleClient({ SHEETS_ID: 's1', GOOGLE_CLIENT_EMAIL: 'e', GOOGLE_PRIVATE_KEY: 'k' })
+    await expect(noFolder.backup(db, '2026-12-04')).rejects.toMatchObject({ status: 503, code: 'GOOGLE' })
+
+    const client = new GoogleClient({
+      SHEETS_ID: 's1',
+      GOOGLE_CLIENT_EMAIL: 'e',
+      GOOGLE_PRIVATE_KEY: 'k',
+      DRIVE_FOLDER_ID: 'folder-1',
+    })
+    client.token = async () => 'tok'
+
+    const uploadCalls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.startsWith('https://www.googleapis.com/drive/v3/files')) {
+          return new Response(JSON.stringify({ files: [{ id: 'existing-1' }] }), { status: 200 })
+        }
+        uploadCalls.push(String(init?.body ?? ''))
+        return new Response(JSON.stringify({ id: 'new' }), { status: 200 })
+      }),
+    )
+    await client.backup(db, '2026-12-04')
+    expect(uploadCalls).toHaveLength(0)
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.startsWith('https://www.googleapis.com/drive/v3/files')) {
+          return new Response(JSON.stringify({ files: [] }), { status: 200 })
+        }
+        uploadCalls.push(String(init?.body ?? ''))
+        return new Response(JSON.stringify({ id: 'new' }), { status: 200 })
+      }),
+    )
+    await client.backup(db, '2026-12-05')
+    expect(uploadCalls).toHaveLength(1)
+    expect(uploadCalls[0]).toContain('"Devices":[]')
+    expect(uploadCalls[0]).toContain('cung-tea-2026-12-05.json')
+  })
+
+  it('GoogleClient.push sends FCM HTTP v1 payload and returns status', async () => {
+    const client = new GoogleClient({ SHEETS_ID: 's1', GOOGLE_CLIENT_EMAIL: 'e', GOOGLE_PRIVATE_KEY: 'k' })
+    client.token = async () => 'tok'
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ name: 'msg/1' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const status = await client.push('proj-1', 'dev-tok', {
+      id: 'n1',
+      version: 1,
+      createdAt: '2026-12-04T00:00:00.000Z',
+      updatedAt: '2026-12-04T00:00:00.000Z',
+      employeeId: 'emp-1',
+      title: 'Ca mới',
+      body: 'Đã mở đăng ký',
+      page: 'shifts',
+      read: false,
+    })
+    expect(status).toBe(200)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://fcm.googleapis.com/v1/projects/proj-1/messages:send')
+    expect(JSON.parse(String(init.body))).toEqual({
+      message: {
+        token: 'dev-tok',
+        notification: { title: 'Ca mới', body: 'Đã mở đăng ký' },
+        data: { page: 'shifts' },
+        webpush: { notification: { tag: 'n1' } },
+      },
+    })
+  })
+
+  it('SheetsStore handles 429 retry, pending commit recovery, and unresolved lock', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const db = empty()
+    db.Employees = seed(new Date('2026-12-04T03:00:00Z')).Employees.slice(0, 1)
+    let pending: { id: string } | undefined
+
+    const makeRead =
+      (current: Tables) =>
+      async <T>(url: string) => {
+        if (!url.includes('batchGet')) {
+          return {
+            sheets: readableSheets.map((s, sheetId) => ({
+              properties: { title: s.title, sheetId, gridProperties: { columnCount: s.headers.length } },
+            })),
+          } as T
+        }
+        return {
+          valueRanges: readableSheets.map((s) => {
+            const rows = s.tables.flatMap((t) =>
+              (current[t] as Record<string, unknown>[]).map((row) => {
+                if (s.format === 'system') {
+                  const { id, ...rest } = row
+                  return [t, id, JSON.stringify(rest)]
+                }
+                return s.headers.map((col) => (col === 'type' ? t : (row[col] ?? '')))
+              }),
+            )
+            return { values: [s.headers, ...rows] }
+          }),
+        } as T
+      }
+
+    const client = new GoogleClient({ SHEETS_ID: 's1', GOOGLE_CLIENT_EMAIL: 'e', GOOGLE_PRIVATE_KEY: 'k' })
+    client.read = makeRead(db)
+
+    let batchAttempt = 0
+    client.batch = async () => {
+      batchAttempt++
+      if (batchAttempt === 1) return new Response('429', { status: 429 })
+      return new Response('{}', { status: 200 })
+    }
+
+    const store = new SheetsStore(client, {
+      get: async () => pending,
+      put: async (v) => {
+        pending = v
+      },
+      clear: async () => {
+        pending = undefined
+      },
+    })
+
+    const before = await store.load()
+    const next = structuredClone(before)
+    next.Employees[0].name = 'Đã đổi'
+    await store.save(next, before)
+    expect(batchAttempt).toBe(2)
+    expect(pending).toBeUndefined()
+
+    // No-op save skips batch
+    await store.load()
+    const beforeNoop = structuredClone(await store.load())
+    await store.save(structuredClone(beforeNoop), beforeNoop)
+    expect(batchAttempt).toBe(2)
+
+    // Network error during batch, but marker actually committed on Sheets -> resolves cleanly!
+    client.batch = async (requests) => {
+      const serialized = JSON.stringify(requests)
+      const match = serialized.match(/commit_[0-9a-f-]+/)
+      if (match) {
+        db.Operations = [
+          {
+            id: 'system_sheet_commit',
+            version: 1,
+            createdAt: '2026-12-04T00:00:00.000Z',
+            updatedAt: '2026-12-04T00:00:00.000Z',
+            employeeId: 'system',
+            action: 'Google Sheets commit',
+            request: match[0],
+            result: null,
+          },
+        ]
+      }
+      throw new Error('network lost')
+    }
+    const next2 = structuredClone(beforeNoop)
+    next2.Employees[0].name = 'Committed despite timeout'
+    await expect(store.save(next2, beforeNoop)).resolves.toBeUndefined()
+    expect(pending).toBeUndefined()
+
+    // Network error during batch and marker NOT committed -> locks pending, load() refuses until marker appears
+    db.Operations = []
+    client.batch = async () => new Response('err', { status: 500 })
+    const before3 = await store.load()
+    const next3 = structuredClone(before3)
+    next3.Employees[0].name = 'Uncommitted'
+    await expect(store.save(next3, before3)).rejects.toMatchObject({ status: 503, code: 'GOOGLE' })
+    expect(pending).toBeDefined()
+    await expect(store.load()).rejects.toThrow('Đang chờ đối soát')
+
+    // Once marker appears on Sheets, load() unlocks automatically
+    if (!pending) throw new Error('Expected pending lock')
+    db.Operations = [
+      {
+        id: 'system_sheet_commit',
+        version: 1,
+        createdAt: '2026-12-04T00:00:00.000Z',
+        updatedAt: '2026-12-04T00:00:00.000Z',
+        employeeId: 'system',
+        action: 'Google Sheets commit',
+        request: pending.id,
+        result: null,
+      },
+    ]
+    await expect(store.load()).resolves.toBeDefined()
+    expect(pending).toBeUndefined()
+  })
+
+  it('SheetsStore supports 23-tab legacy schema and rejects oversized System cells', async () => {
+    const db = seed(new Date('2026-12-04T03:00:00Z'))
+    const legacyClient = new GoogleClient({
+      SHEETS_ID: 's1',
+      GOOGLE_CLIENT_EMAIL: 'e',
+      GOOGLE_PRIVATE_KEY: 'k',
+    })
+    legacyClient.read = async <T>(url: string) => {
+      if (!url.includes('batchGet')) {
+        return {
+          sheets: legacySheets.map((s, sheetId) => ({ properties: { title: s.title, sheetId } })),
+        } as T
+      }
+      return {
+        valueRanges: legacySheets.map((s) => ({
+          values: [
+            s.headers,
+            ...(db[s.tables[0]] as Record<string, unknown>[]).map((row) =>
+              s.headers.map((col) => JSON.stringify(row[col]) ?? ''),
+            ),
+          ],
+        })),
+      } as T
+    }
+    const legacyStore = new SheetsStore(legacyClient, {
+      get: async () => undefined,
+      put: async () => {},
+      clear: async () => {},
+    })
+    const loaded = await legacyStore.load()
+    expect(loaded.Employees).toHaveLength(15)
+
+    // Oversized System record (> 49,000 chars) on 15-tab readable layout
+    const readableClient = new GoogleClient({
+      SHEETS_ID: 's2',
+      GOOGLE_CLIENT_EMAIL: 'e',
+      GOOGLE_PRIVATE_KEY: 'k',
+    })
+    readableClient.read = async <T>(url: string) => {
+      if (!url.includes('batchGet')) {
+        return {
+          sheets: readableSheets.map((s, sheetId) => ({
+            properties: { title: s.title, sheetId, gridProperties: { columnCount: s.headers.length } },
+          })),
+        } as T
+      }
+      return { valueRanges: readableSheets.map((s) => ({ values: [s.headers] })) } as T
+    }
+    const readableStore = new SheetsStore(readableClient, {
+      get: async () => undefined,
+      put: async () => {},
+      clear: async () => {},
+    })
+    const base = await readableStore.load()
+    const oversized = structuredClone(base)
+    oversized.Operations.push({
+      id: 'huge',
+      version: 1,
+      createdAt: '2026-12-04T00:00:00.000Z',
+      updatedAt: '2026-12-04T00:00:00.000Z',
+      employeeId: 'owner',
+      action: 'huge',
+      request: 'x'.repeat(50000),
+      result: null,
+    })
+    await expect(readableStore.save(oversized, base)).rejects.toThrow('vượt giới hạn ô')
+  })
 })

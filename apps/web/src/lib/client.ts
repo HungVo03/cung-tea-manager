@@ -42,30 +42,68 @@ export const initials = (value: string) =>
 export const shortDate = (value: string) => date(value, { day: '2-digit', month: '2-digit' })
 export const addDays = (value: string, offset: number) =>
   new Date(Date.parse(`${value}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10)
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+export function randomId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
 export async function api<T>(
   path: string,
   token?: string,
   options?: { method: 'POST' | 'PATCH'; body: unknown; key?: string },
+  refresh?: () => Promise<string | null>,
 ): Promise<T> {
-  const headers: Record<string, string> = {}
-  if (token) headers.Authorization = `Bearer ${token}`
-  if (options) {
-    headers['Content-Type'] = 'application/json'
-    headers['Idempotency-Key'] = options.key ?? crypto.randomUUID()
+  const key = options ? (options.key ?? randomId()) : undefined
+  const send = (authToken?: string) => {
+    const headers: Record<string, string> = {}
+    if (authToken) headers.Authorization = `Bearer ${authToken}`
+    if (options && key) {
+      headers['Content-Type'] = 'application/json'
+      headers['Idempotency-Key'] = key
+    }
+    return fetch(`/api/v1/${path}`, {
+      method: options?.method ?? 'GET',
+      headers,
+      body: options ? JSON.stringify(options.body) : undefined,
+    })
   }
-  const response = await fetch(`/api/v1/${path}`, {
-    method: options?.method ?? 'GET',
-    headers,
-    body: options ? JSON.stringify(options.body) : undefined,
-  })
-  const result: ApiResult<T> = await response.json()
-  if ('error' in result) throw new Error(result.error.message)
+  let response = await send(token)
+  if (response.status === 401 && refresh) {
+    const next = await refresh()
+    if (next) response = await send(next)
+  }
+  const text = await response.text()
+  let result: ApiResult<T> | undefined
+  try {
+    result = JSON.parse(text) as ApiResult<T>
+  } catch {
+    throw new ApiError(response.status, 'UNAVAILABLE', 'Không thể kết nối máy chủ.')
+  }
+  if ('error' in result) throw new ApiError(response.status, result.error.code, result.error.message)
   return result.data
 }
-export async function download(path: string, token: string) {
-  const response = await fetch(`/api/v1/exports/${path}`, { headers: { Authorization: `Bearer ${token}` } })
+export async function download(path: string, token: string, refresh?: () => Promise<string | null>) {
+  const send = (authToken: string) =>
+    fetch(`/api/v1/exports/${path}`, { headers: { Authorization: `Bearer ${authToken}` } })
+  let response = await send(token)
+  if (response.status === 401 && refresh) {
+    const next = await refresh()
+    if (next) response = await send(next)
+  }
   if (!response.ok) {
-    const result = (await response.json()) as Partial<{ error: { message: string } }>
+    const result = (await response.json().catch(() => ({}))) as Partial<{ error: { message: string } }>
     throw new Error(result.error?.message ?? 'Không thể xuất tệp.')
   }
   const url = URL.createObjectURL(await response.blob())
@@ -88,4 +126,21 @@ export async function firebaseAuth(
   if (!response.ok)
     throw new Error('Firebase không thể xác thực yêu cầu. Kiểm tra email, mật khẩu và cấu hình.')
   return response.json()
+}
+export async function refreshFirebaseToken(
+  apiKey: string,
+  refreshToken: string,
+): Promise<{ idToken: string; refreshToken: string }> {
+  const response = await fetch(
+    `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }),
+    },
+  )
+  if (!response.ok) throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.')
+  const data = (await response.json()) as { id_token?: string; refresh_token?: string }
+  if (!data.id_token || !data.refresh_token) throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.')
+  return { idToken: data.id_token, refreshToken: data.refresh_token }
 }

@@ -17,6 +17,7 @@ import {
   attendanceTotals,
   calculatePayroll,
   classify,
+  isCommitMarker,
   localInstant,
   metadata,
   overlap,
@@ -154,6 +155,12 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
         send('checkout', 'Đã đến giờ chấm công ra')
     }
   })
+  const opsCutoff = new Date(clock.getTime() - 30 * 86400000).toISOString()
+  if (db.Operations.some((x) => !isCommitMarker(x) && x.updatedAt < opsCutoff))
+    db.Operations = db.Operations.filter((x) => isCommitMarker(x) || x.updatedAt >= opsCutoff)
+  const jobsCutoff = new Date(clock.getTime() - 90 * 86400000).toISOString()
+  if (db.ScheduledJobs.some((x) => x.updatedAt < jobsCutoff))
+    db.ScheduledJobs = db.ScheduledJobs.filter((x) => x.updatedAt >= jobsCutoff)
   return { count }
 }
 

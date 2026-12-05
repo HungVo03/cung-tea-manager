@@ -37,6 +37,8 @@ export const metadata = (id = crypto.randomUUID() as string, now = new Date().to
   updatedAt: now,
 })
 export const empty = () => Object.fromEntries(tableNames.map((k) => [k, []])) as unknown as Tables
+export const isCommitMarker = (row: Tables['Operations'][number]) =>
+  row.id === 'system_sheet_commit' || (row.employeeId === 'system' && row.action === 'Google Sheets commit')
 export const activeRegistrations = (db: Tables, shiftId: string) =>
   db.ShiftRegistrations.filter((r) => r.shiftId === shiftId && r.status === 'CONFIRMED')
 export const tasksFor = (db: Tables, shift: Tables['Shifts'][number]) =>

@@ -1,6 +1,7 @@
 import { importPKCS8, SignJWT } from 'jose'
 import { entities, tableNames, type Table, type Tables } from '../../../../packages/contracts/src/index.ts'
-import { empty, metadata } from '../domain.ts'
+import { empty, isCommitMarker, metadata } from '../domain.ts'
+export { isCommitMarker }
 import { Problem } from '../services.ts'
 export type GoogleConfig = {
   GOOGLE_CLIENT_EMAIL: string
@@ -130,8 +131,6 @@ type Snapshot = {
   positions: Map<Table, Map<string, Row>>
 }
 type Pending = { id: string }
-export const isCommitMarker = (row: Tables['Operations'][number]) =>
-  row.employeeId === 'system' && row.action === 'Google Sheets commit'
 const committed = (db: Tables, id: string) =>
   db.Operations.some((row) => row.id === id || (row.id === 'system_sheet_commit' && row.request === id))
 type PendingStore = {

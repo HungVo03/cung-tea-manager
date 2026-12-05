@@ -1,5 +1,12 @@
 # Bàn giao Cưng Tea Manager
 
+## T14 / T16 / T17 / T18 / T19 / T23 / T24 — củng cố production và kiểm thử, 05/12/2026
+
+- Phụ trách Antigravity. Nhánh `antigravity/hardening-t14-t24` (chưa push), cơ sở `1bc5d4f`, checkout `E:\cungteamanager`. Phạm vi: `apps/web/src/{lib/client.ts,main.tsx,features/admin.tsx,features/operations.tsx}`, `apps/api/src/{domain.ts,services.ts,worker.ts,infrastructure/google.ts}`, `tests/{business,sheets,worker,client}.test.ts`, `AGENTS.md` và `docs/{ARCHITECTURE,PROGRESS,TASKS,HANDOFF}.md`.
+- Đã hoàn thiện phần code/kiểm thử không phụ thuộc credentials thật: tự động làm mới Firebase ID token khi gặp HTTP 401 (`refreshFirebaseToken`), fallback `randomId()` cho trình duyệt không hỗ trợ `crypto.randomUUID`, bảo vệ `navigator.geolocation`, mở tab **Tài khoản** trong **Thêm** để Chủ quán/Quản lý đổi mật khẩu và bật/tắt thông báo đẩy, tự tắt thiết bị FCM khi nhận 404/410 trong `TeaStore.queuePush`, và tự dọn dữ liệu kỹ thuật (`Operations` quá 30 ngày trừ marker commit, `ScheduledJobs` quá 90 ngày) trong `runJobs`.
+- Kiểm thử cục bộ trên Windows (Node 24, pnpm 11.25.0, Chrome `PLAYWRIGHT_CHROMIUM_EXECUTABLE`): `pnpm lint` (0 lỗi, 0 cảnh báo), `pnpm typecheck`, `pnpm test:coverage` (41/41 Vitest trên 5 tệp, coverage dòng `apps/api/src` + `packages/contracts/src` đạt 92,86%), `pnpm build`, `pnpm test:e2e` (8/8 Playwright), `pnpm exec wrangler deploy --env production --dry-run` (1001,22 KiB / gzip 179,79 KiB) và `git diff --check` đều đạt.
+- Phần còn chờ tài khoản/dịch vụ thật: Firebase project & UID thật (đăng nhập, refresh token, đổi mật khẩu, khóa nhân viên, FCM trên thiết bị thật), Google Drive Shared Drive, Cloudflare Worker/Durable Object & cron production (chỉ triển khai khi được phép), GPS/IPv4 tại cửa hàng, hạn mức đọc/ghi dưới tải thật và chốt chính sách retention dữ liệu nghiệp vụ với chủ quán.
+
 ## T03 / T14 / T16 / T19 / T20 / T23 / T24 — Google Sheets và hợp đồng API, 05/12/2026
 
 - Phụ trách Codex Desktop. Nhánh `codex/t20-t24-minimal-storage`, worktree `E:/cungteamanager-t20-t24`. Schema `e1bad7c`, API `653f40d`. Phạm vi `apps/api/src`, `packages/contracts/src/index.ts`, `scripts/sheets*.ts`, `scripts/bootstrap.ts`, `tests` và tài liệu bàn giao.

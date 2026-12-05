@@ -266,8 +266,10 @@ export function Work(props: PageProps & { initialTab?: string }) {
     </div>
   )
 }
-export function More(props: PageProps & { onLogout: () => void }) {
-  const { data, save, token, flash, onLogout } = props
+export function More(
+  props: PageProps & { identity?: { apiKey: string; push?: PushConfig }; onLogout: () => void },
+) {
+  const { data, save, token, flash, identity, onLogout } = props
   const [tab, setTab] = useState('Báo cáo')
   const [days, setDays] = useState(7)
   const [employee, setEmployee] = useState('')
@@ -323,6 +325,7 @@ export function More(props: PageProps & { onLogout: () => void }) {
           'Báo cáo',
           ...(settings ? ['Cấu hình', 'Tự động hóa', 'Thông báo'] : []),
           ...(owner ? ['Dữ liệu', 'Bảo mật'] : []),
+          'Tài khoản',
           'Hệ thống',
         ]}
         current={tab}
@@ -598,6 +601,9 @@ export function More(props: PageProps & { onLogout: () => void }) {
             )}
           </Panel>
         </>
+      )}
+      {tab === 'Tài khoản' && (
+        <Profile data={data} token={token} identity={identity} flash={flash} onLogout={onLogout} />
       )}
       {tab === 'Hệ thống' && (
         <Panel>
