@@ -1,5 +1,12 @@
 # Bàn giao Cưng Tea Manager
 
+## T18 / T23 — bảo vệ khôi phục, 05/12/2026
+
+- Phụ trách Codex; nhánh `codex/production-readiness`, checkout `E:\cungteamanager`. Cơ sở `54ffcb6`. Phạm vi: xác thực bản sao lưu trong `apps/api/src/services.ts`, kiểm thử `tests/business.test.ts` và quy ước LF trong `.gitattributes`.
+- Production từ chối bản sao thay UID chủ quán đang đăng nhập hoặc có UID Firebase trùng. Kiểm thử API dùng định danh giả: trước sửa chấp nhận UID khác, sau sửa trả 409 và chấp nhận bản sao hợp lệ. Chưa kiểm thử Firebase thật.
+- Chưa được coi là sẵn sàng vận hành: cần xác định yêu cầu cửa hàng, cấu hình và xác minh Firebase Auth/Cloudflare Durable Object, Drive, FCM, cron, phục hồi, quota và vận hành với dữ liệu thật. Spreadsheet pilot có dữ liệu giả; không dùng làm dữ liệu vận hành hoặc xóa tùy tiện. Chưa triển khai công khai.
+- Chạy tại Windows với Node 24 và pnpm 11.25.0: lint, typecheck, 18 kiểm thử, build và 8 E2E (Chrome) đạt; coverage chưa đo. Gọi `pnpm test:e2e` trực tiếp để tránh Corepack truyền phiên bản pnpm khác cho webServer. Các commit trên nhánh này chưa được đẩy lên GitHub.
+
 ## Trạng thái hiện tại — 05/12/2026
 
 - Repository: https://github.com/HungVo03/cung-tea-manager. Checkout Windows: `C:\Users\HUNG VO\Documents\Codex\2026-12-04\ti-p-t-c-ph-t\work\cung-tea-manager-v2`. Đọc `AGENTS.md`, `README.md`, `docs/DEPLOYMENT.md`, `docs/TASKS.md` và code thực tế trước khi sửa. Mỗi nhiệm vụ cần Task ID, người phụ trách và phạm vi file.
