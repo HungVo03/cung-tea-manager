@@ -65,15 +65,21 @@ export const readableSheets: Sheet[] = [
                         'outstandingReason',
                         'requiresReview',
                         'dueTime',
+                        'requiresPhoto',
+                        'order',
                         'weekdays',
                         'registrationDays',
                         'closeBeforeMinutes',
+                        'allowedRoles',
+                        'autoRepeat',
                       ].includes(field),
                   ),
               ),
               ...(title === 'Timekeeping' ? ['outstandingReason'] : []),
-              ...(title === 'Checklists' ? ['requiresReview', 'dueTime'] : []),
-              ...(title === 'ShiftSchedule' ? ['weekdays', 'registrationDays', 'closeBeforeMinutes'] : []),
+              ...(title === 'Checklists' ? ['requiresReview', 'dueTime', 'requiresPhoto', 'order'] : []),
+              ...(title === 'ShiftSchedule'
+                ? ['weekdays', 'registrationDays', 'closeBeforeMinutes', 'allowedRoles', 'autoRepeat']
+                : []),
               ...(title === 'InventoryReports' ? ['quantityStatus'] : []),
             ],
     }),
@@ -82,30 +88,64 @@ export const readableSheets: Sheet[] = [
 // Only additive changes from the previous released schema may be upgraded in place.
 export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | null {
   if (JSON.stringify(current) === JSON.stringify(sheet.headers)) return null
-  const added =
+  const addedFda71d5 =
     sheet.title === 'ShiftRegistrations'
       ? ['cancelStatus', 'cancelReviewedBy']
       : sheet.title === 'Ingredients'
         ? ['order']
         : sheet.title === 'Employees'
-          ? ['startedOn', 'avatarUrl', 'notes', 'employmentStatus']
+          ? ['startedOn', 'avatarUrl', 'notes', 'employmentStatus', 'code', 'sessionRevokedAt']
           : sheet.title === 'InventoryReports' || sheet.title === 'StockReportDetails'
             ? ['quantityStatus']
             : sheet.title === 'ShiftTemplates' || sheet.title === 'ShiftSchedule'
-              ? ['weekdays', 'registrationDays', 'closeBeforeMinutes']
+              ? ['weekdays', 'registrationDays', 'closeBeforeMinutes', 'allowedRoles', 'autoRepeat']
               : sheet.title === 'Settings'
-                ? ['gpsAccuracy', 'lateCancelHours']
+                ? [
+                    'gpsAccuracy',
+                    'lateCancelHours',
+                    'contactPhone',
+                    'logoUrl',
+                    'shiftReminderMinutes',
+                    'stockReminderMinutes',
+                    'checklistReminderMinutes',
+                    'checkInEarlyMinutes',
+                  ]
                 : sheet.title === 'Timekeeping' || sheet.title === 'Attendance'
                   ? ['outstandingReason']
                   : sheet.title === 'AttendanceRequests'
                     ? ['shiftId']
                     : sheet.title === 'ChecklistTemplates'
-                      ? ['requiresReview']
+                      ? ['requiresReview', 'requiresPhoto']
                       : sheet.title === 'Checklists' || sheet.title === 'ChecklistItems'
-                        ? ['requiresReview', 'dueTime']
-                        : []
-  const previous = sheet.headers.filter((header) => !added.includes(header))
-  if (!added.length || JSON.stringify(current) !== JSON.stringify(previous))
+                        ? ['requiresReview', 'dueTime', 'requiresPhoto', 'order']
+                        : sheet.title === 'ChecklistResults'
+                          ? ['evidenceUrl']
+                          : []
+  const added85374ab =
+    sheet.title === 'Employees'
+      ? ['code', 'sessionRevokedAt']
+      : sheet.title === 'ShiftTemplates' || sheet.title === 'ShiftSchedule'
+        ? ['allowedRoles', 'autoRepeat']
+        : sheet.title === 'Settings'
+          ? [
+              'contactPhone',
+              'logoUrl',
+              'shiftReminderMinutes',
+              'stockReminderMinutes',
+              'checklistReminderMinutes',
+              'checkInEarlyMinutes',
+            ]
+          : sheet.title === 'ChecklistTemplates'
+            ? ['requiresPhoto']
+            : sheet.title === 'Checklists' || sheet.title === 'ChecklistItems'
+              ? ['requiresPhoto', 'order']
+              : sheet.title === 'ChecklistResults'
+                ? ['evidenceUrl']
+                : []
+  const matches = (added: string[]) =>
+    added.length > 0 &&
+    JSON.stringify(current) === JSON.stringify(sheet.headers.filter((header) => !added.includes(header)))
+  if (!matches(addedFda71d5) && !matches(added85374ab))
     throw new Error(`Tiêu đề bảng ${sheet.title} không khớp schema cũ đã biết.`)
   return sheet.headers
 }
@@ -158,7 +198,12 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number]): Cell
   return sheet.headers.map((col) => {
     if (col === 'type') return table
     const value = Reflect.get(row, col)
-    if (col === 'allowedIps' || col === 'weekdays' || (col === 'uid' && value === ''))
+    if (
+      col === 'allowedIps' ||
+      col === 'weekdays' ||
+      col === 'allowedRoles' ||
+      (col === 'uid' && value === '')
+    )
       return encodeJson(value)
     return value ?? ''
   })
@@ -171,7 +216,8 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[]) {
   const row: Record<string, unknown> = {}
   for (const column of headersFor(table)) {
     const value = cells[sheet.headers.indexOf(column)]
-    if (column === 'allowedIps' || column === 'weekdays') row[column] = parseCell(value)
+    if (column === 'allowedIps' || column === 'weekdays' || column === 'allowedRoles')
+      row[column] = parseCell(value)
     else if (column === 'uid' && value === '""') row[column] = ''
     else if (value !== undefined && value !== '') row[column] = value
     else if (column === 'outAt') row[column] = null
@@ -179,7 +225,16 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[]) {
   }
   return row
 }
-const endColumn = (size: number) => String.fromCharCode(64 + size)
+export const endColumn = (size: number) => {
+  let n = size
+  let col = ''
+  while (n > 0) {
+    const rem = (n - 1) % 26
+    col = String.fromCharCode(65 + rem) + col
+    n = Math.floor((n - 1) / 26)
+  }
+  return col || 'A'
+}
 type Snapshot = {
   db: Tables
   sheets: (Sheet & { sheetId: number })[]
@@ -273,6 +328,45 @@ export class GoogleClient {
       },
     )
     if (!response.ok) throw unavailable('Không thể tạo bản sao lưu Google Drive.')
+  }
+  async uploadFile(filename: string, contentType: string, bytes: Uint8Array): Promise<string> {
+    if (!this.env.DRIVE_FOLDER_ID) throw unavailable('Chưa cấu hình thư mục Google Drive cho tệp tải lên.')
+    const boundary = `cungtea-${crypto.randomUUID()}`
+    const encoder = new TextEncoder()
+    const head = encoder.encode(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({
+        name: filename,
+        parents: [this.env.DRIVE_FOLDER_ID],
+      })}\r\n--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`,
+    )
+    const tail = encoder.encode(`\r\n--${boundary}--`)
+    const body = new Uint8Array(head.length + bytes.length + tail.length)
+    body.set(head, 0)
+    body.set(bytes, head.length)
+    body.set(tail, head.length + bytes.length)
+    const response = await this.request(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body,
+      },
+    )
+    if (!response.ok) throw unavailable('Không thể tải tệp lên Google Drive.')
+    const created = (await response.json()) as { id?: string }
+    if (!created.id) throw unavailable('Không nhận được mã tệp từ Google Drive.')
+    return created.id
+  }
+  async downloadFile(fileId: string): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+    const response = await this.request(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+    )
+    if (response.status === 404) return null
+    if (!response.ok) throw unavailable('Không thể tải tệp từ Google Drive.')
+    return {
+      bytes: new Uint8Array(await response.arrayBuffer()),
+      contentType: response.headers.get('Content-Type') ?? 'application/octet-stream',
+    }
   }
   async push(project: string, token: string, item: Tables['Notifications'][number]) {
     const response = await this.request(

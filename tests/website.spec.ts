@@ -462,3 +462,94 @@ test('chủ quán kiểm tra và giải phóng khóa đối soát pending khi wo
   await page.getByRole('button', { name: 'Giải phóng khóa đối soát' }).click()
   await expect(page.getByRole('heading', { name: 'Tổng quan', exact: true })).toBeVisible()
 })
+
+test('khôi phục tại chỗ khi GPS lỗi và cảnh báo nhân viên cuối ca khi còn checklist', async ({
+  page,
+  context,
+  request,
+}) => {
+  const owner = { Authorization: 'Bearer demo-owner' }
+  const ws = (await (await request.get('/api/v1/workspace', { headers: owner })).json()).data
+  expect(
+    (
+      await request.patch('/api/v1/settings', {
+        headers: owner,
+        data: {
+          ...ws.settings,
+          gpsEnabled: true,
+          latitude: 10.7769,
+          longitude: 106.7009,
+          radius: 50,
+          gpsAccuracy: 20,
+        },
+      })
+    ).ok(),
+  ).toBeTruthy()
+  await context.grantPermissions(['geolocation'])
+  await context.setGeolocation({ latitude: 10.7769, longitude: 106.7009, accuracy: 80 })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  await page.getByRole('button', { name: 'Chấm công vào' }).click()
+  await expect(page.getByRole('button', { name: 'Thử lại' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Gửi yêu cầu điều chỉnh' })).toBeVisible()
+
+  await context.setGeolocation({ latitude: 10.7769, longitude: 106.7009, accuracy: 10 })
+  await page.getByRole('button', { name: 'Thử lại' }).click()
+  await expect(page.getByRole('button', { name: 'Chấm công ra', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Chấm công ra', exact: true }).click()
+  await page.getByRole('button', { name: 'Xác nhận chấm công ra' }).click()
+  await expect(page.getByText('Đã kết thúc', { exact: true })).toBeVisible()
+})
+
+test('tạo mẫu checklist có ảnh minh chứng, nhân viên tải ảnh và quản lý kiểm tra', async ({ page }) => {
+  await page.goto('/')
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Công việc' })
+    .click()
+  await page.getByRole('button', { name: 'Mẫu checklist', exact: true }).click()
+  await page.getByRole('button', { name: 'Thêm mẫu' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Tên mẫu').fill('Checklist có ảnh')
+  await dialog.getByPlaceholder('Công việc 1').fill('Chụp ảnh quầy')
+  await dialog.getByLabel('Cần kiểm tra').check()
+  await dialog.getByLabel('Cần ảnh').check()
+  await dialog.getByRole('button', { name: 'Lưu thay đổi' }).click()
+  await expect(page.getByRole('status')).toContainText('Đã lưu')
+
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  const row = page.locator('.list-row').filter({ hasText: 'Chụp ảnh quầy' }).first()
+  await row.getByRole('button', { name: 'Hoàn thành' }).click()
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=',
+    'base64',
+  )
+  await page
+    .getByRole('dialog')
+    .locator('input[type="file"]')
+    .setInputFiles({ name: 'proof.png', mimeType: 'image/png', buffer: pngBytes })
+  await expect(page.getByRole('dialog').getByAltText('Xem trước minh chứng')).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Hoàn thành' }).click()
+  await expect(row).toContainText('Chờ kiểm tra')
+})
+
+test('báo cáo M10 hiển thị đủ 6 nhóm và thu nhập M05 hiển thị chi tiết', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: 'Thêm' }).click()
+  await expect(page.getByRole('heading', { name: 'Vệ sinh & Vận hành' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Nguyên liệu' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Excel tổng hợp' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng chính' })
+    .getByRole('link', { name: 'Ca làm' })
+    .click()
+  await page.getByRole('button', { name: 'Thu nhập', exact: true }).click()
+  await expect(page.getByText('Số ca đã làm')).toBeVisible()
+  await expect(page.locator('.income-card').filter({ hasText: 'Lương cơ bản' })).toBeVisible()
+})

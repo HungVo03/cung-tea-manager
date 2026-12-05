@@ -50,11 +50,11 @@ export function DashboardPage({
   const metrics = [
     {
       label: 'Đang làm việc',
-      value: summary.working,
+      value: `${summary.working}/${summary.scheduledToday ?? summary.working}`,
       unit: 'người',
       icon: Users,
       tone: 'mint',
-      hint: 'Nhân viên đã chấm công vào',
+      hint: 'Đang làm / phân ca hôm nay',
       arrow: ArrowUpRight,
     },
     {
@@ -129,14 +129,26 @@ export function DashboardPage({
           sub={`Báo cáo nguyên liệu: ${summary.stockReports}/${summary.shiftCount} ca`}
         />
         <div className="actions">
+          <Button variant="secondary" onClick={() => go('shifts')}>
+            Ca thiếu người: {summary.understaffed}
+          </Button>
+          <Button variant="secondary" onClick={() => go('shifts')}>
+            Chấm công bất thường: {summary.attendanceAnomalies ?? summary.late}
+          </Button>
           <Button variant="secondary" onClick={() => go('work')}>
             Công việc quá hạn: {summary.overdueTasks}
+          </Button>
+          <Button variant="secondary" onClick={() => go('work/stock')}>
+            Nguyên liệu cảnh báo: {summary.warnings}
           </Button>
           <Button variant="secondary" onClick={() => go('work/stock')}>
             Chưa gửi báo cáo: {summary.missingStockReports}
           </Button>
           <Button variant="secondary" onClick={() => go('shifts/requests')}>
             Yêu cầu giờ công: {summary.pendingRequests}
+          </Button>
+          <Button variant="secondary" onClick={() => go('shifts')}>
+            Yêu cầu hủy ca: {summary.pendingCancellations ?? 0}
           </Button>
           <Button variant="secondary" onClick={() => go('shifts/payroll')}>
             Kỳ lương chờ xác nhận: {summary.pendingPayroll}
@@ -212,6 +224,14 @@ export function DashboardPage({
             sub="Tình trạng trong ngày"
             action={<span className="count-pill">{summary.warnings}</span>}
           />
+          {summary.stockBreakdown && (
+            <div className="stock-pills">
+              <Badge status="ENOUGH">Đủ: {summary.stockBreakdown.enough}</Badge>
+              <Badge status="LOW">Sắp hết: {summary.stockBreakdown.low}</Badge>
+              <Badge status="OUT">Hết: {summary.stockBreakdown.out}</Badge>
+              <Badge status="BAD">Chất lượng có vấn đề: {summary.stockBreakdown.bad}</Badge>
+            </div>
+          )}
           <div className="alert-list">
             {alerts.length ? (
               alerts.slice(0, 3).map((item) => {

@@ -1,4 +1,18 @@
-import type { ApiResult, Role } from '../../../../packages/contracts/src/index'
+import type { ApiResult, Role, Workspace } from '../../../../packages/contracts/src/index'
+import { permissionParent, type permissions } from '../../../../packages/contracts/src/permissions'
+export type Right = (typeof permissions)[number]
+export function can(data: Workspace, key: Right): boolean {
+  if (data.me.role === 'OWNER') return true
+  if (data.me.role === 'EMPLOYEE') return false
+  const parent = permissionParent[key as keyof typeof permissionParent]
+  const enabled = (name: Right) =>
+    data.permissions.find((x) => x.role === data.me.role && x.key === name)?.enabled
+  if (parent) return enabled(parent) === true && (enabled(key) ?? true)
+  return enabled(key) === true
+}
+export function staffName(data: Workspace, employeeId: string): string {
+  return data.staffNames?.[employeeId] ?? data.employees.find((e) => e.id === employeeId)?.name ?? 'Nhân viên'
+}
 export const roleLabels: Record<Role, string> = {
   OWNER: 'Chủ quán',
   MANAGER: 'Quản lý',
@@ -21,6 +35,8 @@ export const statusLabels: Record<string, string> = {
   LOW: 'Sắp hết',
   OUT: 'Đã hết',
   BAD: 'Không đạt',
+  OVERDUE: 'Quá hạn',
+  BACKLOG: 'Tồn đọng',
 }
 export const money = (value: number) =>
   new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(value)
@@ -154,4 +170,45 @@ export async function refreshFirebaseToken(
   const data = (await response.json()) as { id_token?: string; refresh_token?: string }
   if (!data.id_token || !data.refresh_token) throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.')
   return { idToken: data.id_token, refreshToken: data.refresh_token }
+}
+export async function uploadImage(file: File, token: string): Promise<string> {
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'] as const
+  const toBase64 = async (blob: Blob) => {
+    const buffer = await blob.arrayBuffer()
+    let binary = ''
+    for (const b of new Uint8Array(buffer)) binary += String.fromCharCode(b)
+    return btoa(binary)
+  }
+  let contentType: (typeof allowedTypes)[number] = allowedTypes.includes(
+    file.type as (typeof allowedTypes)[number],
+  )
+    ? (file.type as (typeof allowedTypes)[number])
+    : 'image/jpeg'
+  let data = await toBase64(file)
+  if (typeof document !== 'undefined' && typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file)
+      const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+      const ctx = canvas.getContext('2d')
+      if (ctx) {
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.78))
+        if (blob && blob.size > 0) {
+          contentType = 'image/jpeg'
+          data = await toBase64(blob)
+        }
+      }
+      bitmap.close?.()
+    } catch {
+      /* Fallback to original image bytes when canvas resize is unavailable. */
+    }
+  }
+  const uploaded = await api<{ id: string; url: string }>('uploads', token, {
+    method: 'POST',
+    body: { filename: file.name || 'image.jpg', contentType, data },
+  })
+  return uploaded.url
 }

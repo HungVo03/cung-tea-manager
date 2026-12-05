@@ -513,4 +513,77 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
     )
     expect(unlockedMe.status).toBe(200)
   })
+
+  it('TeaStore production rejects revoked JWT auth_time < sessionRevokedAt', async () => {
+    const db = seed(new Date())
+    const owner = db.Employees.find((e) => e.role === 'OWNER')
+    if (!owner) throw new Error('Missing seeded owner')
+    owner.uid = 'firebase-owner-uid'
+    const nowSec = Math.floor(Date.now() / 1000)
+    owner.sessionRevokedAt = new Date((nowSec - 30) * 1000).toISOString()
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url === 'https://oauth2.googleapis.com/token') {
+          return new Response(JSON.stringify({ access_token: 'g-token', expires_in: 3600 }), { status: 200 })
+        }
+        if (url.includes('fields=sheets.properties')) {
+          return new Response(
+            JSON.stringify({
+              sheets: readableSheets.map((s, sheetId) => ({
+                properties: { title: s.title, sheetId, gridProperties: { columnCount: s.headers.length } },
+              })),
+            }),
+            { status: 200 },
+          )
+        }
+        if (url.includes('/values:batchGet')) {
+          return new Response(JSON.stringify(encodeSheetsResponse(db)), { status: 200 })
+        }
+        throw new Error(`Unexpected fetch: ${url}`)
+      }),
+    )
+
+    const doCtx = mockDoState()
+    const store = new TeaStore(doCtx.state, {
+      MODE: 'production',
+      SHEETS_ID: 'sheet-1',
+      GOOGLE_CLIENT_EMAIL: 'svc@example.iam.gserviceaccount.com',
+      GOOGLE_PRIVATE_KEY: privatePem,
+      FIREBASE_PROJECT_ID: 'proj-1',
+      FIREBASE_API_KEY: 'fb-api-key',
+      ASSETS: {} as Fetcher,
+      TEA_STORE: {} as DurableObjectNamespace,
+    })
+
+    const signWithAuthTime = (authTime: number) =>
+      new SignJWT({ auth_time: authTime })
+        .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
+        .setSubject('firebase-owner-uid')
+        .setIssuer('https://securetoken.google.com/proj-1')
+        .setAudience('proj-1')
+        .setIssuedAt(authTime)
+        .setExpirationTime(nowSec + 300)
+        .sign(privateKey)
+
+    const staleJwt = await signWithAuthTime(nowSec - 60)
+    const freshJwt = await signWithAuthTime(nowSec - 10)
+
+    expect(
+      (
+        await store.fetch(
+          new Request('https://internal/api/v1/me', { headers: { Authorization: `Bearer ${staleJwt}` } }),
+        )
+      ).status,
+    ).toBe(401)
+    expect(
+      (
+        await store.fetch(
+          new Request('https://internal/api/v1/me', { headers: { Authorization: `Bearer ${freshJwt}` } }),
+        )
+      ).status,
+    ).toBe(200)
+  })
 })

@@ -25,11 +25,11 @@ const settings = settingsInput.parse({
   networkEnabled: false,
   latitude: 0,
   longitude: 0,
-  radius: 100,
+  radius: 50,
   allowedIps: [],
 })
 const initial = {
-  Employees: [{ ...metadata('owner'), ...owner }],
+  Employees: [{ ...metadata('owner'), code: 'NV001', ...owner }],
   Roles: [
     { ...metadata('OWNER'), code: 'OWNER', name: 'Chủ quán' },
     { ...metadata('MANAGER'), code: 'MANAGER', name: 'Quản lý' },

@@ -27,7 +27,7 @@ import {
   vietnamDay,
 } from './domain.ts'
 import { seed } from './seed.ts'
-import { allowed, type Right } from './views.ts'
+import { allowed, rolePermissions, type Right } from './views.ts'
 
 export class Problem extends Error {
   constructor(
@@ -85,11 +85,20 @@ export function notify(
 ) {
   db.Notifications.push({ ...metadata(undefined, now), employeeId, title, body, page, read: false })
 }
-function generate(db: Tables, from: string, days: number, now: string, templateId?: string) {
+function generate(
+  db: Tables,
+  from: string,
+  days: number,
+  now: string,
+  templateId?: string,
+  autoOnly = false,
+) {
   let created = 0
   for (let index = 0; index < days; index++) {
     const date = addDays(from, index)
-    for (const t of db.ShiftTemplates.filter((x) => x.active && (!templateId || x.id === templateId))) {
+    for (const t of db.ShiftTemplates.filter(
+      (x) => x.active && (!autoOnly || x.autoRepeat !== false) && (!templateId || x.id === templateId),
+    )) {
       if (db.Shifts.some((s) => s.date === date && s.templateId === t.id)) continue
       if (t.weekdays && !t.weekdays.includes(new Date(`${date}T00:00:00Z`).getUTCDay())) continue
       const bounds = shiftBounds(date, t.start, t.end)
@@ -113,7 +122,11 @@ function generate(db: Tables, from: string, days: number, now: string, templateI
 }
 export function runJobs(db: Tables, clock: Date, manual = false) {
   const now = clock.toISOString(),
-    today = vietnamDay(clock)
+    today = vietnamDay(clock),
+    settings = db.Settings[0],
+    shiftReminder = settings?.shiftReminderMinutes ?? 30,
+    stockReminder = settings?.stockReminderMinutes ?? 15,
+    checklistReminder = settings?.checklistReminderMinutes ?? 30
   let count = 0
   const job = (key: string, slot: string, task: () => void) => {
     if (db.ScheduledJobs.some((x) => x.key === key && x.slot === slot && x.status === 'DONE')) return
@@ -121,11 +134,11 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
     db.ScheduledJobs.push({ ...metadata(undefined, now), key, slot, status: 'DONE' })
     count++
   }
-  if (db.Settings[0]?.autoSchedule) {
+  if (settings?.autoSchedule) {
     const weekday = new Date(`${today}T00:00:00Z`).getUTCDay()
     if (manual || weekday === 1)
       job('schedule', today, () => {
-        generate(db, addDays(today, (8 - weekday) % 7 || 7), 7, now)
+        generate(db, addDays(today, (8 - weekday) % 7 || 7), 7, now, undefined, true)
       })
   }
   for (const s of db.Shifts.filter((shift) => (manual || now >= shift.opensAt) && now < shift.closesAt)) {
@@ -137,6 +150,20 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
   db.Shifts.filter((s) => s.date >= addDays(today, -1) && s.date <= addDays(today, 1)).forEach((s) => {
     const begin = (Date.parse(s.startsAt) - clock.getTime()) / 60000
     const end = (Date.parse(s.endsAt) - clock.getTime()) / 60000
+    const regs = activeRegistrations(db, s.id)
+    if (s.startsAt > now && regs.length < s.capacity) {
+      job('understaffed', s.id, () => {
+        for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'shifts')))
+          notify(
+            db,
+            manager.id,
+            'Ca thiếu nhân viên',
+            `${s.name} · ${s.date} (${regs.length}/${s.capacity})`,
+            'shifts',
+            now,
+          )
+      })
+    }
     for (const item of tasksFor(db, s)) {
       if (
         !item.dueTime ||
@@ -146,35 +173,44 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
         continue
       job('overdue', `${s.id}_${item.id}`, () => {
         const recipients = new Set([
-          ...activeRegistrations(db, s.id).map((r) => r.employeeId),
+          ...regs.map((r) => r.employeeId),
           ...db.Employees.filter((e) => e.active && allowed(db, e, 'work')).map((e) => e.id),
         ])
         for (const id of recipients)
           notify(db, id, 'Công việc quá hạn', `${s.name} · ${item.name}`, 'work', now)
       })
     }
-    for (const r of activeRegistrations(db, s.id)) {
+    const hasUnfinished = tasksFor(db, s).some(
+      (item) =>
+        !db.ChecklistResults.some((x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE'),
+    )
+    if (end >= 0 && end <= checklistReminder && hasUnfinished) {
+      job('checklist-manager', s.id, () => {
+        for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'work')))
+          notify(db, manager.id, 'Checklist chưa hoàn thành', `${s.name} · ${s.date}`, 'work', now)
+      })
+    }
+    for (const r of regs) {
       const event = db.Attendance.find((a) => a.shiftId === s.id && a.employeeId === r.employeeId)
       const send = (key: string, title: string) =>
         job(key, `${s.id}_${r.employeeId}`, () =>
           notify(db, r.employeeId, title, `${s.name} · ${s.date}`, 'today', now),
         )
-      if (!event && begin >= 0 && begin <= 30) send('clock-in', 'Sắp đến giờ vào ca')
-      if (begin <= -15 && end > 0 && !db.StockReports.some((x) => x.shiftId === s.id))
+      if (!event && begin >= 0 && begin <= shiftReminder) send('clock-in', 'Sắp đến giờ vào ca')
+      if (!event && begin <= -5 && end > 0) send('missed-checkin', 'Nhắc chấm công vào')
+      if (begin <= -stockReminder && end > 0 && !db.StockReports.some((x) => x.shiftId === s.id))
         send('stock', 'Cần báo cáo nguyên liệu')
-      if (
-        end >= 0 &&
-        end <= 30 &&
-        tasksFor(db, s).some(
-          (item) =>
-            !db.ChecklistResults.some(
-              (x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE',
-            ),
-        )
-      )
+      if (end >= 0 && end <= checklistReminder && hasUnfinished)
         send('checklist', 'Còn công việc cần hoàn thành')
-      if (db.Settings[0]?.checkoutReminder && event && !event.outAt && end <= 0)
+      if (settings?.checkoutReminder && event && !event.outAt && end <= 0)
         send('checkout', 'Đã đến giờ chấm công ra')
+      if (settings?.checkoutReminder && event && !event.outAt && end <= -15) {
+        job('checkout-manager', `${s.id}_${r.employeeId}`, () => {
+          const empName = db.Employees.find((e) => e.id === r.employeeId)?.name ?? 'Nhân viên'
+          for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance')))
+            notify(db, manager.id, 'Nhân viên chưa chấm công ra', `${s.name} · ${empName}`, 'shifts', now)
+        })
+      }
     }
   })
   const opsCutoff = new Date(clock.getTime() - 30 * 86400000).toISOString()
@@ -272,6 +308,29 @@ export function mutate(db: Tables, input: Mutation): unknown {
     audit(me.id, 'Khôi phục bản sao lưu')
     return { restored: true }
   }
+  if (resource === 'sessions' && id === 'revoke' && method === 'POST') {
+    const req = extraInputs['sessions/revoke'].parse(body)
+    const targetId = req.employeeId ?? me.id
+    if (targetId !== me.id) {
+      right('employees.lock')
+      const target = byId(db.Employees, targetId)
+      if (me.role !== 'OWNER') {
+        requireThat(target.role !== 'OWNER', 'Bạn không thể thu hồi phiên của chủ quán.', 403)
+        for (const perm of rolePermissions(db, target.role))
+          requireThat(
+            allowed(db, me, perm),
+            'Bạn không thể thu hồi phiên của tài khoản có quyền cao hơn.',
+            403,
+          )
+      }
+    }
+    const target = byId(db.Employees, targetId)
+    update(target, { sessionRevokedAt: now }, false)
+    for (const device of db.Devices.filter((d) => d.employeeId === target.id && d.active))
+      update(device, { active: false }, false)
+    audit(target.id, 'Thu hồi phiên đăng nhập')
+    return { revoked: true, employeeId: target.id, revokedAt: now }
+  }
   if (resource === 'employees') {
     right(method === 'POST' ? 'employees.create' : 'employees.edit')
     const item = employeeInput.parse(body)
@@ -285,7 +344,29 @@ export function mutate(db: Tables, input: Mutation): unknown {
       db.Roles.some((r) => r.code === item.role),
       'Chức vụ không tồn tại.',
     )
-    if (item.role !== 'EMPLOYEE' || (existing && existing.role !== 'EMPLOYEE')) owner()
+    if (me.role !== 'OWNER') {
+      requireThat(
+        item.role !== 'OWNER' && existing?.role !== 'OWNER',
+        'Bạn không thể gán hoặc sửa tài khoản chủ quán.',
+        403,
+      )
+      if (item.role !== 'EMPLOYEE' || (existing && existing.role !== 'EMPLOYEE')) {
+        right('settings.roles')
+        for (const perm of rolePermissions(db, item.role))
+          requireThat(
+            allowed(db, me, perm),
+            'Bạn không thể gán chức vụ có quyền vượt quá quyền hạn của mình.',
+            403,
+          )
+        if (existing)
+          for (const perm of rolePermissions(db, existing.role))
+            requireThat(
+              allowed(db, me, perm),
+              'Bạn không thể thay đổi chức vụ có quyền vượt quá quyền hạn của mình.',
+              403,
+            )
+      }
+    }
     requireThat(
       !existing || existing.id !== me.id || (item.active && item.role === me.role),
       'Bạn không thể tự khóa hoặc đổi quyền của mình.',
@@ -298,12 +379,27 @@ export function mutate(db: Tables, input: Mutation): unknown {
       ),
       'Email hoặc mã tài khoản đã được sử dụng.',
     )
-    const result = existing ? update(existing, item) : insert(db.Employees, item)
+    const nextCode = () => {
+      const max = db.Employees.reduce((m, e) => {
+        const match = e.code?.match(/^NV(\d+)$/)
+        return match ? Math.max(m, Number(match[1])) : m
+      }, 0)
+      return `NV${String(max + 1).padStart(3, '0')}`
+    }
+    const payload = {
+      ...item,
+      code: item.code || existing?.code || nextCode(),
+      ...(existing?.active && !item.active ? { sessionRevokedAt: now } : {}),
+    }
+    const result = existing ? update(existing, payload) : insert(db.Employees, payload)
+    if (existing?.active && !item.active)
+      for (const device of db.Devices.filter((d) => d.employeeId === result.id && d.active))
+        update(device, { active: false }, false)
     audit(result.id, 'Cập nhật hồ sơ nhân viên')
     return result
   }
   if (resource === 'roles') {
-    owner()
+    right('settings.roles')
     const creating = method === 'POST'
     const data = creating ? inputs.roles.parse(body) : patchInputs.roles.parse(body)
     const role = creating ? (data as ReturnType<typeof inputs.roles.parse>).code : roleSchema.parse(id)
@@ -311,6 +407,18 @@ export function mutate(db: Tables, input: Mutation): unknown {
       role !== 'OWNER' && role !== 'EMPLOYEE',
       'Không thể thay đổi quyền mặc định của chủ quán hoặc nhân viên.',
     )
+    if (me.role !== 'OWNER') {
+      requireThat(role !== me.role, 'Bạn không thể tự sửa quyền của chức vụ mình.', 403)
+      for (const perm of data.permissions)
+        requireThat(allowed(db, me, perm), 'Bạn không thể cấp quyền vượt quá quyền hạn của mình.', 403)
+      if (!creating)
+        for (const perm of rolePermissions(db, role))
+          requireThat(
+            allowed(db, me, perm),
+            'Bạn không thể sửa chức vụ có quyền vượt quá quyền hạn của mình.',
+            403,
+          )
+    }
     if (creating) {
       requireThat(!db.Roles.some((r) => r.code === role), 'Chức vụ đã tồn tại.')
       insert(db.Roles, { code: role, name: (data as ReturnType<typeof inputs.roles.parse>).name })
@@ -331,6 +439,15 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'shift-templates') {
     right('shifts.edit')
     const item = inputs['shift-templates'].parse(body)
+    const sampleBounds = shiftBounds('2026-01-10', item.start, item.end)
+    const sampleOpens = localInstant(
+      addDays('2026-01-10', -(item.registrationDays ?? db.Settings[0]?.registrationDays ?? 7)),
+      '00:00',
+    )
+    const sampleCloses = new Date(
+      Date.parse(sampleBounds.startsAt) - (item.closeBeforeMinutes ?? 0) * 60000,
+    ).toISOString()
+    requireThat(sampleOpens < sampleCloses, 'Thời gian mở đăng ký phải trước thời gian đóng đăng ký.')
     return method === 'PATCH' ? update(byId(db.ShiftTemplates, id), item) : insert(db.ShiftTemplates, item)
   }
   if (resource === 'shifts') {
@@ -353,6 +470,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
       ),
       closesAt: new Date(Date.parse(bounds.startsAt) - (t.closeBeforeMinutes ?? 0) * 60000).toISOString(),
     }
+    requireThat(payload.opensAt < payload.closesAt, 'Thời gian mở đăng ký phải trước thời gian đóng đăng ký.')
     requireThat(
       !db.Shifts.some((s) => s.id !== id && s.date === data.date && s.templateId === t.id),
       'Ca làm đã có trong lịch.',
@@ -368,9 +486,18 @@ export function mutate(db: Tables, input: Mutation): unknown {
     )
     for (const r of staff)
       notify(db, r.employeeId, 'Lịch làm đã thay đổi', `${payload.name} · ${payload.date}`, 'shifts', now)
+    for (const manager of db.Employees.filter(
+      (e) =>
+        e.active && e.id !== me.id && allowed(db, e, 'shifts') && !staff.some((r) => r.employeeId === e.id),
+    ))
+      notify(db, manager.id, 'Lịch làm đã thay đổi', `${payload.name} · ${payload.date}`, 'shifts', now)
     return update(row, payload)
   }
   if (resource === 'shift-registrations') {
+    const canTakeShift = (employee: Tables['Employees'][number], shift: Tables['Shifts'][number]) => {
+      const tpl = db.ShiftTemplates.find((t) => t.id === shift.templateId)
+      return !tpl?.allowedRoles?.length || tpl.allowedRoles.includes(employee.role)
+    }
     const cancel = (
       row: Tables['ShiftRegistrations'][number],
       shift: Tables['Shifts'][number],
@@ -389,10 +516,10 @@ export function mutate(db: Tables, input: Mutation): unknown {
       if (wasConfirmed) {
         const next = db.ShiftRegistrations.filter((r) => r.shiftId === shift.id && r.status === 'WAITING')
           .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-          .find(
-            (r) =>
-              db.Employees.some((e) => e.id === r.employeeId && e.active) && !overlapFor(r.employeeId, shift),
-          )
+          .find((r) => {
+            const emp = db.Employees.find((e) => e.id === r.employeeId && e.active)
+            return !!emp && canTakeShift(emp, shift) && !overlapFor(r.employeeId, shift)
+          })
         if (next) {
           update(next, { status: 'CONFIRMED' }, false)
           notify(db, next.employeeId, 'Đã có suất trống', `${shift.name} · ${shift.date}`, 'shifts', now)
@@ -435,9 +562,16 @@ export function mutate(db: Tables, input: Mutation): unknown {
       shift = byId(db.Shifts, req.shiftId)
     const employeeId = req.employeeId ?? me.id
     if (req.employeeId && req.employeeId !== me.id) right('shifts.assign')
-    requireThat(byId(db.Employees, employeeId).active, 'Tài khoản đã ngừng hoạt động.')
-    if (!req.cancel && employeeId === me.id)
+    const targetEmployee = byId(db.Employees, employeeId)
+    requireThat(targetEmployee.active, 'Tài khoản đã ngừng hoạt động.')
+    if (!req.cancel && employeeId === me.id) {
       requireThat(now >= shift.opensAt && now < shift.closesAt, 'Ca nằm ngoài thời gian đăng ký.')
+      requireThat(
+        canTakeShift(targetEmployee, shift),
+        'Chức vụ của bạn không thuộc điều kiện đăng ký ca này.',
+        403,
+      )
+    }
     let row = db.ShiftRegistrations.find((r) => r.shiftId === shift.id && r.employeeId === employeeId)
     if (req.cancel) {
       requireThat(row && row.status !== 'CANCELLED', 'Bạn chưa đăng ký ca.')
@@ -480,13 +614,14 @@ export function mutate(db: Tables, input: Mutation): unknown {
       shift = byId(db.Shifts, req.shiftId)
     ownShift(shift.id)
     requireThat(!locked(shift.date), 'Kỳ lương của ca này đã khóa.')
+    const settings = db.Settings[0]
+    const earlyWindow = (settings?.checkInEarlyMinutes ?? 60) * 60000
     if (mode === 'production')
       requireThat(
-        now >= new Date(Date.parse(shift.startsAt) - 3600000).toISOString() &&
+        now >= new Date(Date.parse(shift.startsAt) - earlyWindow).toISOString() &&
           now <= new Date(Date.parse(shift.endsAt) + 43200000).toISOString(),
         'Đã ngoài thời gian chấm công.',
       )
-    const settings = db.Settings[0]
     if (settings?.networkEnabled)
       requireThat(input.ip && settings.allowedIps.includes(input.ip), 'Hãy kết nối mạng của cửa hàng.', 403)
     if (settings?.gpsEnabled) {
@@ -517,7 +652,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         !db.Attendance.some((a) => a.employeeId === me.id && !a.outAt),
         'Bạn còn ca chưa chấm công ra.',
       )
-      return insert(db.Attendance, {
+      const created = insert(db.Attendance, {
         shiftId: shift.id,
         employeeId: me.id,
         inAt: now,
@@ -525,13 +660,27 @@ export function mutate(db: Tables, input: Mutation): unknown {
         breakMinutes: 0,
         ...attendanceTotals(shift, now, null, 0, grace),
       })
+      if (created.late > 0) {
+        notify(db, me.id, 'Chấm công muộn', `${shift.name} · Đi muộn ${created.late} phút`, 'history', now)
+        for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance')))
+          notify(
+            db,
+            manager.id,
+            'Chấm công bất thường',
+            `${me.name} · ${shift.name} · Đi muộn ${created.late} phút`,
+            'shifts',
+            now,
+          )
+      }
+      return created
     }
     requireThat(previous, 'Bạn chưa chấm công vào.')
     if (previous.outAt) return previous
     const outstanding = tasksFor(db, shift).filter(
       (item) =>
         !db.ChecklistResults.some(
-          (r) => r.shiftId === shift.id && r.itemId === item.id && r.status === 'DONE',
+          (r) =>
+            r.shiftId === shift.id && r.itemId === item.id && (r.status === 'DONE' || r.status === 'REVIEW'),
         ),
     )
     const othersWorking = db.Attendance.some(
@@ -553,7 +702,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
       req.breakMinutes <= Math.floor((Date.parse(now) - Date.parse(previous.inAt)) / 60000),
       'Thời gian nghỉ vượt quá thời gian có mặt.',
     )
-    return update(
+    const updated = update(
       previous,
       {
         outAt: now,
@@ -563,6 +712,19 @@ export function mutate(db: Tables, input: Mutation): unknown {
       },
       false,
     )
+    if (updated.early > 0) {
+      notify(db, me.id, 'Chấm công về sớm', `${shift.name} · Về sớm ${updated.early} phút`, 'history', now)
+      for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance')))
+        notify(
+          db,
+          manager.id,
+          'Chấm công bất thường',
+          `${me.name} · ${shift.name} · Về sớm ${updated.early} phút`,
+          'shifts',
+          now,
+        )
+    }
+    return updated
   }
   if (resource === 'attendance-requests') {
     if (method === 'POST') {
@@ -588,7 +750,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         ),
         'Đã có yêu cầu đang chờ xét duyệt.',
       )
-      for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance')))
+      for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance.approve')))
         notify(db, person.id, 'Yêu cầu điều chỉnh chấm công', `${shift.name} · ${me.name}`, 'shifts', now)
       return insert(db.AttendanceRequests, {
         ...req,
@@ -660,11 +822,26 @@ export function mutate(db: Tables, input: Mutation): unknown {
       'Đã có đơn giá tại ngày hiệu lực này.',
     )
     const rate = insert(db.SalaryRates, req)
+    notify(
+      db,
+      req.employeeId,
+      'Cập nhật mức lương',
+      'Mức lương theo giờ của bạn vừa được cập nhật.',
+      'shifts',
+      now,
+    )
     audit(rate.id, 'Thiết lập đơn giá lương')
     return rate
   }
   if (resource === 'payroll-periods') {
-    right(method === 'PATCH' && (body as { status?: string }).status ? 'payroll.confirm' : 'payroll.edit')
+    const requestedStatus = method === 'PATCH' ? (body as { status?: string }).status : undefined
+    if (requestedStatus === 'PENDING')
+      requireThat(
+        allowed(db, me, 'payroll.edit') || allowed(db, me, 'payroll.confirm'),
+        'Bạn không có quyền thực hiện thao tác này.',
+        403,
+      )
+    else right(requestedStatus ? 'payroll.confirm' : 'payroll.edit')
     if (method === 'POST') {
       const req = inputs[resource].parse(body)
       requireThat(
@@ -723,6 +900,13 @@ export function mutate(db: Tables, input: Mutation): unknown {
       for (const employeeId of new Set(details.map((x) => x.employeeId)))
         notify(db, employeeId, 'Kỳ lương đã được xác nhận', period.name, 'shifts', now)
     }
+    if (patch.status === 'PAID') {
+      const paidEmployees = new Set(
+        db.PayrollDetails.filter((x) => x.periodId === period.id).map((x) => x.employeeId),
+      )
+      for (const employeeId of paidEmployees)
+        notify(db, employeeId, 'Kỳ lương đã thanh toán', period.name, 'shifts', now)
+    }
     audit(period.id, 'Cập nhật trạng thái kỳ lương')
     return update(period, { status: patch.status })
   }
@@ -736,30 +920,67 @@ export function mutate(db: Tables, input: Mutation): unknown {
             name: req.name,
             templateId: req.templateId,
             requiresReview: req.requiresReview ?? false,
+            requiresPhoto: req.requiresPhoto ?? false,
           })
         : insert(db.ChecklistTemplates, {
             name: req.name,
             templateId: req.templateId,
             active: true,
             requiresReview: req.requiresReview ?? false,
+            requiresPhoto: req.requiresPhoto ?? false,
           })
+    const configs = req.itemConfigs
+      ? req.itemConfigs
+      : req.items.map((itemName) => ({
+          name: itemName,
+          requiresReview: req.reviewItems?.includes(itemName),
+          requiresPhoto: req.photoItems?.includes(itemName),
+          dueTime: req.dueItems?.find((entry) => entry.name === itemName)?.dueTime,
+        }))
+    const dedupedConfigs = Array.from(new Map(configs.map((c) => [c.name, c])).values())
+    const activeNames = new Set(dedupedConfigs.map((c) => c.name))
     const items = db.ChecklistItems.filter((x) => x.checklistId === checklist.id)
     items.forEach((x) => {
-      const active = req.items.includes(x.name)
-      const requiresReview = req.reviewItems ? req.reviewItems.includes(x.name) : x.requiresReview
-      const dueTime = req.dueItems ? req.dueItems.find((entry) => entry.name === x.name)?.dueTime : x.dueTime
-      if (x.active !== active || x.requiresReview !== requiresReview || x.dueTime !== dueTime)
-        update(x, { active, requiresReview, dueTime }, false)
+      const cfgIdx = dedupedConfigs.findIndex((c) => c.name === x.name)
+      const cfg = cfgIdx >= 0 ? dedupedConfigs[cfgIdx] : undefined
+      const active = activeNames.has(x.name)
+      const order = cfgIdx >= 0 ? cfgIdx + 1 : x.order
+      const requiresReview = req.itemConfigs
+        ? cfg?.requiresReview
+        : req.reviewItems
+          ? req.reviewItems.includes(x.name)
+          : x.requiresReview
+      const requiresPhoto = req.itemConfigs
+        ? cfg?.requiresPhoto
+        : req.photoItems
+          ? req.photoItems.includes(x.name)
+          : x.requiresPhoto
+      const dueTime = req.itemConfigs
+        ? cfg?.dueTime
+        : req.dueItems
+          ? req.dueItems.find((entry) => entry.name === x.name)?.dueTime
+          : x.dueTime
+      if (
+        x.active !== active ||
+        x.order !== order ||
+        x.requiresReview !== requiresReview ||
+        x.requiresPhoto !== requiresPhoto ||
+        x.dueTime !== dueTime
+      )
+        update(x, { active, order, requiresReview, requiresPhoto, dueTime }, false)
     })
-    for (const item of new Set(req.items))
-      if (!items.some((x) => x.name === item))
+    dedupedConfigs.forEach((cfg, idx) => {
+      if (!items.some((x) => x.name === cfg.name))
         insert(db.ChecklistItems, {
           checklistId: checklist.id,
-          name: item,
+          name: cfg.name,
           active: true,
-          requiresReview: req.reviewItems?.includes(item),
-          dueTime: req.dueItems?.find((entry) => entry.name === item)?.dueTime,
+          order: idx + 1,
+          requiresReview: cfg.requiresReview,
+          requiresPhoto: cfg.requiresPhoto,
+          dueTime: cfg.dueTime,
         })
+    })
     return checklist
   }
   if (resource === 'checklist-results') {
@@ -768,12 +989,19 @@ export function mutate(db: Tables, input: Mutation): unknown {
       const result = byId(db.ChecklistResults, id)
       const decision = patchInputs['checklist-results'].parse(body)
       requireThat(result.status === 'REVIEW', 'Công việc không chờ kiểm tra.')
-      const updated = update(result, { status: decision.status })
+      const updated = update(result, {
+        status: decision.status,
+        ...(decision.note !== undefined ? { note: decision.note } : {}),
+      })
       notify(
         db,
         result.employeeId,
         'Checklist đã được kiểm tra',
-        decision.status === 'DONE' ? 'Đã duyệt' : 'Yêu cầu làm lại',
+        decision.status === 'DONE'
+          ? 'Đã duyệt'
+          : decision.note
+            ? `Yêu cầu làm lại: ${decision.note}`
+            : 'Yêu cầu làm lại',
         'today',
         now,
       )
@@ -787,15 +1015,16 @@ export function mutate(db: Tables, input: Mutation): unknown {
     requireThat(item, 'Công việc không thuộc ca này.')
     const previous = db.ChecklistResults.find((x) => x.shiftId === shift.id && x.itemId === req.itemId)
     if (previous?.status === 'DONE' || previous?.status === 'REVIEW') return previous
-    const review =
-      req.status === 'DONE' &&
-      (item.requiresReview ??
-        db.ChecklistTemplates.some((x) => x.id === item.checklistId && x.requiresReview))
+    const template = db.ChecklistTemplates.find((x) => x.id === item.checklistId)
+    const needsPhoto = item.requiresPhoto ?? template?.requiresPhoto ?? false
+    if (req.status === 'DONE' && needsPhoto)
+      requireThat(req.evidenceUrl, 'Công việc này yêu cầu ảnh minh chứng.')
+    const review = req.status === 'DONE' && (item.requiresReview ?? template?.requiresReview ?? false)
     const result = previous
       ? update(previous, { ...req, status: review ? 'REVIEW' : req.status, employeeId: me.id }, false)
       : insert(db.ChecklistResults, { ...req, status: review ? 'REVIEW' : req.status, employeeId: me.id })
     if (review)
-      for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'work')))
+      for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'work.review')))
         notify(db, person.id, 'Checklist chờ kiểm tra', `${shift.name} · ${item.name}`, 'work', now)
     return result
   }

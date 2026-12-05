@@ -48,7 +48,7 @@ export const tasksFor = (db: Tables, shift: Tables['Shifts'][number]) =>
       db.ChecklistTemplates.some(
         (t) => t.id === item.checklistId && t.templateId === shift.templateId && t.active,
       ),
-  )
+  ).sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
 export const rateFor = (db: Tables, id: string, date: string) =>
   db.SalaryRates.filter((x) => x.employeeId === id && x.effective <= date).sort((a, b) =>
     b.effective.localeCompare(a.effective),

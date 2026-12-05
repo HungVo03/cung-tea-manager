@@ -31,6 +31,7 @@ import { Button, Dialog, Empty, Field, values } from './components/ui'
 import {
   ApiError,
   api,
+  can,
   date,
   firebaseAuth,
   initials,
@@ -96,6 +97,7 @@ function App() {
   const [signing, setSigning] = useState(false)
   const [loginError, setLoginError] = useState('')
   const [resetMode, setResetMode] = useState(false)
+  const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
   const [pendingBox, setPendingBox] = useState<{
     checked: boolean
     pendingId: string | null
@@ -153,7 +155,19 @@ function App() {
     queryKey: ['workspace', active],
     queryFn: () => api<Workspace>('workspace', active, undefined, refreshSession),
     enabled: !!active && !!config.data,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
   })
+  useEffect(() => {
+    const onOnline = () => setOnline(true)
+    const onOffline = () => setOnline(false)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
   useEffect(() => {
     const change = () => setPage(location.hash.slice(1))
     window.addEventListener('hashchange', change)
@@ -452,7 +466,15 @@ function App() {
     (data?.me.role !== 'OWNER' &&
       data?.me.role !== 'MANAGER' &&
       !data?.permissions.some((p) => !p.key.includes('.') && p.enabled))
-  const nav = staff ? staffNav : adminNav
+  const visibleAdminNav = data
+    ? adminNav.filter((item) => {
+        if (item.id === 'overview') return can(data, 'reports')
+        if (item.id === 'employees') return can(data, 'employees')
+        if (item.id === 'work') return can(data, 'work')
+        return true
+      })
+    : adminNav
+  const nav = staff ? staffNav : visibleAdminNav
   const current = nav.find((x) => x.id === page.split('/')[0]) ?? nav[0]
   const description: Record<string, string> = {
     overview: 'Tình hình vận hành cửa hàng',
@@ -483,11 +505,15 @@ function App() {
         </a>
         <div className="store-switch">
           <span className="store-icon">
-            <Store size={18} />
+            {data?.settings?.logoUrl ? (
+              <img src={data.settings.logoUrl} alt="" className="store-logo" />
+            ) : (
+              <Store size={18} />
+            )}
           </span>
           <span>
             <strong>{data?.settings?.name ?? 'Cưng Tea'}</strong>
-            <small>Chi nhánh chính</small>
+            <small>{data?.settings?.contactPhone || 'Chi nhánh chính'}</small>
           </span>
         </div>
         <div className="nav-label">KHÔNG GIAN LÀM VIỆC</div>
@@ -530,6 +556,11 @@ function App() {
         </div>
       </aside>
       <div className="main-area">
+        {!online && (
+          <div className="offline-banner" role="status">
+            Đang mất kết nối mạng — dữ liệu chưa đồng bộ.
+          </div>
+        )}
         <header className="topbar">
           <div className="breadcrumb">
             <Store size={16} />
@@ -605,7 +636,11 @@ function App() {
                         : 'Tiền lương'
                       : page.endsWith('/requests')
                         ? 'Yêu cầu điều chỉnh'
-                        : undefined
+                        : page.endsWith('/mine')
+                          ? staff
+                            ? 'Lịch của tôi'
+                            : 'Ca của tôi'
+                          : undefined
                   }
                 />
               )}
@@ -702,7 +737,7 @@ function App() {
                       staff && n.page === 'work'
                         ? 'today'
                         : !staff && n.page === 'today'
-                          ? 'overview'
+                          ? 'shifts/mine'
                           : n.page,
                     )
                     setPopup(undefined)

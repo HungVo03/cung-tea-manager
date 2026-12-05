@@ -21,6 +21,10 @@ const base = z.object({ id, version: positive, createdAt: instant, updatedAt: in
 import { permissions } from './permissions.ts'
 export { permissions } from './permissions.ts'
 export const stockStatuses = ['ENOUGH', 'LOW', 'OUT', 'BAD'] as const
+const mediaUrl = z
+  .string()
+  .max(2000)
+  .regex(/^(https?:\/\/.+|\/api\/v1\/uploads\/[A-Za-z0-9_.-]+)$/i)
 export const employeeInput = z.object({
   name,
   email: z.email(),
@@ -29,13 +33,10 @@ export const employeeInput = z.object({
   active: z.boolean(),
   uid: z.string().max(128).optional(),
   startedOn: day.optional(),
-  avatarUrl: z
-    .url()
-    .max(2000)
-    .regex(/^https?:\/\//i)
-    .optional(),
+  avatarUrl: mediaUrl.optional(),
   notes: note.optional(),
   employmentStatus: z.enum(['ACTIVE', 'LOCKED', 'LEFT']).optional(),
+  code: z.string().trim().max(40).optional(),
 })
 export const templateInput = z
   .object({
@@ -47,6 +48,8 @@ export const templateInput = z
     weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
     registrationDays: positive.max(60).optional(),
     closeBeforeMinutes: count.max(10080).optional(),
+    allowedRoles: z.array(roleSchema).max(20).optional(),
+    autoRepeat: z.boolean().optional(),
   })
   .refine((v) => v.start !== v.end, 'Giờ bắt đầu và kết thúc phải khác nhau')
 export const ingredientInput = z.object({
@@ -72,6 +75,12 @@ export const settingsInput = z.object({
   allowedIps: z.array(z.ipv4()).max(100),
   gpsAccuracy: positive.max(10000).optional(),
   lateCancelHours: positive.max(168).optional(),
+  contactPhone: z.string().max(30).optional(),
+  logoUrl: mediaUrl.optional(),
+  shiftReminderMinutes: count.max(240).optional(),
+  stockReminderMinutes: count.max(240).optional(),
+  checklistReminderMinutes: count.max(240).optional(),
+  checkInEarlyMinutes: count.max(240).optional(),
 })
 export const detailInput = z.object({
   ingredientId: id,
@@ -80,7 +89,7 @@ export const detailInput = z.object({
   note,
 })
 export const entities = {
-  Employees: base.extend(employeeInput.shape),
+  Employees: base.extend(employeeInput.shape).extend({ sessionRevokedAt: instant.optional() }),
   Roles: base.extend({ code: roleSchema, name }),
   Permissions: base.extend({ role: roleSchema, key: z.enum(permissions), enabled: z.boolean() }),
   Devices: base.extend({ employeeId: id, label: name, token: z.string().max(4096), active: z.boolean() }),
@@ -93,6 +102,8 @@ export const entities = {
     weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
     registrationDays: positive.max(60).optional(),
     closeBeforeMinutes: count.max(10080).optional(),
+    allowedRoles: z.array(roleSchema).max(20).optional(),
+    autoRepeat: z.boolean().optional(),
   }),
   Shifts: base.extend({
     templateId: id,
@@ -158,6 +169,7 @@ export const entities = {
     name,
     active: z.boolean(),
     requiresReview: z.boolean().optional(),
+    requiresPhoto: z.boolean().optional(),
   }),
   ChecklistItems: base.extend({
     checklistId: id,
@@ -165,6 +177,8 @@ export const entities = {
     active: z.boolean(),
     requiresReview: z.boolean().optional(),
     dueTime: clock.optional(),
+    requiresPhoto: z.boolean().optional(),
+    order: count.max(99999).optional(),
   }),
   ChecklistResults: base.extend({
     shiftId: id,
@@ -172,6 +186,7 @@ export const entities = {
     employeeId: id,
     status: z.enum(['DONE', 'ISSUE', 'REVIEW', 'REWORK']),
     note,
+    evidenceUrl: mediaUrl.optional(),
   }),
   Ingredients: base.extend(ingredientInput.shape),
   StockReports: base.extend({ shiftId: id, employeeId: id, date: day }),
@@ -208,10 +223,12 @@ export const shiftViewSchema = entities.Shifts.extend({
   mineCancelStatus: z.enum(['PENDING', 'APPROVED', 'REJECTED']).optional(),
   mine: entities.ShiftRegistrations.shape.status.optional(),
   team: z.array(z.string()).optional(),
+  allowedRoles: z.array(roleSchema).optional(),
 })
 export type ShiftView = z.infer<typeof shiftViewSchema>
 export const dashboardSchema = z.object({
   working: count,
+  scheduledToday: count.optional(),
   late: count,
   understaffed: count,
   hours: z.number(),
@@ -224,11 +241,42 @@ export const dashboardSchema = z.object({
   shiftCount: count,
   missingStockReports: count,
   pendingRequests: count,
+  pendingCancellations: count.optional(),
   pendingPayroll: count,
   overdueTasks: count,
+  attendanceAnomalies: count.optional(),
   progress: count,
   warnings: count,
   pending: count,
+  stockBreakdown: z
+    .object({
+      enough: count,
+      low: count,
+      out: count,
+      bad: count,
+    })
+    .optional(),
+  analytics: z
+    .object({
+      employees: z.object({ total: count, active: count, locked: count, left: count }),
+      shifts: z.object({ total: count, staffed: count, understaffed: count, fillRate: count }),
+      attendance: z.object({ total: count, hours: z.number(), late: count, early: count }),
+      payroll: z.object({
+        total: z.number(),
+        byEmployee: z.array(
+          z.object({
+            employeeId: id,
+            name: z.string(),
+            shifts: count,
+            hours: z.number(),
+            pay: z.number(),
+          }),
+        ),
+      }),
+      checklist: z.object({ total: count, done: count, overdue: count, backlog: count, rate: count }),
+      stock: z.object({ reports: count, enough: count, low: count, out: count, bad: count }),
+    })
+    .optional(),
   chart: z.array(z.object({ date: day, hours: z.number(), late: count })),
 })
 export type Dashboard = z.infer<typeof dashboardSchema>
@@ -258,6 +306,8 @@ export const workspaceSchema = z.object({
   dashboard: dashboardSchema.optional(),
   permissions: z.array(entities.Permissions),
   audit: z.array(entities.AuditLogs),
+  staffNames: z.record(z.string(), z.string()).optional(),
+  shiftTeammatesWorking: z.record(z.string(), count).optional(),
 })
 export type Workspace = z.infer<typeof workspaceSchema>
 export const configSchema = z.object({
@@ -330,13 +380,33 @@ export const inputs = {
     name,
     items: z.array(name).min(1).max(30),
     requiresReview: z.boolean().optional(),
+    requiresPhoto: z.boolean().optional(),
     reviewItems: z.array(name).max(30).optional(),
+    photoItems: z.array(name).max(30).optional(),
     dueItems: z
       .array(z.object({ name, dueTime: clock.optional() }))
       .max(30)
       .optional(),
+    itemConfigs: z
+      .array(
+        z.object({
+          name,
+          dueTime: clock.optional(),
+          requiresReview: z.boolean().optional(),
+          requiresPhoto: z.boolean().optional(),
+        }),
+      )
+      .min(1)
+      .max(30)
+      .optional(),
   }),
-  'checklist-results': z.object({ shiftId: id, itemId: id, status: z.enum(['DONE', 'ISSUE']), note }),
+  'checklist-results': z.object({
+    shiftId: id,
+    itemId: id,
+    status: z.enum(['DONE', 'ISSUE']),
+    note,
+    evidenceUrl: mediaUrl.optional(),
+  }),
   ingredients: ingredientInput,
   'stock-reports': z.object({ shiftId: id, items: z.array(detailInput).min(1).max(200) }),
   devices: z.object({ label: name, token: z.string().min(1).max(4096), active: z.boolean() }),
@@ -363,7 +433,7 @@ export const patchInputs = {
   'attendance-requests': version.extend({ status: review }),
   'payroll-periods': payrollPatch,
   checklists: inputs.checklists.extend(version.shape),
-  'checklist-results': version.extend({ status: z.enum(['DONE', 'REWORK']) }),
+  'checklist-results': version.extend({ status: z.enum(['DONE', 'REWORK']), note: note.optional() }),
   ingredients: inputs.ingredients.extend(version.shape),
   notifications: z.object({}),
   devices: z.object({ active: z.boolean() }),
@@ -383,6 +453,12 @@ export const extraInputs = {
   jobs: z.object({}),
   restore: databaseSchema,
   broadcast: z.object({ title: name, body: note }),
+  uploads: z.object({
+    filename: name,
+    contentType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+    data: z.string().min(1).max(2_800_000),
+  }),
+  'sessions/revoke': z.object({ employeeId: id.optional() }),
 }
 export { version as versionInput }
 export type InputMap = { [K in keyof typeof inputs]: z.input<(typeof inputs)[K]> }

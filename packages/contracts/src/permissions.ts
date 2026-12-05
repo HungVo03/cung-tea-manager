@@ -19,6 +19,8 @@ export const actionPermissions = [
   'work.edit',
   'work.review',
   'ingredients.edit',
+  'settings.roles',
+  'settings.backup',
 ] as const
 export const permissions = [...permissionGroups, ...actionPermissions] as const
 export const permissionParent = {
@@ -33,4 +35,6 @@ export const permissionParent = {
   'work.edit': 'work',
   'work.review': 'work',
   'ingredients.edit': 'work',
+  'settings.roles': 'settings',
+  'settings.backup': 'settings',
 } as const

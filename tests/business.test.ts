@@ -1102,4 +1102,223 @@ describe('REST API và xung đột ghi', () => {
       ).status,
     ).toBe(400)
   })
+
+  it('mặc định GPS 50m, thông báo bất thường, REVIEW không chặn check-out và ngưỡng check-in cấu hình', async () => {
+    const { call, db, setClock } = fixture()
+    expect(db().Settings[0]?.radius).toBe(50)
+
+    const shiftId = `${today}-0`
+    const shift = db().Shifts.find((s) => s.id === shiftId)
+    if (!shift) throw new Error('Missing shift')
+    db().Attendance = db().Attendance.filter((a) => a.shiftId !== shiftId)
+    db().ChecklistResults = []
+    for (const item of db().ChecklistItems.filter((i) => i.checklistId === 'check-0')) {
+      db().ChecklistResults.push({
+        id: `rev_${item.id}`,
+        version: 1,
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+        shiftId,
+        itemId: item.id,
+        employeeId: 'employee-1',
+        status: 'REVIEW',
+        note: '',
+      })
+    }
+    setClock(new Date(Date.parse(shift.startsAt) + 20 * 60000))
+    expect((await call('attendance-events', { shiftId, action: 'in' }, 'employee-1')).status).toBe(200)
+    expect(
+      db().Notifications.some((n) => n.employeeId === 'employee-1' && n.title === 'Chấm công muộn'),
+    ).toBe(true)
+    expect(
+      db().Notifications.some((n) => n.employeeId === 'manager' && n.title === 'Chấm công bất thường'),
+    ).toBe(true)
+    // REVIEW items count as submitted, so last employee can check out without outstandingReason
+    setClock(new Date(Date.parse(shift.endsAt) - 10 * 60000))
+    expect((await call('attendance-events', { shiftId, action: 'out' }, 'employee-1')).status).toBe(200)
+    expect(
+      db().Notifications.some((n) => n.employeeId === 'employee-1' && n.title === 'Chấm công về sớm'),
+    ).toBe(true)
+  })
+
+  it('phân quyền settings.roles không tự nâng quyền, settings.backup, mã NV tự động và thu hồi phiên', async () => {
+    const { call, db } = fixture()
+    expect(db().Employees[0]?.code).toBe('NV001')
+    expect(
+      (
+        await call(
+          'roles/MANAGER',
+          {
+            permissions: [
+              'employees',
+              'employees.create',
+              'employees.lock',
+              'settings',
+              'settings.roles',
+              'work',
+            ],
+          },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    // Manager with settings.roles can create a role with subset of their own permissions, but not payroll!
+    expect(
+      (await call('roles', { code: 'CASHIER', name: 'Thu ngân', permissions: ['work'] }, 'manager')).status,
+    ).toBe(200)
+    expect(
+      (await call('roles', { code: 'SUPER', name: 'Siêu quản lý', permissions: ['payroll'] }, 'manager'))
+        .status,
+    ).toBe(403)
+    expect((await call('roles/MANAGER', { permissions: ['work'] }, 'manager', 'PATCH')).status).toBe(403)
+
+    // Auto employee code & lock triggers sessionRevokedAt + deactivates devices
+    const created = await call(
+      'employees',
+      { name: 'Nhân viên mới', email: 'newstaff@cungtea.vn', phone: '0909', role: 'EMPLOYEE', active: true },
+      'manager',
+    )
+    expect(created.status).toBe(200)
+    const createdJson = (await created.json()) as { data: Tables['Employees'][number] }
+    expect(createdJson.data.code).toBe('NV016')
+
+    expect(
+      (await call('devices', { label: 'iPhone', token: 'tok-emp1', active: true }, 'employee-1')).status,
+    ).toBe(200)
+    expect((await call('sessions/revoke', { employeeId: 'employee-1' }, 'manager')).status).toBe(200)
+    expect(db().Employees.find((e) => e.id === 'employee-1')?.sessionRevokedAt).toBeDefined()
+    expect(db().Devices.find((d) => d.employeeId === 'employee-1')?.active).toBe(false)
+
+    // Backup permission
+    expect((await call('exports/backup', undefined, 'manager')).status).toBe(403)
+    expect(
+      (await call('roles/MANAGER', { permissions: ['settings', 'settings.backup'] }, 'owner', 'PATCH'))
+        .status,
+    ).toBe(200)
+    expect((await call('exports/backup', undefined, 'manager')).status).toBe(200)
+  })
+
+  it('uploads ảnh minh chứng, checklist requiresPhoto/order, ca allowedRoles, báo cáo M10 và Excel', async () => {
+    const { call, db } = fixture()
+    const uploadRes = await call(
+      'uploads',
+      { filename: 'proof.png', contentType: 'image/png', data: 'iVBORw0KGgo=' },
+      'employee-1',
+    )
+    expect(uploadRes.status).toBe(200)
+    const uploaded = (await uploadRes.json()) as { data: { id: string; url: string } }
+    expect(uploaded.data.url).toMatch(/^\/api\/v1\/uploads\//)
+    expect((await call(`uploads/${uploaded.data.id}`)).status).toBe(200)
+
+    const tpl = db().ChecklistTemplates[0]
+    expect(
+      (
+        await call(
+          `checklists/${tpl.id}`,
+          {
+            name: tpl.name,
+            templateId: tpl.templateId,
+            version: tpl.version,
+            items: ['Bước 2', 'Bước 1'],
+            itemConfigs: [
+              { name: 'Bước 2', requiresPhoto: true, requiresReview: true, dueTime: '09:00' },
+              { name: 'Bước 1', requiresPhoto: false },
+            ],
+          },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    const step2 = db().ChecklistItems.find((x) => x.checklistId === tpl.id && x.name === 'Bước 2')
+    expect(step2?.order).toBe(1)
+    expect(
+      (
+        await call(
+          'checklist-results',
+          { shiftId: `${today}-0`, itemId: step2?.id, status: 'DONE', note: '' },
+          'employee-1',
+        )
+      ).status,
+    ).toBe(409)
+    expect(
+      (
+        await call(
+          'checklist-results',
+          {
+            shiftId: `${today}-0`,
+            itemId: step2?.id,
+            status: 'DONE',
+            note: '',
+            evidenceUrl: uploaded.data.url,
+          },
+          'employee-1',
+        )
+      ).status,
+    ).toBe(200)
+
+    // Template registration window validation & allowedRoles
+    expect(
+      (
+        await call(
+          'shift-templates',
+          {
+            name: 'Ca lỗi',
+            start: '08:00',
+            end: '12:00',
+            capacity: 2,
+            active: true,
+            registrationDays: 1,
+            closeBeforeMinutes: 3000,
+          },
+          'owner',
+        )
+      ).status,
+    ).toBe(409)
+
+    const mgrShiftTpl = db().ShiftTemplates[2]
+    expect(
+      (
+        await call(
+          `shift-templates/${mgrShiftTpl.id}`,
+          { ...mgrShiftTpl, allowedRoles: ['MANAGER'] },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    const restrictedShift = db().Shifts.find((s) => s.date === future && s.templateId === mgrShiftTpl.id)
+    expect((await call('shift-registrations', { shiftId: restrictedShift?.id }, 'employee-1')).status).toBe(
+      403,
+    )
+
+    // Dashboard M10 analytics & Excel checklist/summary exports
+    const dashRes = (await (await call('dashboard?days=7', undefined, 'owner')).json()) as {
+      data: {
+        analytics?: {
+          employees: unknown
+          shifts: unknown
+          attendance: unknown
+          payroll: unknown
+          checklist: unknown
+          stock: unknown
+        }
+      }
+    }
+    expect(dashRes.data.analytics).toMatchObject({
+      employees: expect.any(Object),
+      shifts: expect.any(Object),
+      attendance: expect.any(Object),
+      payroll: expect.any(Object),
+      checklist: expect.any(Object),
+      stock: expect.any(Object),
+    })
+    expect(
+      (await call('exports/checklist?days=7', undefined, 'owner')).headers.get('Content-Type'),
+    ).toContain('spreadsheetml.sheet')
+    expect((await call('exports/summary?days=7', undefined, 'owner')).headers.get('Content-Type')).toContain(
+      'spreadsheetml.sheet',
+    )
+  })
 })

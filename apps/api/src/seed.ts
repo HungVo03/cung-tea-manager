@@ -28,7 +28,7 @@ export function seed(clock = new Date()): Tables {
     networkEnabled: false,
     latitude: 10.78,
     longitude: 106.69,
-    radius: 100,
+    radius: 50,
     allowedIps: [],
     lateCancelHours: 2,
   })
@@ -69,6 +69,7 @@ export function seed(clock = new Date()): Tables {
     const id = ids[i]
     db.Employees.push({
       ...record(id),
+      code: `NV${String(i + 1).padStart(3, '0')}`,
       name,
       email: `${id}@cungtea.example`,
       phone: '',
@@ -106,6 +107,7 @@ export function seed(clock = new Date()): Tables {
         checklistId: `check-${i}`,
         name: task,
         active: true,
+        order: j + 1,
       })
     })
   })
@@ -139,6 +141,7 @@ export function seed(clock = new Date()): Tables {
       unit: i === 1 ? 'lít' : 'kg',
       minimum: (i % 3) + 1,
       active: true,
+      order: i + 1,
     })
   })
   for (let offset = -14; offset <= 14; offset++) {

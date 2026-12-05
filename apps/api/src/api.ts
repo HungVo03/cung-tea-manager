@@ -2,14 +2,16 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import {
+  checklistDue,
   dashboardFilter,
   exportFilter,
+  extraInputs,
   historyRange,
   pagination,
   type Actor,
   type Tables,
 } from '../../../packages/contracts/src/index.ts'
-import { addDays, vietnamDay } from './domain.ts'
+import { addDays, tasksFor, vietnamDay } from './domain.ts'
 import { xlsx } from './excel.ts'
 import { historyResources, openapi, prefix, resources } from './openapi.ts'
 import type { Repository } from './repository.ts'
@@ -20,7 +22,7 @@ type Options = {
   repository: Repository
   mode: 'demo' | 'production'
   clock?: () => Date
-  verify?: (token: string) => Promise<string>
+  verify?: (token: string) => Promise<string | { uid: string; authTime?: number }>
   identity?: {
     apiKey: string
     push?: { apiKey: string; projectId: string; appId: string; messagingSenderId: string; vapidKey: string }
@@ -30,6 +32,10 @@ type Options = {
   pending?: {
     inspect: () => Promise<{ id: string | null; committed: boolean; db: Tables }>
     clear: (id: string) => Promise<boolean>
+  }
+  uploads?: {
+    save: (filename: string, contentType: string, bytes: Uint8Array) => Promise<string>
+    load: (id: string) => Promise<{ bytes: Uint8Array; contentType: string } | null>
   }
 }
 const demoUsers = ['owner', 'manager', 'employee-1']
@@ -71,6 +77,29 @@ export function createApi(options: Options) {
   app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Không tìm thấy đường dẫn.' } }, 404))
   app.get('/config', (c) => c.json({ data: { mode, identity: options.identity } }))
   app.get('/openapi.json', (c) => c.json(openapi()))
+  const memoryUploads = new Map<string, { bytes: Uint8Array; contentType: string }>()
+  const uploads = options.uploads ?? {
+    save: async (_filename, contentType, bytes) => {
+      const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg'
+      const fileId = `${crypto.randomUUID()}.${ext}`
+      memoryUploads.set(fileId, { bytes, contentType })
+      return fileId
+    },
+    load: async (fileId) => memoryUploads.get(fileId) ?? null,
+  }
+  app.get('/uploads/:id', async (c) => {
+    const fileId = c.req.param('id')
+    requireThat(/^[A-Za-z0-9_.-]{1,120}$/.test(fileId), 'Mã tệp không hợp lệ.', 400)
+    const file = await uploads.load(fileId)
+    requireThat(file, 'Không tìm thấy tệp.', 404)
+    return new Response(Uint8Array.from(file.bytes).buffer, {
+      headers: {
+        'Content-Type': file.contentType,
+        'Cache-Control': 'private, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+  })
   app.all('/:resource/:id?', async (c) => {
     const resource = c.req.param('resource'),
       id = c.req.param('id')
@@ -100,16 +129,30 @@ export function createApi(options: Options) {
     requireThat(++limit.count <= 240, 'Bạn đã gửi quá nhiều yêu cầu.', 429)
     if (limits.size < 2048 || limits.has(key)) limits.set(key, limit)
     let uid = ''
+    let authTime: number | undefined
     if (mode === 'demo') {
       uid = token.startsWith('demo-') ? token.slice(5) : ''
       requireThat(demoUsers.includes(uid), 'Phiên demo không hợp lệ.', 401)
     } else {
       requireThat(options.verify && options.identity, 'Firebase chưa được cấu hình.', 503)
       try {
-        uid = await options.verify(token)
+        const verified = await options.verify(token)
+        if (typeof verified === 'string') uid = verified
+        else {
+          uid = verified.uid
+          authTime = verified.authTime
+        }
       } catch {
         throw new Problem(401, 'TOKEN', 'Phiên đăng nhập đã hết hạn hoặc không hợp lệ.')
       }
+    }
+    const assertSessionValid = (row: Tables['Employees'][number]) => {
+      if (
+        row.sessionRevokedAt &&
+        authTime !== undefined &&
+        authTime * 1000 < Date.parse(row.sessionRevokedAt)
+      )
+        throw new Problem(401, 'TOKEN', 'Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại.')
     }
     const method = c.req.method
     const write = method === 'POST' || method === 'PATCH'
@@ -121,6 +164,19 @@ export function createApi(options: Options) {
       : null
     const op = c.req.header('Idempotency-Key')
     requireThat(!op || /^[A-Za-z0-9_.-]{1,100}$/.test(op), 'Mã thao tác không hợp lệ.', 400)
+    if (resource === 'uploads' && !id) {
+      requireThat(method === 'POST', 'Phương thức không được hỗ trợ.', 404)
+      await repository.run(false, (db) => {
+        const row = db.Employees.find((e) => e.active && (mode === 'demo' ? e.id === uid : e.uid === uid))
+        requireThat(row, 'Tài khoản chưa được cấp quyền hoặc đã ngừng hoạt động.', 403)
+        assertSessionValid(row)
+      })
+      const payload = extraInputs.uploads.parse(body)
+      const raw = Uint8Array.from(atob(payload.data), (ch) => ch.charCodeAt(0))
+      requireThat(raw.length > 0 && raw.length <= 2 * 1024 * 1024, 'Tệp ảnh vượt quá 2 MB.', 413)
+      const fileId = await uploads.save(payload.filename, payload.contentType, raw)
+      return c.json({ data: { id: fileId, url: `${prefix}/uploads/${fileId}` } })
+    }
     if (resource === 'pending' && !id) {
       requireThat(method === 'GET' || method === 'POST', 'Phương thức không được hỗ trợ.', 404)
       const state = options.pending
@@ -132,6 +188,7 @@ export function createApi(options: Options) {
           }
       const row = state.db.Employees.find((e) => e.active && (mode === 'demo' ? e.id === uid : e.uid === uid))
       requireThat(row, 'Tài khoản chưa được cấp quyền hoặc đã ngừng hoạt động.', 403)
+      assertSessionValid(row)
       requireThat(row.role === 'OWNER', 'Chỉ chủ quán có thể xử lý khóa đối soát.', 403)
       if (method === 'GET') return c.json({ data: { pendingId: state.id, committed: state.committed } })
       const input = z.object({ id: z.string().min(1), confirm: z.literal(true) }).parse(body)
@@ -151,6 +208,7 @@ export function createApi(options: Options) {
     const output = await repository.run(write, async (db) => {
       const row = db.Employees.find((e) => e.active && (mode === 'demo' ? e.id === uid : e.uid === uid))
       requireThat(row, 'Tài khoản chưa được cấp quyền hoặc đã ngừng hoạt động.', 403)
+      assertSessionValid(row)
       const me: Actor = { id: row.id, name: row.name, email: row.email, role: row.role }
       if (write) {
         const path = `${method} ${resource}${id ? `/${id}` : ''}`
@@ -172,7 +230,8 @@ export function createApi(options: Options) {
         const methods = writeRoutes[resource as keyof typeof writeRoutes] ?? []
         requireThat(
           methods.includes(method as never) ||
-            (method === 'POST' && ['demo-reset', 'restore', 'jobs'].includes(resource)),
+            (method === 'POST' && ['demo-reset', 'restore', 'jobs'].includes(resource)) ||
+            (method === 'POST' && resource === 'sessions' && id === 'revoke'),
           'Thao tác không tồn tại.',
           404,
         )
@@ -218,7 +277,7 @@ export function createApi(options: Options) {
       if (resource === 'exports') {
         const kind = id ?? 'attendance'
         if (kind === 'backup') {
-          requireThat(me.role === 'OWNER', 'Chỉ chủ quán có thể sao lưu.', 403)
+          requireThat(allowed(db, me, 'settings.backup'), 'Bạn không có quyền sao lưu.', 403)
           return new Response(JSON.stringify({ ...db, Devices: [] }), {
             headers: {
               'Content-Type': 'application/json',
@@ -226,16 +285,135 @@ export function createApi(options: Options) {
             },
           })
         }
-        requireThat(['attendance', 'payroll', 'stock'].includes(kind), 'Loại báo cáo không hợp lệ.', 404)
+        requireThat(
+          ['attendance', 'payroll', 'stock', 'checklist', 'summary'].includes(kind),
+          'Loại báo cáo không hợp lệ.',
+          404,
+        )
         const view = workspace(db, me, now, mode)
-        if (kind === 'stock' || kind === 'attendance')
+        if (kind !== 'payroll')
           requireThat(allowed(db, me, 'reports'), 'Bạn không có quyền xuất báo cáo.', 403)
-        const allowedRows = (type: string) =>
-          type === 'payroll' ? view.payroll : type === 'stock' ? view.stock : view.attendance
         const filter = exportFilter.parse(c.req.query())
         const range = filter.from || filter.to ? historyRange.parse(filter) : undefined
         const end = range?.to ?? today
         const first = range?.from ?? (filter.days ? addDays(today, 1 - filter.days) : undefined)
+        const rangeDays = first ? Math.floor((Date.parse(end) - Date.parse(first)) / 86400000) + 1 : 7
+        if (kind === 'summary') {
+          const summary = dashboard(db, end, rangeDays, filter.employee, now, filter.shiftId)
+          const analytics = summary.analytics
+          const tabs = [
+            {
+              name: 'Tổng quan',
+              rows: [
+                ['Chỉ số', 'Giá trị'],
+                ['Giờ công trong kỳ', summary.hours],
+                ['Lương cơ bản ước tính', summary.payroll],
+                ['Số nhân viên hoạt động', analytics?.employees.active ?? 0],
+                ['Số ca trong kỳ', analytics?.shifts.total ?? 0],
+                ['Tỷ lệ đủ người (%)', analytics?.shifts.fillRate ?? 0],
+                ['Tỷ lệ checklist (%)', analytics?.checklist.rate ?? 0],
+                ['Số báo cáo nguyên liệu', analytics?.stock.reports ?? 0],
+              ],
+            },
+            {
+              name: 'Nhân viên',
+              rows: [
+                ['Mã NV', 'Họ và tên', 'Chức vụ', 'Trạng thái'],
+                ...db.Employees.map((e) => [
+                  e.code ?? '',
+                  e.name,
+                  e.role,
+                  e.active ? 'Đang hoạt động' : e.employmentStatus === 'LEFT' ? 'Đã nghỉ' : 'Tạm khóa',
+                ]),
+              ],
+            },
+            {
+              name: 'Tiền lương',
+              rows: [
+                ['Nhân viên', 'Số ca', 'Giờ công', 'Lương cơ bản ước tính'],
+                ...(analytics?.payroll.byEmployee ?? []).map((row) => [
+                  row.name,
+                  row.shifts,
+                  row.hours,
+                  row.pay,
+                ]),
+              ],
+            },
+            {
+              name: 'Checklist',
+              rows: [
+                ['Ngày', 'Ca làm', 'Công việc', 'Trạng thái', 'Người thực hiện', 'Ghi chú'],
+                ...db.Shifts.filter(
+                  (s) =>
+                    (!first || (s.date >= first && s.date <= end)) &&
+                    (!filter.shiftId || s.id === filter.shiftId),
+                ).flatMap((s) =>
+                  tasksFor(db, s).map((item) => {
+                    const res = db.ChecklistResults.find((r) => r.shiftId === s.id && r.itemId === item.id)
+                    const empName = res
+                      ? (db.Employees.find((e) => e.id === res.employeeId)?.name ?? res.employeeId)
+                      : ''
+                    const statusLabel = res
+                      ? res.status
+                      : s.endsAt <= now.toISOString()
+                        ? 'BACKLOG'
+                        : item.dueTime && checklistDue(s, item.dueTime) <= now.toISOString()
+                          ? 'OVERDUE'
+                          : 'PENDING'
+                    return [s.date, s.name, item.name, statusLabel, empName, res?.note ?? '']
+                  }),
+                ),
+              ],
+            },
+          ]
+          const bytes = xlsx(tabs)
+          return new Response(Uint8Array.from(bytes).buffer, {
+            headers: {
+              'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'Content-Disposition': 'attachment; filename="cung-tea-summary.xlsx"',
+            },
+          })
+        }
+        if (kind === 'checklist') {
+          const rows = db.Shifts.filter(
+            (s) =>
+              (!first || (s.date >= first && s.date <= end)) && (!filter.shiftId || s.id === filter.shiftId),
+          ).flatMap((s) =>
+            tasksFor(db, s).map((item) => {
+              const res = db.ChecklistResults.find((r) => r.shiftId === s.id && r.itemId === item.id)
+              if (filter.employee && res?.employeeId !== filter.employee) return null
+              const empName = res
+                ? (db.Employees.find((e) => e.id === res.employeeId)?.name ?? res.employeeId)
+                : ''
+              return [
+                s.date,
+                s.name,
+                item.name,
+                res?.status ?? (s.endsAt <= now.toISOString() ? 'BACKLOG' : 'PENDING'),
+                empName,
+                res?.note ?? '',
+                res?.evidenceUrl ?? '',
+              ]
+            }),
+          )
+          const bytes = xlsx([
+            {
+              name: 'Checklist',
+              rows: [
+                ['Ngày', 'Ca làm', 'Công việc', 'Trạng thái', 'Người thực hiện', 'Ghi chú', 'Minh chứng'],
+                ...rows.filter((r): r is string[] => r !== null),
+              ],
+            },
+          ])
+          return new Response(Uint8Array.from(bytes).buffer, {
+            headers: {
+              'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'Content-Disposition': 'attachment; filename="cung-tea-checklist.xlsx"',
+            },
+          })
+        }
+        const allowedRows = (type: string) =>
+          type === 'payroll' ? view.payroll : type === 'stock' ? view.stock : view.attendance
         const records = allowedRows(kind).filter((row) => {
           const report = 'reportId' in row ? db.StockReports.find((r) => r.id === row.reportId) : undefined
           const attendance =

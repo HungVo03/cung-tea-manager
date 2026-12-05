@@ -1,5 +1,21 @@
 # Bàn giao Cưng Tea Manager
 
+## T26 — Antigravity hoàn thiện đối chiếu đặc tả V2.0 (tiếp tục từ Codex `85374ab`), 05/12/2026
+
+- Phụ trách: Antigravity; nhánh `antigravity/t26-spec-completion` (chưa push), cơ sở `85374ab` (`codex/t26-spec-completion`), checkout `E:\cungteamanager`. Kế thừa toàn bộ phần Codex đã triển khai ở `85374ab` (không làm lại), không sửa checkout/worktree của Codex hay nhánh `antigravity/hardening-t14-t24`.
+- Đã hoàn thiện theo đặc tả V2.0 (ưu tiên Chấm công, Phân quyền, Checklist và các module còn lại):
+  - **Chấm công (M04)**: bán kính GPS mặc định `50m`; `REVIEW` không bị tính tồn đọng khi Check-out; khung khôi phục tại chỗ khi lỗi GPS/Wi-Fi (**Thử lại** + **Gửi yêu cầu điều chỉnh**); cảnh báo nhân viên cuối ca + chip lý do nhanh; hiển thị `reviewedBy` và `outstandingReason`; cấu hình ngưỡng check-in sớm; thông báo đi muộn/về sớm bất thường, nhắc check-in trễ và nhắc check-out cho quản lý; banner báo mất mạng.
+  - **Phân quyền (M02)**: bổ sung `settings.roles` và `settings.backup`; chặn quản lý cấp/gán quyền vượt quá quyền của mình hoặc tự sửa vai trò mình; lọc tab/nút giao diện theo `can(data, right)` và bổ sung `staffNames` tối giản; gom nhóm giao diện phân quyền theo 7 nhóm dạng công tắc.
+  - **Checklist (M06)**: thứ tự công việc `order` + trình sửa từng dòng (thêm/xóa/lên/xuống/hạn/kiểm tra/ảnh) cho cả tạo mới và sửa; ảnh minh chứng (`requiresPhoto`, `evidenceUrl`, `POST/GET /api/v1/uploads` qua local `.data/uploads` / DO / Google Drive + nén ảnh client); đủ 6 trạng thái (gồm badge `Quá hạn`, `Tồn đọng`); ghi chú phản hồi khi yêu cầu làm lại; đồng bộ tự động 30s trên `Hôm nay`.
+  - **Các module khác (M01, M03, M05, M07, M08, M09, M10, M11, M12)**: tự sinh mã NV (`NV001`…), badge `Đang trong ca`/`Ngoài ca`, tải ảnh đại diện, lịch sử/lịch làm/thu hồi phiên trong chi tiết NV; `allowedRoles` & `autoRepeat` cho mẫu ca, kiểm tra `opensAt < closesAt`, tab `Lịch của tôi`, cảnh báo `Ca thiếu nhân viên`; chi tiết `Thu nhập` (M05.2), xuất Excel kỳ lương đúng khoảng ngày, thông báo cập nhật/thanh toán lương; phân loại số lượng nguyên liệu trực tiếp khi nhập; thu hồi phiên từ xa (`POST /api/v1/sessions/revoke` + kiểm tra `auth_time` JWT trong Worker); Dashboard `working/scheduledToday`, đủ Trung tâm xử lý và 4 trạng thái nguyên liệu; Báo cáo M10 đủ 6 nhóm + `exports/checklist` + `exports/summary`; Cài đặt `contactPhone`, `logoUrl`, mốc nhắc việc; sửa `endColumn()` (>26 cột) và `upgradeHeaders` tương thích cả `fda71d5` và `85374ab`.
+- Kiểm thử cục bộ sau chỉnh sửa cuối: `pnpm lint` (64 tệp, 0 lỗi), `pnpm typecheck`, `pnpm test:coverage` (**85/85** Vitest trên 7 tệp, coverage dòng `apps/api/src` + `packages/contracts/src` đạt **93,66%**), `pnpm build`, `pnpm test:e2e` (**22/22** Playwright trên Chrome local), `pnpm exec wrangler deploy --env production --dry-run` (1052,66 KiB / gzip 190,10 KiB) và `git diff --check` đều đạt.
+- Lưu ý: plugin Google Sheets chưa đăng nhập trong phiên nên chưa cập nhật trực tiếp lên Google Sheet tiến độ; chưa chạy `schema:upgrade --apply` trên Sheets thật hay kiểm thử Firebase/FCM/Drive/Cloudflare production thật (T23).
+
+## T26 — Codex bàn giao Antigravity, 05/12/2026
+
+- Trạng thái **đang thực hiện**; tài liệu chi tiết, quyết định người dùng, kiểm thử, rủi ro và việc tiếp theo: [T26-HANDOFF.md](T26-HANDOFF.md). Mã ở nhánh `codex/t26-spec-completion`, worktree `C:/Users/HUNG VO/.codex/worktrees/t26-spec-completion/cungteamanager`, commit `85374ab`, chưa push. Checkout gốc không bị sửa.
+- 80/80 Vitest, 19/19 Playwright, lint, typecheck và build local đạt. Chưa thử migration Sheets, Firebase/FCM/Drive/Cloudflare production hoặc thiết bị tại quán. Chưa hoàn tất các module trong đặc tả. Hủy ca trong 2 giờ cần duyệt; lương vẫn cấu hình thủ công, chưa tính tăng ca/ngày lễ.
+
 ## T14 / T16 / T17 / T18 / T19 / T21 / T23 / T24 — hoàn thiện sẵn sàng triển khai (TDD + Review), 05/12/2026
 
 - Phụ trách Antigravity (kết hợp quy trình Superpowers `test-driven-development`, `requesting-code-review`, `verification-before-completion`). Nhánh `antigravity/hardening-t14-t24` (chưa push), cơ sở `1bc5d4f`, checkout `E:\cungteamanager`. Đã dọn 3 nhánh tạm `swarm-*` cục bộ sau merge.

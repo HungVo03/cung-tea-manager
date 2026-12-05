@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  endColumn,
   GoogleClient,
   legacySheets,
   readableSheets,
@@ -30,6 +31,8 @@ it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
       'avatarUrl',
       'notes',
       'employmentStatus',
+      'code',
+      'sessionRevokedAt',
     ],
     Settings: [
       'id',
@@ -50,6 +53,12 @@ it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
       'allowedIps',
       'gpsAccuracy',
       'lateCancelHours',
+      'contactPhone',
+      'logoUrl',
+      'shiftReminderMinutes',
+      'stockReminderMinutes',
+      'checklistReminderMinutes',
+      'checkInEarlyMinutes',
     ],
   }
   const data = empty()
@@ -805,4 +814,143 @@ it('nâng cấp đúng các tiêu đề 23 tab legacy ở bản fda71d5', () => 
     expect(upgradeHeaders(sheet, headers)).toEqual(sheet.headers)
     expect(sheet.headers.slice(0, headers.length)).toEqual(headers)
   }
+})
+
+it('hỗ trợ endColumn > 26 cột và nâng cấp từ schema 85374ab cùng round-trip trường mới', async () => {
+  expect(endColumn(1)).toBe('A')
+  expect(endColumn(26)).toBe('Z')
+  expect(endColumn(27)).toBe('AA')
+  expect(endColumn(52)).toBe('AZ')
+
+  const v85374abReadable: Record<string, string[]> = {
+    Employees: [
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'name',
+      'email',
+      'phone',
+      'role',
+      'active',
+      'uid',
+      'startedOn',
+      'avatarUrl',
+      'notes',
+      'employmentStatus',
+    ],
+    ShiftSchedule: [
+      'type',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'name',
+      'start',
+      'end',
+      'capacity',
+      'active',
+      'templateId',
+      'date',
+      'startsAt',
+      'endsAt',
+      'opensAt',
+      'closesAt',
+      'weekdays',
+      'registrationDays',
+      'closeBeforeMinutes',
+    ],
+    Checklists: [
+      'type',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'templateId',
+      'name',
+      'active',
+      'checklistId',
+      'requiresReview',
+      'dueTime',
+    ],
+    ChecklistResults: [
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'shiftId',
+      'itemId',
+      'employeeId',
+      'status',
+      'note',
+    ],
+    Settings: [
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+      'name',
+      'address',
+      'lateGrace',
+      'registrationDays',
+      'checkoutReminder',
+      'autoSchedule',
+      'gpsEnabled',
+      'networkEnabled',
+      'latitude',
+      'longitude',
+      'radius',
+      'allowedIps',
+      'gpsAccuracy',
+      'lateCancelHours',
+    ],
+  }
+  for (const [title, headers] of Object.entries(v85374abReadable)) {
+    const sheet = readableSheets.find((x) => x.title === title)
+    if (!sheet) throw new Error(`Missing ${title}`)
+    expect(upgradeHeaders(sheet, headers)).toEqual(sheet.headers)
+    expect(sheet.headers.slice(0, headers.length)).toEqual(headers)
+  }
+
+  const client = new GoogleClient({ SHEETS_ID: 'fake', GOOGLE_CLIENT_EMAIL: '', GOOGLE_PRIVATE_KEY: '' })
+  const tpl = {
+    id: 'tpl-roles',
+    version: 1,
+    createdAt: '2026-12-04T03:00:00.000Z',
+    updatedAt: '2026-12-04T03:00:00.000Z',
+    name: 'Ca tối',
+    start: '17:00',
+    end: '22:00',
+    capacity: 3,
+    active: true,
+    weekdays: [5, 6],
+    allowedRoles: ['MANAGER', 'EMPLOYEE'],
+    autoRepeat: false,
+  }
+  client.read = async <T>(url: string) =>
+    (url.includes('batchGet')
+      ? {
+          valueRanges: readableSheets.map(({ title, headers }) => ({
+            values:
+              title === 'ShiftSchedule'
+                ? [
+                    headers,
+                    headers.map((key) =>
+                      key === 'type'
+                        ? 'ShiftTemplates'
+                        : key === 'weekdays' || key === 'allowedRoles'
+                          ? JSON.stringify(Reflect.get(tpl, key))
+                          : (Reflect.get(tpl, key) ?? ''),
+                    ),
+                  ]
+                : [headers],
+          })),
+        }
+      : { sheets: readableSheets.map(({ title }, sheetId) => ({ properties: { title, sheetId } })) }) as T
+  const store = new SheetsStore(client, {
+    get: async () => undefined,
+    put: async () => {},
+    clear: async () => {},
+  })
+  expect((await store.load()).ShiftTemplates[0]).toMatchObject(tpl)
 })

@@ -100,7 +100,10 @@ const exportOperation = (withKind: boolean) => ({
             name: 'kind',
             in: 'path',
             required: true,
-            schema: { type: 'string', enum: ['backup', 'attendance', 'payroll', 'stock'] },
+            schema: {
+              type: 'string',
+              enum: ['backup', 'attendance', 'payroll', 'stock', 'checklist', 'summary'],
+            },
           },
         ]
       : []),
@@ -220,6 +223,28 @@ export function openapi() {
       post: write(
         z.object({ id: z.string().min(1), confirm: z.literal(true) }),
         z.object({ cleared: z.literal(true), id: z.string() }),
+      ),
+    },
+    [`${prefix}/uploads`]: {
+      post: write(extraInputs.uploads, z.object({ id: z.string(), url: z.string() })),
+    },
+    [`${prefix}/uploads/{id}`]: {
+      get: {
+        security: [],
+        parameters: [pathId],
+        responses: {
+          ...errors,
+          '200': {
+            description: 'Tệp ảnh đã tải lên',
+            content: { 'image/*': { schema: { type: 'string', format: 'binary' } } },
+          },
+        },
+      },
+    },
+    [`${prefix}/sessions/revoke`]: {
+      post: write(
+        extraInputs['sessions/revoke'],
+        z.object({ revoked: z.literal(true), employeeId: z.string(), revokedAt: z.string() }),
       ),
     },
   })

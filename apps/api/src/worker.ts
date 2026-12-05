@@ -49,7 +49,28 @@ export class TeaStore extends DurableObject<Env> {
           await state.storage.put('demo', db)
         },
       )
-      this.handler = createApi({ repository: this.repository, mode: 'demo' })
+      this.handler = createApi({
+        repository: this.repository,
+        mode: 'demo',
+        uploads: {
+          save: async (_filename, contentType, bytes) => {
+            const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg'
+            const fileId = `${crypto.randomUUID()}.${ext}`
+            let binary = ''
+            for (const b of bytes) binary += String.fromCharCode(b)
+            await state.storage.put(`upload:${fileId}`, { data: btoa(binary), contentType })
+            return fileId
+          },
+          load: async (fileId) => {
+            const stored = await state.storage.get<{ data: string; contentType: string }>(`upload:${fileId}`)
+            if (!stored) return null
+            return {
+              bytes: Uint8Array.from(atob(stored.data), (ch) => ch.charCodeAt(0)),
+              contentType: stored.contentType,
+            }
+          },
+        },
+      })
     } else if (
       config.MODE === 'production' &&
       config.SHEETS_ID &&
@@ -117,7 +138,17 @@ export class TeaStore extends DurableObject<Env> {
             payload.auth_time > Math.floor(Date.now() / 1000) + 5
           )
             throw new Error('Invalid token')
-          return payload.sub
+          return { uid: payload.sub, authTime: payload.auth_time }
+        },
+        uploads: {
+          save: (filename, contentType, bytes) => {
+            if (!this.google) throw new Error('Google client not initialized')
+            return this.google.uploadFile(filename, contentType, bytes)
+          },
+          load: (fileId) => {
+            if (!this.google) throw new Error('Google client not initialized')
+            return this.google.downloadFile(fileId)
+          },
         },
         afterWrite: () => this.queuePush(),
       })
