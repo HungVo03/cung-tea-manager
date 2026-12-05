@@ -88,6 +88,68 @@ describe('preflight checkEnv', () => {
     expect(output).not.toContain(SECRET_API_KEY)
     expect(output).not.toContain('vapid-public-key-secret-test')
   })
+
+  it('từ chối SHEETS_ID dạng URL, GOOGLE_CLIENT_EMAIL sai định dạng và GOOGLE_PRIVATE_KEY thiếu PEM header', async () => {
+    const result = await runPreflight(
+      {
+        SHEETS_ID: 'https://docs.google.com/spreadsheets/d/abc/edit',
+        GOOGLE_CLIENT_EMAIL: 'not-an-email',
+        GOOGLE_PRIVATE_KEY: 'raw-invalid-private-key-secret',
+        FIREBASE_PROJECT_ID: 'cung-tea-prod',
+        FIREBASE_API_KEY: SECRET_API_KEY,
+      },
+      { live: false, log: () => {} },
+    )
+
+    expect(result.ok).toBe(false)
+    expect(result.items.find((item) => item.id === 'env:SHEETS_ID')?.status).toBe('fail')
+    expect(result.items.find((item) => item.id === 'env:GOOGLE_CLIENT_EMAIL')?.status).toBe('fail')
+    expect(result.items.find((item) => item.id === 'env:GOOGLE_PRIVATE_KEY')?.status).toBe('fail')
+    const output = result.lines.join('\n')
+    expect(output).not.toContain('raw-invalid-private-key-secret')
+    expect(output).not.toContain('https://docs.google.com')
+    expect(output).not.toContain('not-an-email')
+  })
+
+  it('cảnh báo env:push-partial khi chỉ cấu hình một phần biến Web Push', () => {
+    const result = checkEnv({
+      ...fullRequiredEnv(),
+      FIREBASE_APP_ID: '1:123456:web:abcdef',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.items.some((item) => item.id === 'env:push-partial' && item.status === 'warn')).toBe(true)
+  })
+
+  it('kiểm tra OWNER_UID, OWNER_NAME và OWNER_EMAIL khi bật chế độ bootstrap', async () => {
+    const missingBootstrap = checkEnv(fullRequiredEnv(), { bootstrap: true })
+    expect(missingBootstrap.ok).toBe(false)
+    expect(missingBootstrap.missingRequired).toEqual(['OWNER_UID', 'OWNER_NAME', 'OWNER_EMAIL'])
+
+    const invalidBootstrap = await runPreflight(
+      {
+        ...fullRequiredEnv(),
+        OWNER_UID: 'u'.repeat(129),
+        OWNER_NAME: 'Chủ quán',
+        OWNER_EMAIL: 'invalid-owner-email',
+      },
+      { live: false, bootstrap: true, log: () => {} },
+    )
+    expect(invalidBootstrap.ok).toBe(false)
+    expect(invalidBootstrap.items.find((item) => item.id === 'env:OWNER_UID')?.status).toBe('fail')
+    expect(invalidBootstrap.items.find((item) => item.id === 'env:OWNER_EMAIL')?.status).toBe('fail')
+
+    const validBootstrap = checkEnv(
+      {
+        ...fullRequiredEnv(),
+        OWNER_UID: 'firebase-owner-uid-1',
+        OWNER_NAME: 'Chủ quán Cưng Tea',
+        OWNER_EMAIL: 'owner@cungtea.vn',
+      },
+      { bootstrap: true },
+    )
+    expect(validBootstrap.ok).toBe(true)
+  })
 })
 
 describe('preflight --check-live', () => {

@@ -18,6 +18,10 @@ export type PreflightItem = {
   detail: string
 }
 
+export type EnvCheckOptions = {
+  bootstrap?: boolean
+}
+
 export type EnvCheckResult = {
   ok: boolean
   missingRequired: string[]
@@ -27,6 +31,7 @@ export type EnvCheckResult = {
 
 export type PreflightOptions = {
   live?: boolean
+  bootstrap?: boolean
   log?: (line: string) => void
 }
 
@@ -67,28 +72,72 @@ const OPTIONAL_VARS = [
   },
 ] as const
 
-const hasValue = (env: EnvMap, key: string) => Boolean(env[key]?.trim())
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const PUSH_KEYS = ['FIREBASE_APP_ID', 'FIREBASE_MESSAGING_SENDER_ID', 'FIREBASE_VAPID_KEY'] as const
 
-export function checkEnv(env: EnvMap): EnvCheckResult {
+const hasValue = (env: EnvMap, key: string) => Boolean(env[key]?.trim())
+const trimmed = (env: EnvMap, key: string) => env[key]?.trim() ?? ''
+
+const validateRequiredFormat = (key: string, value: string): string | null => {
+  if (key === 'SHEETS_ID' && /[\s/]/.test(value)) {
+    return 'SHEETS_ID phải là ID spreadsheet, không phải URL đầy đủ hoặc chứa khoảng trắng'
+  }
+  if ((key === 'GOOGLE_CLIENT_EMAIL' || key === 'OWNER_EMAIL') && !EMAIL_RE.test(value)) {
+    return `${key} không đúng định dạng email hợp lệ`
+  }
+  if (key === 'GOOGLE_PRIVATE_KEY') {
+    const normalized = value.replace(/\\n/g, '\n')
+    if (
+      !normalized.includes('-----BEGIN PRIVATE KEY-----') ||
+      !normalized.includes('-----END PRIVATE KEY-----')
+    ) {
+      return 'GOOGLE_PRIVATE_KEY thiếu header/footer PEM chuẩn PKCS#8'
+    }
+  }
+  if (key === 'OWNER_UID' && value.length > 128) {
+    return 'OWNER_UID vượt quá giới hạn 128 ký tự'
+  }
+  return null
+}
+
+const BOOTSTRAP_VARS = [
+  { key: 'OWNER_UID', label: 'Owner Firebase UID (OWNER_UID)' },
+  { key: 'OWNER_NAME', label: 'Tên chủ quán (OWNER_NAME)' },
+  { key: 'OWNER_EMAIL', label: 'Email chủ quán (OWNER_EMAIL)' },
+] as const
+
+export function checkEnv(env: EnvMap, options: EnvCheckOptions = {}): EnvCheckResult {
   const missingRequired: string[] = []
   const missingOptional: string[] = []
   const items: PreflightItem[] = []
+  const requiredList = options.bootstrap ? [...REQUIRED_VARS, ...BOOTSTRAP_VARS] : [...REQUIRED_VARS]
 
-  for (const { key, label } of REQUIRED_VARS) {
-    if (hasValue(env, key)) {
-      items.push({
-        id: `env:${key}`,
-        label,
-        status: 'pass',
-        detail: 'Đã cấu hình (đã ẩn giá trị)',
-      })
-    } else {
+  for (const { key, label } of requiredList) {
+    const value = trimmed(env, key)
+    if (!value) {
       missingRequired.push(key)
       items.push({
         id: `env:${key}`,
         label,
         status: 'fail',
         detail: 'Thiếu biến môi trường bắt buộc',
+      })
+      continue
+    }
+    const formatError = validateRequiredFormat(key, value)
+    if (formatError) {
+      items.push({
+        id: `env:${key}`,
+        label,
+        status: 'fail',
+        detail: formatError,
+      })
+    } else {
+      items.push({
+        id: `env:${key}`,
+        label,
+        status: 'pass',
+        detail: 'Đã cấu hình (đã ẩn giá trị)',
       })
     }
   }
@@ -112,8 +161,19 @@ export function checkEnv(env: EnvMap): EnvCheckResult {
     }
   }
 
+  const pushConfigured = PUSH_KEYS.filter((key) => hasValue(env, key)).length
+  if (pushConfigured > 0 && pushConfigured < PUSH_KEYS.length) {
+    items.push({
+      id: 'env:push-partial',
+      label: 'Cấu hình Web Push (FCM)',
+      status: 'warn',
+      detail:
+        'Cần đủ cả FIREBASE_APP_ID, FIREBASE_MESSAGING_SENDER_ID và FIREBASE_VAPID_KEY để bật thông báo đẩy',
+    })
+  }
+
   return {
-    ok: missingRequired.length === 0,
+    ok: items.every((item) => item.status !== 'fail'),
     missingRequired,
     missingOptional,
     items,
@@ -255,7 +315,7 @@ const formatItem = (item: PreflightItem) => {
 }
 
 export async function runPreflight(env: EnvMap, options: PreflightOptions = {}): Promise<PreflightResult> {
-  const envResult = checkEnv(env)
+  const envResult = checkEnv(env, { bootstrap: options.bootstrap })
   const items: PreflightItem[] = [...envResult.items]
 
   if (options.live) {
@@ -314,7 +374,9 @@ const isDirectExecution = () => {
 }
 
 if (isDirectExecution()) {
-  const live = process.argv.slice(2).includes('--check-live')
-  const result = await runPreflight(process.env, { live })
+  const args = process.argv.slice(2)
+  const live = args.includes('--check-live')
+  const bootstrap = args.includes('--bootstrap')
+  const result = await runPreflight(process.env, { live, bootstrap })
   if (!result.ok) process.exitCode = 1
 }

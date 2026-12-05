@@ -2,7 +2,7 @@
 
 ## Cloudflare
 
-1. Chạy các kiểm thử trong README. Chạy `pnpm preflight` để kiểm tra biến môi trường bắt buộc và tùy chọn, hoặc `pnpm preflight --check-live` để kiểm tra thêm kết nối thực tế tới Google Sheets (15/23 tab), Google Drive (`DRIVE_FOLDER_ID`) và Firebase Identity Toolkit trước khi triển khai. Build tài sản tĩnh bằng `pnpm build`.
+1. Chạy các kiểm thử trong README. Chạy `pnpm preflight` để kiểm tra biến môi trường bắt buộc và tùy chọn (định dạng `SHEETS_ID`, `GOOGLE_CLIENT_EMAIL`, `GOOGLE_PRIVATE_KEY` PEM, cảnh báo khi cấu hình thiếu một phần Web Push), thêm `--bootstrap` nếu sắp chạy bootstrap (`OWNER_UID`, `OWNER_NAME`, `OWNER_EMAIL`), hoặc `pnpm preflight --check-live` để kiểm tra thêm kết nối thực tế tới Google Sheets (15/23 tab), Google Drive (`DRIVE_FOLDER_ID`) và Firebase Identity Toolkit trước khi triển khai. Build tài sản tĩnh bằng `pnpm build`.
 2. Tạo các binding bí mật cho môi trường `production` bằng trang cấu hình Workers hoặc `pnpm exec wrangler secret put TÊN --env production`. Xem tên biến trong .env.example. Firebase web API key là cấu hình client có thể công khai, khóa riêng của service account chỉ nằm tại backend.
 3. Cấu hình route HTTPS của cửa hàng tại Cloudflare. Tên Worker, tài sản tĩnh, SQLite Durable Object migration và cron 15 phút nằm trong wrangler.jsonc. Preview URL và workers.dev đã tắt sẵn.
 4. Sau khi được phép triển khai, dùng `pnpm exec wrangler deploy --env production`. Thử đăng nhập từng vai trò và đối soát một ca, một báo cáo, một kỳ lương bằng spreadsheet thử riêng trước khi chuyển dữ liệu thật.
@@ -20,7 +20,7 @@ Cloudflare có Durable Objects SQLite ở gói Free. Google Sheets có hạn m�
 2. Nạp SHEETS_ID, GOOGLE_CLIENT_EMAIL và GOOGLE_PRIVATE_KEY vào môi trường shell riêng. Chạy `pnpm schema` để kiểm tra. Với bảng trống, chạy `pnpm schema --apply` để thêm các tab thiếu. Script dừng khi tiêu đề tab hiện có không khớp. Nó giữ nguyên dữ liệu sẵn có.
 3. Spreadsheet mới dùng 15 tab và có bộ lọc. Nếu file mới có tab mặc định, kiểm tra tab đó trống trước khi xóa. Đặt OWNER_UID, OWNER_NAME và OWNER_EMAIL, rồi chạy `pnpm bootstrap --apply` khi dữ liệu cấu hình còn trống.
 4. Thêm DRIVE_FOLDER_ID để scheduler ghi một bản sao JSON mỗi ngày (giờ Việt Nam). Có thể tải và phục hồi bản sao từ tài khoản Chủ quán. Token thiết bị được loại khỏi bản sao khi xuất, vì vậy thiết bị cần đăng ký lại sau khôi phục.
-5. Khi adapter báo chờ đối soát, xem khóa `pending` trong Durable Object và đối chiếu ID pending với trường request của dòng system_sheet_commit trong tab System hoặc Operations. Nếu khớp, lượt đọc tiếp theo tự mở khóa. Nếu provider xác nhận yêu cầu đã thất bại và marker vắng mặt, dùng tài khoản `OWNER` để xử lý có kiểm soát qua API phục hồi (lưu snapshot/bản sao JSON trước mọi thao tác):
+5. Khi adapter báo chờ đối soát, xem khóa `pending` trong Durable Object và đối chiếu ID pending với trường request của dòng system_sheet_commit trong tab System hoặc Operations. Nếu khớp, lượt đọc tiếp theo tự mở khóa. Nếu provider xác nhận yêu cầu đã thất bại và marker vắng mặt, dùng tài khoản `OWNER` để xử lý có kiểm soát trực tiếp trên giao diện web (màn hình **Tạm dừng để đối soát** khi HTTP 503) hoặc qua API phục hồi (lưu snapshot/bản sao JSON trước mọi thao tác):
    - Gọi `GET /api/v1/pending` (yêu cầu Bearer token của `OWNER`, trả `403` với vai trò khác) để kiểm tra `{ pendingId, committed }`.
    - Nếu `pendingId` khác `null` và `committed === false` (đã xác nhận thao tác không ghi lên Sheets), gọi `POST /api/v1/pending` với body `{ "id": "<pendingId>", "confirm": true }` để giải phóng khóa (`{ cleared: true, id }`). Endpoint trả `409` nếu không khớp `pendingId` hoặc `committed === true`.
 
@@ -42,3 +42,11 @@ Cloudflare có Durable Objects SQLite ở gói Free. Google Sheets có hạn m�
 - [Xác minh Firebase ID token](https://firebase.google.com/docs/auth/admin/verify-id-tokens)
 - [Firebase Cloud Messaging Web](https://firebase.google.com/docs/cloud-messaging/js/client)
 - [Sheets batch update](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/batchUpdate)
+
+## Checklist sẵn sàng go-live (T23 / T24)
+
+1. Nạp biến môi trường vào shell riêng và chạy `pnpm preflight --bootstrap --check-live`.
+2. Khởi tạo spreadsheet sạch 15 tab bằng `pnpm schema --apply` rồi chạy `pnpm bootstrap --apply`.
+3. Nạp secrets lên Cloudflare production bằng `pnpm exec wrangler secret put TÊN --env production`, build với `pnpm build` và triển khai khi được phép bằng `pnpm exec wrangler deploy --env production`.
+4. Chạy smoke test trên môi trường thật: đăng nhập 3 vai trò, thử **Quên mật khẩu?** / đổi mật khẩu / khóa nhân viên, đăng ký nhận thông báo FCM trên thiết bị thật, chạy cron 15 phút kiểm tra sao lưu Google Drive Shared Drive, thử GPS và IPv4 tại cửa hàng, và đo quota đọc/ghi Sheets thực tế.
+5. Chốt chính sách lưu trữ dữ liệu nghiệp vụ (chấm công, lương, báo cáo nguyên liệu, thông báo) với chủ quán (`T24`).

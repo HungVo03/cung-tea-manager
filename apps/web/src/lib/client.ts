@@ -133,6 +133,9 @@ export async function firebaseAuth(
     throw new Error('Firebase không thể xác thực yêu cầu. Kiểm tra email, mật khẩu và cấu hình.')
   return response.json()
 }
+export async function sendPasswordReset(apiKey: string, email: string) {
+  await firebaseAuth(apiKey, 'sendOobCode', { requestType: 'PASSWORD_RESET', email })
+}
 export async function refreshFirebaseToken(
   apiKey: string,
   refreshToken: string,

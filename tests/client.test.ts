@@ -5,6 +5,7 @@ import {
   download,
   randomId,
   refreshFirebaseToken,
+  sendPasswordReset,
   setUnauthorizedHandler,
 } from '../apps/web/src/lib/client'
 
@@ -245,5 +246,26 @@ describe('Client helpers and auth refresh', () => {
     expect(a.path).toBe('/api/v1/workspace')
     expect(b.path).toBe('/api/v1/dashboard')
     expect(c.path).toBe('/api/v1/devices')
+  })
+
+  it('sendPasswordReset posts PASSWORD_RESET payload to Identity Toolkit sendOobCode', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ email: 'user@cungtea.vn' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await sendPasswordReset('api-key-1', 'user@cungtea.vn')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=api-key-1')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({
+      requestType: 'PASSWORD_RESET',
+      email: 'user@cungtea.vn',
+    })
   })
 })

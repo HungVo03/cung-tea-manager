@@ -29,6 +29,7 @@ import '@fontsource/be-vietnam-pro/latin-700.css'
 import type { Workspace } from '../../../packages/contracts/src/index'
 import { Button, Dialog, Empty, Field, values } from './components/ui'
 import {
+  ApiError,
   api,
   date,
   firebaseAuth,
@@ -36,6 +37,7 @@ import {
   randomId,
   refreshFirebaseToken,
   roleLabels,
+  sendPasswordReset,
   setUnauthorizedHandler,
   time,
 } from './lib/client'
@@ -91,6 +93,14 @@ function App() {
   const [toast, setToast] = useState<{ message: string; error: boolean; id: number }>()
   const [signing, setSigning] = useState(false)
   const [loginError, setLoginError] = useState('')
+  const [resetMode, setResetMode] = useState(false)
+  const [pendingBox, setPendingBox] = useState<{
+    checked: boolean
+    pendingId: string | null
+    committed: boolean
+    busy: boolean
+    error?: string
+  }>({ checked: false, pendingId: null, committed: false, busy: false })
   const active = session ?? (config.data?.mode === 'demo' && session !== '' ? 'demo-owner' : '')
   const refreshPending = useRef<Promise<string | null> | null>(null)
   const refreshSession = () => {
@@ -150,12 +160,16 @@ function App() {
     setPopup(undefined)
     go(token === 'demo-employee-1' ? 'today' : 'overview')
     setLoginError('')
+    setResetMode(false)
+    setPendingBox({ checked: false, pendingId: null, committed: false, busy: false })
   }
   const logout = () => {
     sessionStorage.setItem('cung-tea-session', '')
     sessionStorage.removeItem('cung-tea-refresh')
     setSession('')
     setPopup(undefined)
+    setResetMode(false)
+    setPendingBox({ checked: false, pendingId: null, committed: false, busy: false })
     qc.removeQueries({ queryKey: ['workspace'] })
     go('')
   }
@@ -202,6 +216,48 @@ function App() {
     </div>
   )
   if (config.isError || !active || info.isError) {
+    const showPendingRecovery =
+      config.data?.mode === 'production' &&
+      !!active &&
+      info.isError &&
+      info.error instanceof ApiError &&
+      info.error.status === 503
+    const checkPending = async () => {
+      setPendingBox((prev) => ({ ...prev, busy: true, error: undefined }))
+      try {
+        const res = await api<{ pendingId: string | null; committed: boolean }>(
+          'pending',
+          active,
+          undefined,
+          refreshSession,
+        )
+        setPendingBox({
+          checked: true,
+          pendingId: res.pendingId,
+          committed: res.committed,
+          busy: false,
+        })
+      } catch (error) {
+        setPendingBox((prev) => ({ ...prev, busy: false, error: (error as Error).message }))
+      }
+    }
+    const clearPending = async () => {
+      if (!pendingBox.pendingId) return
+      setPendingBox((prev) => ({ ...prev, busy: true, error: undefined }))
+      try {
+        await api<{ cleared: true; id: string }>(
+          'pending',
+          active,
+          { method: 'POST', body: { id: pendingBox.pendingId, confirm: true } },
+          refreshSession,
+        )
+        setPendingBox({ checked: false, pendingId: null, committed: false, busy: false })
+        flash('Đã giải phóng khóa đối soát.')
+        void info.refetch()
+      } catch (error) {
+        setPendingBox((prev) => ({ ...prev, busy: false, error: (error as Error).message }))
+      }
+    }
     return (
       <main className="login">
         <div className="login-panel panel">
@@ -214,13 +270,52 @@ function App() {
               <small>Quản lý cửa hàng</small>
             </div>
           </div>
-          <h1>Đăng nhập</h1>
+          <h1>
+            {showPendingRecovery ? 'Tạm dừng để đối soát' : resetMode ? 'Đặt lại mật khẩu' : 'Đăng nhập'}
+          </h1>
           {(config.isError || info.isError || loginError) && (
             <p className="error-copy" role="alert">
               {loginError || info.error?.message || 'Không thể kết nối máy chủ.'}
             </p>
           )}
-          {config.data?.mode === 'demo' ? (
+          {showPendingRecovery ? (
+            <div className="stack">
+              <div className="actions">
+                <Button onClick={() => void info.refetch()} disabled={pendingBox.busy}>
+                  Thử tải lại
+                </Button>
+                <Button variant="secondary" onClick={() => void checkPending()} disabled={pendingBox.busy}>
+                  Kiểm tra khóa đối soát
+                </Button>
+              </div>
+              {pendingBox.checked &&
+                (!pendingBox.pendingId ? (
+                  <p className="muted">Không có khóa đối soát đang chờ.</p>
+                ) : pendingBox.committed ? (
+                  <p className="muted">
+                    Giao dịch {pendingBox.pendingId} đã ghi lên Google Sheets. Hãy bấm Thử tải lại.
+                  </p>
+                ) : (
+                  <div className="stack">
+                    <p className="muted">
+                      Khóa đang chờ: <strong>{pendingBox.pendingId}</strong>. Kiểm tra Google Sheets và sao
+                      lưu dữ liệu trước khi giải phóng.
+                    </p>
+                    <Button variant="danger" onClick={() => void clearPending()} disabled={pendingBox.busy}>
+                      Giải phóng khóa đối soát
+                    </Button>
+                  </div>
+                ))}
+              {pendingBox.error && (
+                <p className="error-copy" role="alert">
+                  {pendingBox.error}
+                </p>
+              )}
+              <Button variant="ghost" onClick={logout}>
+                <LogOut size={16} /> Đăng xuất
+              </Button>
+            </div>
+          ) : config.data?.mode === 'demo' ? (
             <>
               <p className="muted">Chọn tài khoản mẫu để trải nghiệm cửa hàng.</p>
               <div className="login-options">
@@ -240,33 +335,82 @@ function App() {
               </div>
             </>
           ) : config.data?.identity ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const v = values(e)
-                setSigning(true)
-                void firebaseAuth(config.data?.identity?.apiKey ?? '', 'signInWithPassword', {
-                  email: v.email,
-                  password: v.password,
-                  returnSecureToken: true,
-                })
-                  .then((r) => {
-                    if (r.idToken) login(r.idToken, r.refreshToken)
+            resetMode ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const v = values(e)
+                  setSigning(true)
+                  setLoginError('')
+                  void sendPasswordReset(config.data?.identity?.apiKey ?? '', String(v.email))
+                    .then(() => {
+                      flash('Đã gửi liên kết đặt lại mật khẩu nếu email tồn tại.')
+                      setResetMode(false)
+                    })
+                    .catch((err) => setLoginError((err as Error).message))
+                    .finally(() => setSigning(false))
+                }}
+              >
+                <Field label="Email">
+                  <input type="email" name="email" required autoComplete="username" />
+                </Field>
+                <div className="actions">
+                  <Button type="submit" disabled={signing}>
+                    {signing ? 'Đang gửi…' : 'Gửi email đặt lại mật khẩu'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setResetMode(false)
+                      setLoginError('')
+                    }}
+                  >
+                    Quay lại đăng nhập
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const v = values(e)
+                  setSigning(true)
+                  void firebaseAuth(config.data?.identity?.apiKey ?? '', 'signInWithPassword', {
+                    email: v.email,
+                    password: v.password,
+                    returnSecureToken: true,
                   })
-                  .catch((e) => setLoginError(e.message))
-                  .finally(() => setSigning(false))
-              }}
-            >
-              <Field label="Email">
-                <input type="email" name="email" required autoComplete="username" />
-              </Field>
-              <Field label="Mật khẩu">
-                <input type="password" name="password" required autoComplete="current-password" />
-              </Field>
-              <Button type="submit" disabled={signing}>
-                {signing ? 'Đang đăng nhập…' : 'Đăng nhập'}
-              </Button>
-            </form>
+                    .then((r) => {
+                      if (r.idToken) login(r.idToken, r.refreshToken)
+                    })
+                    .catch((err) => setLoginError((err as Error).message))
+                    .finally(() => setSigning(false))
+                }}
+              >
+                <Field label="Email">
+                  <input type="email" name="email" required autoComplete="username" />
+                </Field>
+                <Field label="Mật khẩu">
+                  <input type="password" name="password" required autoComplete="current-password" />
+                </Field>
+                <div className="actions">
+                  <Button type="submit" disabled={signing}>
+                    {signing ? 'Đang đăng nhập…' : 'Đăng nhập'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setResetMode(true)
+                      setLoginError('')
+                    }}
+                  >
+                    Quên mật khẩu?
+                  </Button>
+                </div>
+              </form>
+            )
           ) : (
             <Button onClick={() => void config.refetch()}>Thử lại</Button>
           )}

@@ -1,5 +1,14 @@
 # Bàn giao Cưng Tea Manager
 
+## T14 / T16 / T17 / T18 / T19 / T21 / T23 / T24 — hoàn thiện sẵn sàng triển khai (TDD + Review), 05/12/2026
+
+- Phụ trách Antigravity (kết hợp quy trình Superpowers `test-driven-development`, `requesting-code-review`, `verification-before-completion`). Nhánh `antigravity/hardening-t14-t24` (chưa push), cơ sở `1bc5d4f`, checkout `E:\cungteamanager`. Đã dọn 3 nhánh tạm `swarm-*` cục bộ sau merge.
+- Phần bổ sung hoàn thiện triển khai không phụ thuộc credentials thật:
+  - Preflight & Ops (`T18`, `T21`, `T23`): `scripts/preflight.ts` kiểm tra định dạng `SHEETS_ID` (không URL/khoảng trắng), `GOOGLE_CLIENT_EMAIL`, `GOOGLE_PRIVATE_KEY` PEM, cảnh báo `env:push-partial` khi thiếu 1–2 biến Web Push, hỗ trợ `--bootstrap` kiểm tra `OWNER_UID`/`OWNER_NAME`/`OWNER_EMAIL`; thêm `wrangler deploy --env production --dry-run` vào `.github/workflows/ci.yml`; bổ sung Checklist sẵn sàng go-live trong `docs/DEPLOYMENT.md`.
+  - Auth & Recovery UI (`T16`, `T17`, `T19`): thêm `sendPasswordReset` + nút **Quên mật khẩu?** trên màn hình đăng nhập production; thêm màn hình **Tạm dừng để đối soát** khi `workspace` production trả HTTP 503 để Chủ quán kiểm tra và giải phóng khóa `pending` trực tiếp qua `GET/POST /api/v1/pending`.
+- Kiểm thử cục bộ sau chỉnh sửa cuối (Node 24, pnpm 11.25.0, Chrome `PLAYWRIGHT_CHROMIUM_EXECUTABLE`): `pnpm lint` (60 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck`, `pnpm test:coverage` (**59/59** Vitest trên 7 tệp, coverage dòng `apps/api/src` + `packages/contracts/src` đạt **93,24%**), `pnpm build`, `pnpm test:e2e` (**12/12** Playwright), `wrangler dev --local --port 8791 --test-scheduled` (DO API + `/__scheduled` HTTP 200), `pnpm exec wrangler deploy --env production --dry-run` (1004,84 KiB / gzip 180,53 KiB) và `git diff --check` đều đạt.
+- Phần còn chờ tài khoản/dịch vụ thật để đóng T14/T16/T17/T18/T19/T23/T24: xem mục Checklist sẵn sàng go-live trong `docs/DEPLOYMENT.md` (Firebase Auth/FCM thiết bị thật, Drive Shared Drive, Cloudflare Worker/DO & cron production, GPS/IPv4 tại cửa hàng, hạn mức tải thật và chốt retention dữ liệu nghiệp vụ với chủ quán).
+
 ## T14 / T16 / T17 / T18 / T19 / T23 / T24 — củng cố đa agent và xác minh trước bàn giao, 05/12/2026
 
 - Điều phối bởi Antigravity với 3 agent song song (`auth-e2e` · `39c5ae9`, `sheets-do` · `a818e3d`, `preflight-ops` · `188086f`) và Superpowers `requesting-code-review` + `verification-before-completion`. Nhánh `antigravity/hardening-t14-t24` (chưa push), cơ sở `1bc5d4f`, checkout `E:\cungteamanager`.

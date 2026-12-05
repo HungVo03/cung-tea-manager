@@ -159,3 +159,94 @@ test('tài nguyên PWA trả về HTTP 200 với nội dung hợp lệ', async (
   expect(offlineText).toContain('Cưng Tea')
   expect(offlineText).toContain('mất kết nối')
 })
+test('màn hình đăng nhập production hỗ trợ gửi email đặt lại mật khẩu', async ({ page }) => {
+  let resetPayload: Record<string, unknown> | undefined
+  await page.route('**/api/v1/config', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: { mode: 'production', identity: { apiKey: 'test-fb-key' } } }),
+    }),
+  )
+  await page.route('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode*', async (route) => {
+    resetPayload = route.request().postDataJSON() as Record<string, unknown>
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ email: 'owner@cungtea.vn' }),
+    })
+  })
+
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Quên mật khẩu?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Quên mật khẩu?' }).click()
+  await expect(page.getByRole('heading', { name: 'Đặt lại mật khẩu' })).toBeVisible()
+  await page.getByLabel('Email').fill('owner@cungtea.vn')
+  await page.getByRole('button', { name: 'Gửi email đặt lại mật khẩu' }).click()
+
+  await expect(page.getByRole('status')).toContainText('Đã gửi liên kết đặt lại mật khẩu')
+  expect(resetPayload).toEqual({ requestType: 'PASSWORD_RESET', email: 'owner@cungtea.vn' })
+})
+test('chủ quán kiểm tra và giải phóng khóa đối soát pending khi workspace trả 503', async ({
+  page,
+  request,
+}) => {
+  const demoWsRes = await request.get('/api/v1/workspace', {
+    headers: { Authorization: 'Bearer demo-owner' },
+  })
+  expect(demoWsRes.ok()).toBeTruthy()
+  const demoWsJson = (await demoWsRes.json()) as { data: Record<string, unknown> }
+
+  let cleared = false
+  await page.addInitScript(() => {
+    sessionStorage.setItem('cung-tea-session', 'mock-owner-jwt')
+  })
+  await page.route('**/api/v1/config', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: { mode: 'production', identity: { apiKey: 'test-fb-key' } } }),
+    }),
+  )
+  await page.route('**/api/v1/workspace', (route) => {
+    if (!cleared) {
+      return route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: { code: 'GOOGLE', message: 'Đang chờ đối soát giao dịch trước đó với Google Sheets.' },
+        }),
+      })
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: { ...demoWsJson.data, mode: 'production' } }),
+    })
+  })
+  await page.route('**/api/v1/pending', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { pendingId: cleared ? null : 'commit_ui_1', committed: false } }),
+      })
+      return
+    }
+    const payload = route.request().postDataJSON() as Record<string, unknown>
+    expect(payload).toEqual({ id: 'commit_ui_1', confirm: true })
+    cleared = true
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: { cleared: true, id: 'commit_ui_1' } }),
+    })
+  })
+
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Tạm dừng để đối soát' })).toBeVisible()
+  await page.getByRole('button', { name: 'Kiểm tra khóa đối soát' }).click()
+  await expect(page.getByText('commit_ui_1')).toBeVisible()
+  await page.getByRole('button', { name: 'Giải phóng khóa đối soát' }).click()
+  await expect(page.getByRole('heading', { name: 'Tổng quan', exact: true })).toBeVisible()
+})
