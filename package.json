@@ -15,7 +15,8 @@
     "dev:worker": "wrangler dev",
     "schema": "node --experimental-transform-types scripts/sheets.ts",
     "schema:migrate": "node --experimental-transform-types scripts/sheets-migrate.ts",
-    "bootstrap": "node --experimental-transform-types scripts/bootstrap.ts"
+    "bootstrap": "node --experimental-transform-types scripts/bootstrap.ts",
+    "preflight": "node --experimental-transform-types scripts/preflight.ts"
   },
   "dependencies": {
     "@fontsource/be-vietnam-pro": "5.3.0",
