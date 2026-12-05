@@ -100,6 +100,29 @@ describe('Quy tắc dùng chung', () => {
   })
 })
 describe('REST API và xung đột ghi', () => {
+  it('production không khôi phục bản sao làm đổi UID chủ quán hoặc trùng UID', async () => {
+    let state = seed(now)
+    const owner = state.Employees.find((e) => e.role === 'OWNER')!
+    owner.uid = 'owner-real-uid'
+    const app = createApi({
+      repository: coordinated(async () => state, async (db) => { state = db }),
+      mode: 'production',
+      identity: { apiKey: 'test' },
+      verify: async () => 'owner-real-uid',
+    })
+    const restore = (backup: Tables) => app.request('/api/v1/restore', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' },
+      body: JSON.stringify(backup),
+    })
+    const changed = structuredClone(state)
+    changed.Employees.find((e) => e.id === owner.id)!.uid = 'other-uid'
+    expect((await restore(changed)).status).toBe(400)
+    const duplicate = structuredClone(state)
+    duplicate.Employees.find((e) => e.id !== owner.id)!.uid = owner.uid
+    expect((await restore(duplicate)).status).toBe(400)
+    expect((await restore(structuredClone(state))).status).toBe(200)
+  })
   it('chỉ cho phép nhân viên xem lương của mình và khóa tài khoản ngay', async () => {
     const { call, db } = fixture()
     const response = await call('workspace', undefined, 'employee-1')
