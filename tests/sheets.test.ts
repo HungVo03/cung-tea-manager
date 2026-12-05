@@ -420,4 +420,149 @@ describe('GoogleClient and SheetsStore resilience', () => {
     })
     await expect(readableStore.save(oversized, base)).rejects.toThrow('vượt giới hạn ô')
   })
+
+  it('SheetsStore caches sheet metadata for 10 minutes and invalidates on read or write failure', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-04T03:00:00Z'))
+    try {
+      const db = empty()
+      db.Employees = seed(new Date('2026-12-04T03:00:00Z')).Employees.slice(0, 1)
+      let metaCalls = 0
+      let batchGetCalls = 0
+      let failBatchGet = false
+
+      const client = new GoogleClient({ SHEETS_ID: 's1', GOOGLE_CLIENT_EMAIL: 'e', GOOGLE_PRIVATE_KEY: 'k' })
+      client.read = async <T>(url: string) => {
+        if (!url.includes('batchGet')) {
+          metaCalls++
+          return {
+            sheets: readableSheets.map((s, sheetId) => ({
+              properties: { title: s.title, sheetId, gridProperties: { columnCount: s.headers.length } },
+            })),
+          } as T
+        }
+        batchGetCalls++
+        if (failBatchGet) throw new Error('read failed')
+        return {
+          valueRanges: readableSheets.map((s) => {
+            const rows = s.tables.flatMap((t) =>
+              (db[t] as Record<string, unknown>[]).map((row) => {
+                if (s.format === 'system') {
+                  const { id, ...rest } = row
+                  return [t, id, JSON.stringify(rest)]
+                }
+                return s.headers.map((col) => (col === 'type' ? t : (row[col] ?? '')))
+              }),
+            )
+            return { values: [s.headers, ...rows] }
+          }),
+        } as T
+      }
+      client.batch = async () => new Response('denied', { status: 403 })
+
+      const store = new SheetsStore(client, {
+        get: async () => undefined,
+        put: async () => {},
+        clear: async () => {},
+      })
+
+      // Initial load fetches metadata + batchGet
+      await store.load()
+      expect(metaCalls).toBe(1)
+      expect(batchGetCalls).toBe(1)
+
+      // Within 20s read cache: neither metadata nor batchGet called
+      vi.advanceTimersByTime(10_000)
+      await store.load()
+      expect(metaCalls).toBe(1)
+      expect(batchGetCalls).toBe(1)
+
+      // After 20s read cache expires (< 10 min): batchGet called, metadata reused
+      vi.advanceTimersByTime(15_000)
+      await store.load()
+      expect(metaCalls).toBe(1)
+      expect(batchGetCalls).toBe(2)
+
+      // After 10 minutes total: metadata TTL expires and is re-fetched
+      vi.advanceTimersByTime(600_000)
+      await store.load()
+      expect(metaCalls).toBe(2)
+      expect(batchGetCalls).toBe(3)
+
+      // Read failure invalidates metadata cache
+      vi.advanceTimersByTime(25_000)
+      failBatchGet = true
+      await expect(store.load()).rejects.toThrow('read failed')
+      failBatchGet = false
+      await store.load()
+      expect(metaCalls).toBe(3)
+      expect(batchGetCalls).toBe(5)
+
+      // Write failure invalidates metadata cache
+      const before = await store.load()
+      const next = structuredClone(before)
+      next.Employees[0].name = 'Trigger write fail'
+      await expect(store.save(next, before)).rejects.toMatchObject({ status: 503, code: 'GOOGLE' })
+      await store.load()
+      expect(metaCalls).toBe(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('SheetsStore.inspectPending and clearPending manage recovery safely', async () => {
+    const db = empty()
+    db.Employees = seed(new Date('2026-12-04T03:00:00Z')).Employees.slice(0, 1)
+    let pending: { id: string } | undefined = { id: 'commit_abc' }
+
+    const client = new GoogleClient({ SHEETS_ID: 's1', GOOGLE_CLIENT_EMAIL: 'e', GOOGLE_PRIVATE_KEY: 'k' })
+    client.read = async <T>(url: string) => {
+      if (!url.includes('batchGet')) {
+        return {
+          sheets: readableSheets.map((s, sheetId) => ({
+            properties: { title: s.title, sheetId, gridProperties: { columnCount: s.headers.length } },
+          })),
+        } as T
+      }
+      return {
+        valueRanges: readableSheets.map((s) => {
+          const rows = s.tables.flatMap((t) =>
+            (db[t] as Record<string, unknown>[]).map((row) => {
+              if (s.format === 'system') {
+                const { id, ...rest } = row
+                return [t, id, JSON.stringify(rest)]
+              }
+              return s.headers.map((col) => (col === 'type' ? t : (row[col] ?? '')))
+            }),
+          )
+          return { values: [s.headers, ...rows] }
+        }),
+      } as T
+    }
+
+    const store = new SheetsStore(client, {
+      get: async () => pending,
+      put: async (v) => {
+        pending = v
+      },
+      clear: async () => {
+        pending = undefined
+      },
+    })
+
+    // inspectPending does not throw while locked and uncommitted
+    const inspected = await store.inspectPending()
+    expect(inspected.pending).toEqual({ id: 'commit_abc' })
+    expect(inspected.committedOnSheets).toBe(false)
+    expect(inspected.db.Employees).toHaveLength(1)
+
+    // Mismatched ID returns false and preserves lock
+    await expect(store.clearPending('commit_wrong')).resolves.toBe(false)
+    expect(pending).toEqual({ id: 'commit_abc' })
+
+    // Matching ID clears lock and allows load() to succeed
+    await expect(store.clearPending('commit_abc')).resolves.toBe(true)
+    expect(pending).toBeUndefined()
+    await expect(store.load()).resolves.toBeDefined()
+  })
 })

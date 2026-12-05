@@ -242,11 +242,18 @@ type Values = { valueRanges?: { values?: unknown[][] }[] }
 export class SheetsStore {
   private snapshot?: Snapshot
   private readAt = 0
+  private sheetsMeta?: (Sheet & { sheetId: number })[]
+  private metaAt = 0
   constructor(
     private google: GoogleClient,
     private pending: PendingStore,
   ) {}
-  private async fresh(): Promise<Snapshot> {
+  private clearMeta() {
+    this.sheetsMeta = undefined
+    this.metaAt = 0
+  }
+  private async resolveSheets(): Promise<(Sheet & { sheetId: number })[]> {
+    if (this.sheetsMeta && Date.now() - this.metaAt < 600_000) return this.sheetsMeta
     const meta = await this.google.read<SheetMetadata>(this.google.url(sheetMetadata))
     const sheets = sheetLayout(meta).map((sheet) => {
       const match = meta.sheets?.find(({ properties }) => properties.title === sheet.title)?.properties
@@ -259,40 +266,67 @@ export class SheetsStore {
         throw unavailable(`Số cột không khớp ở bảng ${sheet.title}.`)
       return { ...sheet, sheetId: match.sheetId }
     })
-    const args = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' })
-    for (const sheet of sheets)
-      args.append(
-        'ranges',
-        `${sheet.title}!A:${sheet.format === 'legacy' ? 'Z' : endColumn(sheet.headers.length)}`,
-      )
-    const { valueRanges = [] } = await this.google.read<Values>(this.google.url(`/values:batchGet?${args}`))
-    const db = empty()
-    const positions = new Map(tableNames.map((table) => [table, new Map<string, Row>()]))
-    for (const [i, sheet] of sheets.entries()) {
-      const [header, ...rows] = valueRanges[i]?.values ?? []
-      if (JSON.stringify(header) !== JSON.stringify(sheet.headers))
-        throw unavailable(`Google Sheets có tiêu đề cột không khớp ở bảng ${sheet.title}.`)
-      for (const [j, cells] of rows.entries()) {
-        if (!cells.some((value) => value !== '' && value !== undefined)) continue
-        const table =
-          sheet.tables.length > 1 ? sheet.tables.find((entry) => entry === cells[0]) : sheet.tables[0]
-        if (!table) throw unavailable(`Loại bản ghi không hợp lệ ở bảng ${sheet.title}.`)
-        const row = decodeRow(sheet, table, cells)
-        const rowMap = positions.get(table)
-        if (!rowMap || typeof row.id !== 'string' || rowMap.has(row.id))
-          throw unavailable(`Dữ liệu có ID thiếu hoặc trùng ở bảng ${table}.`)
-        const parsed = entities[table].parse(row)
-        rowMap.set(row.id, {
-          index: j + 1,
-          cells: sheet.format === 'system' ? encodeRow(sheet, table, parsed) : cells,
-        })
-        const records = db[table] as Tables[Table][number][]
-        records.push(parsed)
+    this.sheetsMeta = sheets
+    this.metaAt = Date.now()
+    return sheets
+  }
+  private async fresh(): Promise<Snapshot> {
+    try {
+      const sheets = await this.resolveSheets()
+      const args = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' })
+      for (const sheet of sheets)
+        args.append(
+          'ranges',
+          `${sheet.title}!A:${sheet.format === 'legacy' ? 'Z' : endColumn(sheet.headers.length)}`,
+        )
+      const { valueRanges = [] } = await this.google.read<Values>(this.google.url(`/values:batchGet?${args}`))
+      const db = empty()
+      const positions = new Map(tableNames.map((table) => [table, new Map<string, Row>()]))
+      for (const [i, sheet] of sheets.entries()) {
+        const [header, ...rows] = valueRanges[i]?.values ?? []
+        if (JSON.stringify(header) !== JSON.stringify(sheet.headers))
+          throw unavailable(`Google Sheets có tiêu đề cột không khớp ở bảng ${sheet.title}.`)
+        for (const [j, cells] of rows.entries()) {
+          if (!cells.some((value) => value !== '' && value !== undefined)) continue
+          const table =
+            sheet.tables.length > 1 ? sheet.tables.find((entry) => entry === cells[0]) : sheet.tables[0]
+          if (!table) throw unavailable(`Loại bản ghi không hợp lệ ở bảng ${sheet.title}.`)
+          const row = decodeRow(sheet, table, cells)
+          const rowMap = positions.get(table)
+          if (!rowMap || typeof row.id !== 'string' || rowMap.has(row.id))
+            throw unavailable(`Dữ liệu có ID thiếu hoặc trùng ở bảng ${table}.`)
+          const parsed = entities[table].parse(row)
+          rowMap.set(row.id, {
+            index: j + 1,
+            cells: sheet.format === 'system' ? encodeRow(sheet, table, parsed) : cells,
+          })
+          const records = db[table] as Tables[Table][number][]
+          records.push(parsed)
+        }
       }
+      this.snapshot = { db, sheets, positions }
+      this.readAt = Date.now()
+      return this.snapshot
+    } catch (error) {
+      this.clearMeta()
+      throw error
     }
-    this.snapshot = { db, sheets, positions }
-    this.readAt = Date.now()
-    return this.snapshot
+  }
+  async inspectPending(): Promise<{ pending: Pending | null; committedOnSheets: boolean; db: Tables }> {
+    const pending = (await this.pending.get()) ?? null
+    const current = await this.fresh()
+    return {
+      pending,
+      committedOnSheets: pending ? committed(current.db, pending.id) : false,
+      db: current.db,
+    }
+  }
+  async clearPending(id: string): Promise<boolean> {
+    const currentPending = await this.pending.get()
+    if (!currentPending || currentPending.id !== id) return false
+    await this.pending.clear()
+    this.snapshot = undefined
+    return true
   }
   async load() {
     const pending = await this.pending.get()
@@ -380,10 +414,12 @@ export class SheetsStore {
           await backoff(attempt)
           continue
         }
+        this.clearMeta()
         await this.pending.clear()
         throw unavailable('Google Sheets đã hết hạn mức ghi hiện tại.')
       }
       if (result.status >= 500) break
+      this.clearMeta()
       await this.pending.clear()
       this.snapshot = undefined
       throw unavailable('Google Sheets từ chối lô cập nhật. Kiểm tra quyền và schema.')
@@ -393,6 +429,7 @@ export class SheetsStore {
       await this.pending.clear()
       return
     }
+    this.clearMeta()
     throw unavailable('Chưa xác định được kết quả ghi. Yêu cầu sẽ không được gửi lại tự động.')
   }
 }

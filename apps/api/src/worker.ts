@@ -81,6 +81,13 @@ export class TeaStore extends DurableObject<Env> {
       this.handler = createApi({
         repository: this.repository,
         mode: 'production',
+        pending: {
+          inspect: async () => {
+            const { pending, committedOnSheets, db } = await sheets.inspectPending()
+            return { id: pending?.id ?? null, committed: committedOnSheets, db }
+          },
+          clear: (id) => sheets.clearPending(id),
+        },
         identity: {
           apiKey: FIREBASE_API_KEY,
           push:

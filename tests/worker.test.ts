@@ -368,4 +368,149 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
     expect(driveUploads).toBe(1)
     expect(fcmCalls).toHaveLength(1)
   })
+
+  it('TeaStore pending recovery allows OWNER to inspect/clear while locked, rejects non-owner 403 and mismatch/committed 409', async () => {
+    const db = seed(new Date())
+    const owner = db.Employees.find((e) => e.role === 'OWNER')
+    const manager = db.Employees.find((e) => e.role === 'MANAGER')
+    if (!owner || !manager) throw new Error('Missing seeded owner or manager')
+    owner.uid = 'firebase-owner-uid'
+    manager.uid = 'firebase-manager-uid'
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url === 'https://oauth2.googleapis.com/token') {
+          return new Response(JSON.stringify({ access_token: 'g-token', expires_in: 3600 }), { status: 200 })
+        }
+        if (url.includes('fields=sheets.properties')) {
+          return new Response(
+            JSON.stringify({
+              sheets: readableSheets.map((s, sheetId) => ({
+                properties: { title: s.title, sheetId, gridProperties: { columnCount: s.headers.length } },
+              })),
+            }),
+            { status: 200 },
+          )
+        }
+        if (url.includes('/values:batchGet')) {
+          return new Response(JSON.stringify(encodeSheetsResponse(db)), { status: 200 })
+        }
+        throw new Error(`Unexpected fetch: ${url}`)
+      }),
+    )
+
+    const doCtx = mockDoState()
+    await doCtx.state.storage.put('pending', { id: 'commit_stuck_1' })
+
+    const store = new TeaStore(doCtx.state, {
+      MODE: 'production',
+      SHEETS_ID: 'sheet-1',
+      GOOGLE_CLIENT_EMAIL: 'svc@example.iam.gserviceaccount.com',
+      GOOGLE_PRIVATE_KEY: privatePem,
+      FIREBASE_PROJECT_ID: 'proj-1',
+      FIREBASE_API_KEY: 'fb-api-key',
+      ASSETS: {} as Fetcher,
+      TEA_STORE: {} as DurableObjectNamespace,
+    })
+
+    const nowSec = Math.floor(Date.now() / 1000)
+    const signFor = (sub: string) =>
+      new SignJWT({ auth_time: nowSec - 10 })
+        .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
+        .setSubject(sub)
+        .setIssuer('https://securetoken.google.com/proj-1')
+        .setAudience('proj-1')
+        .setIssuedAt(nowSec - 10)
+        .setExpirationTime(nowSec + 300)
+        .sign(privateKey)
+
+    const ownerJwt = await signFor('firebase-owner-uid')
+    const managerJwt = await signFor('firebase-manager-uid')
+
+    // Normal repository routes are locked with 503 while pending is uncommitted
+    const lockedWorkspace = await store.fetch(
+      new Request('https://internal/api/v1/workspace', {
+        headers: { Authorization: `Bearer ${ownerJwt}` },
+      }),
+    )
+    expect(lockedWorkspace.status).toBe(503)
+
+    // Non-owner gets 403 on GET and POST /api/v1/pending
+    const mgrGet = await store.fetch(
+      new Request('https://internal/api/v1/pending', {
+        headers: { Authorization: `Bearer ${managerJwt}` },
+      }),
+    )
+    expect(mgrGet.status).toBe(403)
+
+    const mgrPost = await store.fetch(
+      new Request('https://internal/api/v1/pending', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${managerJwt}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'commit_stuck_1', confirm: true }),
+      }),
+    )
+    expect(mgrPost.status).toBe(403)
+
+    // OWNER can inspect pending state while locked
+    const ownerGet = await store.fetch(
+      new Request('https://internal/api/v1/pending', {
+        headers: { Authorization: `Bearer ${ownerJwt}` },
+      }),
+    )
+    expect(ownerGet.status).toBe(200)
+    expect(await ownerGet.json()).toEqual({ data: { pendingId: 'commit_stuck_1', committed: false } })
+
+    // Mismatched ID returns 409
+    const mismatchRes = await store.fetch(
+      new Request('https://internal/api/v1/pending', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${ownerJwt}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'commit_wrong', confirm: true }),
+      }),
+    )
+    expect(mismatchRes.status).toBe(409)
+
+    // If marker is actually committed on Sheets, POST /api/v1/pending rejects 409
+    db.Operations.push({
+      id: 'system_sheet_commit',
+      version: 1,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      employeeId: 'system',
+      action: 'Google Sheets commit',
+      request: 'commit_stuck_1',
+      result: null,
+    })
+    const committedRes = await store.fetch(
+      new Request('https://internal/api/v1/pending', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${ownerJwt}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'commit_stuck_1', confirm: true }),
+      }),
+    )
+    expect(committedRes.status).toBe(409)
+
+    // Remove commit marker to test successful clear of truly uncommitted lock
+    db.Operations = db.Operations.filter((op) => op.id !== 'system_sheet_commit')
+    const clearRes = await store.fetch(
+      new Request('https://internal/api/v1/pending', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${ownerJwt}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'commit_stuck_1', confirm: true }),
+      }),
+    )
+    expect(clearRes.status).toBe(200)
+    expect(await clearRes.json()).toEqual({ data: { cleared: true, id: 'commit_stuck_1' } })
+
+    // After clearing, normal endpoints recover cleanly
+    const unlockedMe = await store.fetch(
+      new Request('https://internal/api/v1/me', {
+        headers: { Authorization: `Bearer ${ownerJwt}` },
+      }),
+    )
+    expect(unlockedMe.status).toBe(200)
+  })
 })
