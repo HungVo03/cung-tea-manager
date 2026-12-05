@@ -153,6 +153,35 @@ describe('REST API và xung đột ghi', () => {
     const result = (await (await fixture().call('openapi.json')).json()) as { paths: Record<string, unknown> }
     expect(apiGroups.every((key) => `/api/v1/${key}` in result.paths)).toBe(true)
   })
+  it('OpenAPI mô tả đủ dữ liệu tạo ca, xét duyệt và danh sách phân trang', async () => {
+    const result = await (await fixture().call('openapi.json')).json()
+    expect(
+      result.paths['/api/v1/shifts/generate'].post.requestBody.content['application/json'].schema.required,
+    ).toEqual(['from', 'days'])
+    expect(
+      result.paths['/api/v1/attendance-requests/{id}'].patch.requestBody.content['application/json'].schema
+        .required,
+    ).toEqual(expect.arrayContaining(['status', 'version']))
+    expect(
+      result.paths['/api/v1/attendance-events'].get.responses['200'].content['application/json'].schema
+        .properties.data.properties.items.items.properties,
+    ).toHaveProperty('shiftId')
+    expect(result.paths['/api/v1/devices/{id}'].get).toBeUndefined()
+  })
+  it('lọc lịch sử theo ngày ca, phân trang và giữ quyền nhân viên', async () => {
+    const { db, call } = fixture()
+    const event = db().Attendance.find((record) => record.employeeId === 'employee-1')
+    const shift = db().Shifts.find((record) => record.id === event?.shiftId)
+    if (!shift || !event) throw new Error('Missing attendance fixture')
+    shift.date = '2026-09-03'
+    const dates = 'from=2026-09-03&to=2026-09-03'
+    const response = await call(`attendance-events?${dates}&limit=1`, undefined, 'employee-1')
+    expect(response.status).toBe(200)
+    expect((await response.json()).data).toMatchObject({ items: [{ id: event.id }], total: 1, limit: 1 })
+    expect((await (await call(`shifts?${dates}`)).json()).data.items).toMatchObject([{ id: shift.id }])
+    expect((await call('attendance-events?from=2026-09-03&to=2026-12-05')).status).toBe(400)
+    expect((await call('attendance-events?from=2026-09-03')).status).toBe(400)
+  })
   it('chỉ giữ một suất cuối cùng rồi đôn người chờ', async () => {
     const { call, db } = fixture()
     const shift = db().Shifts.find((s) => s.date === future && s.templateId === 'template-2')
