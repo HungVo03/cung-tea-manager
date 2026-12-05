@@ -48,8 +48,15 @@ export function dashboard(db: Tables, today: string, days = 7, employee?: string
     }),
   }
 }
-export function workspace(db: Tables, me: Actor, now: Date, mode: Workspace['mode']): Workspace {
+export function workspace(
+  db: Tables,
+  me: Actor,
+  now: Date,
+  mode: Workspace['mode'],
+  firstShiftDay?: string,
+): Workspace {
   const today = vietnamDay(now)
+  const firstShift = firstShiftDay ?? addDays(today, -45)
   const employeeAccess = allowed(db, me, 'employees')
   const shiftAccess = allowed(db, me, 'shifts')
   const attendanceAccess = allowed(db, me, 'attendance')
@@ -70,7 +77,7 @@ export function workspace(db: Tables, me: Actor, now: Date, mode: Workspace['mod
     mode,
     today,
     now: now.toISOString(),
-    shifts: db.Shifts.filter((s) => s.date >= addDays(today, -45))
+    shifts: db.Shifts.filter((s) => s.date >= firstShift)
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
       .map((s) => {
         const registrations = activeRegistrations(db, s.id)

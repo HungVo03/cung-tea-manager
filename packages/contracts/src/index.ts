@@ -147,48 +147,82 @@ export const databaseSchema = z.object(
     [K in Table]: z.ZodArray<(typeof entities)[K]>
   },
 )
-export type Actor = Pick<Tables['Employees'][number], 'id' | 'name' | 'email' | 'role'>
-export type ShiftView = Tables['Shifts'][number] & {
-  registered: number
-  mine?: Tables['ShiftRegistrations'][number]['status']
-  team?: string[]
-}
-export type Dashboard = {
-  working: number
-  late: number
-  understaffed: number
-  hours: number
-  payroll: number
-  progress: number
-  warnings: number
-  pending: number
-  chart: { date: string; hours: number; late: number }[]
-}
-export type Workspace = {
-  me: Actor
-  mode: 'demo' | 'production'
-  today: string
-  now: string
-  shifts: ShiftView[]
-  employees: Tables['Employees']
-  templates: Tables['ShiftTemplates']
-  attendance: Tables['Attendance']
-  requests: Tables['AttendanceRequests']
-  rates: Tables['SalaryRates']
-  periods: Tables['PayrollPeriods']
-  payroll: Tables['PayrollDetails']
-  checklists: Tables['ChecklistTemplates']
-  items: Tables['ChecklistItems']
-  results: Tables['ChecklistResults']
-  ingredients: Tables['Ingredients']
-  reports: Tables['StockReports']
-  stock: Tables['StockReportDetails']
-  notifications: Tables['Notifications']
-  settings?: Tables['Settings'][number]
-  dashboard?: Dashboard
-  permissions: Tables['Permissions']
-  audit: Tables['AuditLogs']
-}
+export const actorSchema = entities.Employees.pick({ id: true, name: true, email: true, role: true })
+export type Actor = z.infer<typeof actorSchema>
+export const shiftViewSchema = entities.Shifts.extend({
+  registered: count,
+  mine: entities.ShiftRegistrations.shape.status.optional(),
+  team: z.array(z.string()).optional(),
+})
+export type ShiftView = z.infer<typeof shiftViewSchema>
+export const dashboardSchema = z.object({
+  working: count,
+  late: count,
+  understaffed: count,
+  hours: z.number(),
+  payroll: z.number(),
+  progress: count,
+  warnings: count,
+  pending: count,
+  chart: z.array(z.object({ date: day, hours: z.number(), late: count })),
+})
+export type Dashboard = z.infer<typeof dashboardSchema>
+export const workspaceSchema = z.object({
+  me: actorSchema,
+  mode: z.enum(['demo', 'production']),
+  today: day,
+  now: instant,
+  shifts: z.array(shiftViewSchema),
+  employees: z.array(entities.Employees),
+  templates: z.array(entities.ShiftTemplates),
+  attendance: z.array(entities.Attendance),
+  requests: z.array(entities.AttendanceRequests),
+  rates: z.array(entities.SalaryRates),
+  periods: z.array(entities.PayrollPeriods),
+  payroll: z.array(entities.PayrollDetails),
+  checklists: z.array(entities.ChecklistTemplates),
+  items: z.array(entities.ChecklistItems),
+  results: z.array(entities.ChecklistResults),
+  ingredients: z.array(entities.Ingredients),
+  reports: z.array(entities.StockReports),
+  stock: z.array(entities.StockReportDetails),
+  notifications: z.array(entities.Notifications),
+  settings: entities.Settings.optional(),
+  dashboard: dashboardSchema.optional(),
+  permissions: z.array(entities.Permissions),
+  audit: z.array(entities.AuditLogs),
+})
+export type Workspace = z.infer<typeof workspaceSchema>
+export const configSchema = z.object({
+  mode: workspaceSchema.shape.mode,
+  identity: z
+    .object({
+      apiKey: z.string(),
+      push: z
+        .object({
+          apiKey: z.string(),
+          projectId: z.string(),
+          appId: z.string(),
+          messagingSenderId: z.string(),
+          vapidKey: z.string(),
+        })
+        .optional(),
+    })
+    .optional(),
+})
+export const pagination = z.object({
+  page: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+})
+export const historyRange = z.object({ from: day, to: day }).refine(({ from, to }) => {
+  const days = (Date.parse(to) - Date.parse(from)) / 86400000
+  return days >= 0 && days < 90
+}, 'Khoảng lịch sử tối đa 90 ngày.')
+export const exportFilter = z.object({
+  days: z.coerce.number().int().min(1).max(31).optional(),
+  employee: z.string().optional(),
+})
+export const dashboardFilter = exportFilter.extend({ days: exportFilter.shape.days.default(7) })
 export type ApiResult<T> = { data: T } | { error: { code: string; message: string } }
 export const inputs = {
   employees: employeeInput,
@@ -221,6 +255,40 @@ export const inputs = {
   devices: z.object({ label: name, token: z.string().min(1).max(4096), active: z.boolean() }),
   settings: settingsInput,
 } as const
+const version = z.object({ version: positive })
+const status = z.enum(['CONFIRMED', 'PAID'])
+const review = z.enum(['APPROVED', 'REJECTED'])
+const payrollAmounts = {
+  allowance: money.nonnegative().optional(),
+  bonus: money.nonnegative().optional(),
+  adjustment: money.optional(),
+}
+const payrollPatch = z.union([
+  version.extend({ ...payrollAmounts, status, attendanceId: z.string().min(1).optional() }),
+  version.extend({ ...payrollAmounts, status: z.never().optional(), attendanceId: z.string().min(1) }),
+])
+export const patchInputs = {
+  employees: inputs.employees.extend(version.shape),
+  roles: z.object({ permissions: z.array(z.enum(permissions)) }),
+  'shift-templates': inputs['shift-templates'].safeExtend(version.shape),
+  shifts: inputs.shifts.extend(version.shape),
+  'attendance-requests': version.extend({ status: review }),
+  'payroll-periods': payrollPatch,
+  checklists: inputs.checklists.extend(version.shape),
+  ingredients: inputs.ingredients.extend(version.shape),
+  notifications: z.object({}),
+  devices: z.object({ active: z.boolean() }),
+  settings: inputs.settings.extend(version.shape),
+} as const
+export const extraInputs = {
+  'shifts/generate': z.object({ from: day, days: z.number().int().min(1).max(14) }),
+  'notifications/all': z.object({}),
+  'demo-reset': z.object({}),
+  jobs: z.object({}),
+  restore: databaseSchema,
+  broadcast: z.object({ title: name, body: note }),
+}
+export { version as versionInput }
 export type InputMap = { [K in keyof typeof inputs]: z.input<(typeof inputs)[K]> }
 export const apiGroups = [
   'me',

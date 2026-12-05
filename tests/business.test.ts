@@ -155,18 +155,50 @@ describe('REST API và xung đột ghi', () => {
   })
   it('OpenAPI mô tả đủ dữ liệu tạo ca, xét duyệt và danh sách phân trang', async () => {
     const result = await (await fixture().call('openapi.json')).json()
-    expect(
-      result.paths['/api/v1/shifts/generate'].post.requestBody.content['application/json'].schema.required,
-    ).toEqual(['from', 'days'])
-    expect(
-      result.paths['/api/v1/attendance-requests/{id}'].patch.requestBody.content['application/json'].schema
-        .required,
-    ).toEqual(expect.arrayContaining(['status', 'version']))
-    expect(
-      result.paths['/api/v1/attendance-events'].get.responses['200'].content['application/json'].schema
-        .properties.data.properties.items.items.properties,
-    ).toHaveProperty('shiftId')
-    expect(result.paths['/api/v1/devices/{id}'].get).toBeUndefined()
+    expect(result).toMatchObject({
+      paths: {
+        '/api/v1/shifts/generate': {
+          post: {
+            requestBody: { content: { 'application/json': { schema: { required: ['from', 'days'] } } } },
+          },
+        },
+        '/api/v1/attendance-requests/{id}': {
+          patch: {
+            requestBody: {
+              content: {
+                'application/json': { schema: { required: expect.arrayContaining(['status', 'version']) } },
+              },
+            },
+          },
+        },
+        '/api/v1/attendance-events': {
+          get: {
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: {
+                      properties: {
+                        data: {
+                          properties: {
+                            items: {
+                              items: {
+                                properties: { shiftId: expect.any(Object) },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    expect(result).not.toHaveProperty(['paths', '/api/v1/devices/{id}', 'get'])
   })
   it('lọc lịch sử theo ngày ca, phân trang và giữ quyền nhân viên', async () => {
     const { db, call } = fixture()
@@ -177,8 +209,10 @@ describe('REST API và xung đột ghi', () => {
     const dates = 'from=2026-09-03&to=2026-09-03'
     const response = await call(`attendance-events?${dates}&limit=1`, undefined, 'employee-1')
     expect(response.status).toBe(200)
-    expect((await response.json()).data).toMatchObject({ items: [{ id: event.id }], total: 1, limit: 1 })
-    expect((await (await call(`shifts?${dates}`)).json()).data.items).toMatchObject([{ id: shift.id }])
+    expect(await response.json()).toMatchObject({ data: { items: [{ id: event.id }], total: 1, limit: 1 } })
+    expect(await (await call(`shifts?${dates}`)).json()).toMatchObject({
+      data: { items: [{ id: shift.id }] },
+    })
     expect((await call('attendance-events?from=2026-09-03&to=2026-12-05')).status).toBe(400)
     expect((await call('attendance-events?from=2026-09-03')).status).toBe(400)
   })

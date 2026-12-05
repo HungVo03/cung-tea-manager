@@ -1,4 +1,3 @@
-import { z } from 'zod'
 import {
   type Actor,
   type Tables,
@@ -8,8 +7,9 @@ import {
   roleSchema,
   tableNames,
   databaseSchema,
-  day,
-  name,
+  patchInputs,
+  extraInputs,
+  versionInput,
 } from '../../../packages/contracts/src/index.ts'
 import {
   activeRegistrations,
@@ -43,9 +43,6 @@ export function requireThat(
 ): asserts condition {
   if (!condition) throw new Problem(status, 'BUSINESS_RULE', message)
 }
-const version = z.object({ version: z.number().int().positive() })
-const _dateRange = z.object({ from: day, to: day }).refine((x) => x.from <= x.to, 'Khoảng ngày không hợp lệ')
-const idValue = z.string().min(1)
 const protectedFields = ['version', 'id', 'createdAt', 'updatedAt']
 export const writeRoutes = {
   employees: ['POST', 'PATCH'],
@@ -179,7 +176,10 @@ export function mutate(db: Tables, input: Mutation) {
   }
   const update = <T extends ReturnType<typeof metadata>>(row: T, patch: Partial<T>, verify = true) => {
     if (verify)
-      requireThat(row.version === version.parse(body).version, 'Dữ liệu đã thay đổi. Hãy tải lại và thử lại.')
+      requireThat(
+        row.version === versionInput.parse(body).version,
+        'Dữ liệu đã thay đổi. Hãy tải lại và thử lại.',
+      )
     for (const key of protectedFields) delete (patch as Record<string, unknown>)[key]
     Object.assign(row, patch, { version: row.version + 1, updatedAt: now })
     return row
@@ -268,7 +268,7 @@ export function mutate(db: Tables, input: Mutation) {
     owner()
     const role = roleSchema.parse(id)
     requireThat(role === 'MANAGER', 'Chỉ có thể tùy chỉnh quyền quản lý.')
-    const req = z.object({ permissions: z.array(z.enum(permissions)) }).parse(body)
+    const req = patchInputs.roles.parse(body)
     for (const key of permissions) {
       const row = db.Permissions.find((x) => x.role === role && x.key === key)
       if (row) update(row, { enabled: req.permissions.includes(key) }, false)
@@ -285,7 +285,7 @@ export function mutate(db: Tables, input: Mutation) {
   if (resource === 'shifts') {
     right('shifts')
     if (id === 'generate') {
-      const { from, days } = z.object({ from: day, days: z.number().int().min(1).max(14) }).parse(body)
+      const { from, days } = extraInputs['shifts/generate'].parse(body)
       return generate(db, from, days, now)
     }
     const data = inputs.shifts.parse(body),
@@ -448,7 +448,7 @@ export function mutate(db: Tables, input: Mutation) {
     const req = byId(db.AttendanceRequests, id),
       event = byId(db.Attendance, req.attendanceId),
       shift = byId(db.Shifts, event.shiftId)
-    const { status } = z.object({ status: z.enum(['APPROVED', 'REJECTED']) }).parse(body)
+    const { status } = patchInputs['attendance-requests'].parse(body)
     requireThat(req.status === 'PENDING' && !locked(shift.date), 'Yêu cầu đã xử lý hoặc kỳ lương đã khóa.')
     if (status === 'APPROVED')
       update(
@@ -499,16 +499,8 @@ export function mutate(db: Tables, input: Mutation) {
       return insert(db.PayrollPeriods, { ...req, status: 'ESTIMATED' })
     }
     const period = byId(db.PayrollPeriods, id)
-    const patch = z
-      .object({
-        status: z.enum(['CONFIRMED', 'PAID']).optional(),
-        attendanceId: idValue.optional(),
-        allowance: z.number().int().nonnegative().max(1e9).optional(),
-        bonus: z.number().int().nonnegative().max(1e9).optional(),
-        adjustment: z.number().int().min(-1e9).max(1e9).optional(),
-      })
-      .parse(body)
-    if (!patch.status) {
+    const patch = patchInputs['payroll-periods'].parse(body)
+    if (patch.status === undefined) {
       requireThat(period.status === 'ESTIMATED', 'Kỳ lương đã khóa.')
       const detail = calculatePayroll(db, period).find((x) => x.attendanceId === patch.attendanceId)
       requireThat(detail, 'Ngày công không nằm trong kỳ lương.', 404)
@@ -622,7 +614,7 @@ export function mutate(db: Tables, input: Mutation) {
   if (resource === 'notifications') {
     if (method === 'POST') {
       right('settings')
-      const req = z.object({ title: name, body: z.string().max(1000) }).parse(body)
+      const req = extraInputs.broadcast.parse(body)
       for (const e of db.Employees.filter((e) => e.active))
         notify(db, e.id, req.title, req.body, 'today', now)
       return { sent: true }
@@ -637,7 +629,7 @@ export function mutate(db: Tables, input: Mutation) {
   if (resource === 'devices') {
     const own = db.Devices.filter((d) => d.employeeId === me.id)
     if (method === 'PATCH') {
-      const { active } = z.object({ active: z.boolean() }).parse(body)
+      const { active } = patchInputs.devices.parse(body)
       const device = update(byId(own, id), { active }, false)
       return { id: device.id, label: device.label, active: device.active }
     }

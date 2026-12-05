@@ -1,9 +1,16 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { apiGroups, inputs, type Actor } from '../../../packages/contracts/src/index.ts'
+import {
+  dashboardFilter,
+  exportFilter,
+  historyRange,
+  pagination,
+  type Actor,
+} from '../../../packages/contracts/src/index.ts'
 import { addDays, vietnamDay } from './domain.ts'
 import { xlsx } from './excel.ts'
+import { historyResources, openapi, prefix, resources } from './openapi.ts'
 import type { Repository } from './repository.ts'
 import { mutate, Problem, requireThat, writeRoutes } from './services.ts'
 import { allowed, dashboard, workspace } from './views.ts'
@@ -20,111 +27,7 @@ type Options = {
   afterWrite?: () => void
   needLocation?: () => boolean
 }
-const prefix = '/api/v1'
 const demoUsers = ['owner', 'manager', 'employee-1']
-const resources = {
-  employees: 'employees',
-  'shift-templates': 'templates',
-  shifts: 'shifts',
-  'attendance-events': 'attendance',
-  'attendance-requests': 'requests',
-  'salary-rates': 'rates',
-  'payroll-periods': 'periods',
-  checklists: 'checklists',
-  'checklist-results': 'results',
-  ingredients: 'ingredients',
-  'stock-reports': 'reports',
-  notifications: 'notifications',
-  settings: 'settings',
-} as const
-const errorSchema = {
-  type: 'object',
-  properties: {
-    error: {
-      type: 'object',
-      properties: { code: { type: 'string' }, message: { type: 'string' } },
-      required: ['code', 'message'],
-    },
-  },
-  required: ['error'],
-}
-const responses = {
-  '200': {
-    description: 'Thành công',
-    content: {
-      'application/json': { schema: { type: 'object', required: ['data'], properties: { data: {} } } },
-    },
-  },
-  default: { description: 'Lỗi', content: { 'application/json': { schema: errorSchema } } },
-}
-function openapi() {
-  const read = { security: [{ bearer: [] }], responses }
-  const paths: Record<string, unknown> = {}
-  for (const group of apiGroups) {
-    const collection: Record<string, unknown> = { get: read }
-    const methods = writeRoutes[group as keyof typeof writeRoutes] ?? []
-    const schema = inputs[group as keyof typeof inputs]
-    const write = {
-      ...read,
-      parameters: [{ name: 'Idempotency-Key', in: 'header', schema: { type: 'string', maxLength: 100 } }],
-      requestBody: {
-        required: true,
-        content: {
-          'application/json': {
-            schema: schema ? z.toJSONSchema(schema, { io: 'input' }) : { type: 'object' },
-          },
-        },
-      },
-    }
-    if (methods.includes('POST' as never)) collection.post = write
-    paths[`${prefix}/${group}`] = collection
-    if (methods.includes('PATCH' as never)) {
-      paths[`${prefix}/${group}${group === 'settings' ? '' : '/{id}'}`] =
-        group === 'settings'
-          ? { ...collection, patch: write }
-          : {
-              get: {
-                ...read,
-                parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-              },
-              patch: {
-                ...write,
-                parameters: [
-                  ...write.parameters,
-                  { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
-                ],
-                requestBody: {
-                  required: true,
-                  content: { 'application/json': { schema: { type: 'object' } } },
-                },
-              },
-            }
-    }
-  }
-  for (const path of ['workspace', 'config', 'openapi.json'])
-    paths[`${prefix}/${path}`] = { get: path === 'workspace' ? read : { responses } }
-  for (const path of ['shifts/generate', 'notifications/all', 'jobs', 'demo-reset', 'restore'])
-    paths[`${prefix}/${path}`] = { [path === 'notifications/all' ? 'patch' : 'post']: read }
-  paths[`${prefix}/exports/{kind}`] = {
-    get: {
-      ...read,
-      parameters: [
-        {
-          name: 'kind',
-          in: 'path',
-          required: true,
-          schema: { enum: ['backup', 'attendance', 'payroll', 'stock'] },
-        },
-      ],
-    },
-  }
-  return {
-    openapi: '3.1.0',
-    info: { title: 'Cưng Tea Manager', version: '2.0.0' },
-    components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
-    paths,
-  }
-}
 export function createApi(options: Options) {
   const { repository, mode } = options
   const app = new Hono().basePath(prefix)
@@ -259,12 +162,7 @@ export function createApi(options: Options) {
       if (resource === 'me') return { ...me, needsLocation: !!db.Settings[0]?.gpsEnabled }
       if (resource === 'dashboard') {
         requireThat(allowed(db, me, 'reports'), 'Bạn không có quyền xem báo cáo.', 403)
-        const filter = z
-          .object({
-            days: z.coerce.number().int().min(1).max(31).default(7),
-            employee: z.string().optional(),
-          })
-          .parse(c.req.query())
+        const filter = dashboardFilter.parse(c.req.query())
         return dashboard(db, today, filter.days, filter.employee)
       }
       if (resource === 'roles')
@@ -297,12 +195,7 @@ export function createApi(options: Options) {
           requireThat(allowed(db, me, 'reports'), 'Bạn không có quyền xuất báo cáo.', 403)
         const allowedRows = (type: string) =>
           type === 'payroll' ? view.payroll : type === 'stock' ? view.stock : view.attendance
-        const filter = z
-          .object({
-            days: z.coerce.number().int().min(1).max(31).optional(),
-            employee: z.string().optional(),
-          })
-          .parse(c.req.query())
+        const filter = exportFilter.parse(c.req.query())
         const first = filter.days ? addDays(today, 1 - filter.days) : undefined
         const records = allowedRows(kind).filter((row) => {
           if ('employeeId' in row && filter.employee && row.employeeId !== filter.employee) return false
@@ -327,7 +220,14 @@ export function createApi(options: Options) {
           },
         })
       }
-      const view = workspace(db, me, now, mode)
+      const params = c.req.query()
+      const range =
+        !id &&
+        historyResources.some((entry) => entry === resource) &&
+        (params.from !== undefined || params.to !== undefined)
+          ? historyRange.parse(params)
+          : undefined
+      const view = workspace(db, me, now, mode, resource === 'shifts' ? range?.from : undefined)
       if (resource === 'workspace') return view
       if (resource === 'shift-registrations')
         return db.ShiftRegistrations.filter((x) => allowed(db, me, 'shifts') || x.employeeId === me.id)
@@ -342,13 +242,27 @@ export function createApi(options: Options) {
         return row
       }
       if (!Array.isArray(items)) return items
-      const { page, limit } = z
-        .object({
-          page: z.coerce.number().int().min(1).default(1),
-          limit: z.coerce.number().int().min(1).max(100).default(30),
-        })
-        .parse(c.req.query())
-      return { items: items.slice((page - 1) * limit, page * limit), total: items.length, page, limit }
+      const { page, limit } = pagination.parse(params)
+      const dates = range && new Map(db.Shifts.map((shift) => [shift.id, shift.date]))
+      const attendanceShifts =
+        range && resource === 'attendance-requests'
+          ? new Map(db.Attendance.map((event) => [event.id, event.shiftId]))
+          : undefined
+      const matched =
+        range && dates
+          ? items.filter((item) => {
+              const date =
+                'date' in item
+                  ? item.date
+                  : 'shiftId' in item
+                    ? dates.get(item.shiftId)
+                    : 'attendanceId' in item
+                      ? dates.get(attendanceShifts?.get(item.attendanceId) ?? '')
+                      : undefined
+              return !!date && date >= range.from && date <= range.to
+            })
+          : items
+      return { items: matched.slice((page - 1) * limit, page * limit), total: matched.length, page, limit }
     })
     if (write) options.afterWrite?.()
     return output instanceof Response ? output : c.json({ data: output })
