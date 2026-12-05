@@ -203,6 +203,13 @@ export function openapi() {
       post: write(extraInputs['demo-reset'], z.object({ reset: z.literal(true) })),
     },
     [`${prefix}/restore`]: { post: write(extraInputs.restore, z.object({ restored: z.literal(true) })) },
+    [`${prefix}/pending`]: {
+      get: read(z.object({ pendingId: z.string().nullable(), committed: z.boolean() })),
+      post: write(
+        z.object({ id: z.string().min(1), confirm: z.literal(true) }),
+        z.object({ cleared: z.literal(true), id: z.string() }),
+      ),
+    },
   })
   return {
     openapi: '3.1.0',

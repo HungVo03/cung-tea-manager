@@ -7,6 +7,7 @@ import {
   historyRange,
   pagination,
   type Actor,
+  type Tables,
 } from '../../../packages/contracts/src/index.ts'
 import { addDays, vietnamDay } from './domain.ts'
 import { xlsx } from './excel.ts'
@@ -26,6 +27,10 @@ type Options = {
   }
   afterWrite?: () => void
   needLocation?: () => boolean
+  pending?: {
+    inspect: () => Promise<{ id: string | null; committed: boolean; db: Tables }>
+    clear: (id: string) => Promise<boolean>
+  }
 }
 const demoUsers = ['owner', 'manager', 'employee-1']
 export function createApi(options: Options) {
@@ -116,6 +121,33 @@ export function createApi(options: Options) {
       : null
     const op = c.req.header('Idempotency-Key')
     requireThat(!op || /^[A-Za-z0-9_.-]{1,100}$/.test(op), 'Mã thao tác không hợp lệ.', 400)
+    if (resource === 'pending' && !id) {
+      requireThat(method === 'GET' || method === 'POST', 'Phương thức không được hỗ trợ.', 404)
+      const state = options.pending
+        ? await options.pending.inspect()
+        : {
+            id: null as string | null,
+            committed: false,
+            db: await repository.run(false, (db) => db),
+          }
+      const row = state.db.Employees.find((e) => e.active && (mode === 'demo' ? e.id === uid : e.uid === uid))
+      requireThat(row, 'Tài khoản chưa được cấp quyền hoặc đã ngừng hoạt động.', 403)
+      requireThat(row.role === 'OWNER', 'Chỉ chủ quán có thể xử lý khóa đối soát.', 403)
+      if (method === 'GET') return c.json({ data: { pendingId: state.id, committed: state.committed } })
+      const input = z.object({ id: z.string().min(1), confirm: z.literal(true) }).parse(body)
+      if (!options.pending || !state.id || state.id !== input.id || state.committed) {
+        throw new Problem(
+          409,
+          'CONFLICT',
+          state.committed
+            ? 'Giao dịch đã được ghi trên Google Sheets, hãy tải lại dữ liệu.'
+            : 'Không có khóa đối soát phù hợp để xóa.',
+        )
+      }
+      const cleared = await options.pending.clear(input.id)
+      if (!cleared) throw new Problem(409, 'CONFLICT', 'Không có khóa đối soát phù hợp để xóa.')
+      return c.json({ data: { cleared: true, id: input.id } })
+    }
     const output = await repository.run(write, async (db) => {
       const row = db.Employees.find((e) => e.active && (mode === 'demo' ? e.id === uid : e.uid === uid))
       requireThat(row, 'Tài khoản chưa được cấp quyền hoặc đã ngừng hoạt động.', 403)
