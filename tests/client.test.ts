@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, api, randomId, refreshFirebaseToken } from '../apps/web/src/lib/client'
+import {
+  ApiError,
+  api,
+  download,
+  randomId,
+  refreshFirebaseToken,
+  setUnauthorizedHandler,
+} from '../apps/web/src/lib/client'
 
 describe('Client helpers and auth refresh', () => {
   afterEach(() => {
+    setUnauthorizedHandler(null)
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -126,5 +134,116 @@ describe('Client helpers and auth refresh', () => {
     expect(new Headers(init.headers).get('Content-Type')).toBe('application/x-www-form-urlencoded')
     expect(String(init.body)).toContain('grant_type=refresh_token')
     expect(String(init.body)).toContain('refresh_token=rt-1')
+  })
+
+  it('api falls back to global setUnauthorizedHandler when per-call refresh is omitted', async () => {
+    const authHeaders: (string | null)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('Authorization')
+        authHeaders.push(auth)
+        if (auth === 'Bearer expired-token') {
+          return new Response(JSON.stringify({ error: { code: 'TOKEN', message: 'Expired' } }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify({ data: { ok: true } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }),
+    )
+
+    const globalRefresh = vi.fn(async () => 'fresh-token')
+    setUnauthorizedHandler(globalRefresh)
+
+    const result = await api<{ ok: boolean }>('workspace', 'expired-token')
+    expect(result).toEqual({ ok: true })
+    expect(globalRefresh).toHaveBeenCalledTimes(1)
+    expect(authHeaders).toEqual(['Bearer expired-token', 'Bearer fresh-token'])
+  })
+
+  it('download falls back to global setUnauthorizedHandler on 401 without per-call callback', async () => {
+    const authHeaders: (string | null)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('Authorization')
+        authHeaders.push(auth)
+        if (auth === 'Bearer expired-token') {
+          return new Response(JSON.stringify({ error: { code: 'TOKEN', message: 'Expired' } }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response('{"ok":true}', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Disposition': 'attachment; filename="backup.json"',
+          },
+        })
+      }),
+    )
+
+    const click = vi.fn()
+    const anchor = { href: '', download: '', click }
+    vi.stubGlobal('document', { createElement: vi.fn(() => anchor) })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-url')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const globalRefresh = vi.fn(async () => 'fresh-token')
+    setUnauthorizedHandler(globalRefresh)
+
+    await download('backup', 'expired-token')
+    expect(globalRefresh).toHaveBeenCalledTimes(1)
+    expect(authHeaders).toEqual(['Bearer expired-token', 'Bearer fresh-token'])
+    expect(anchor.download).toBe('backup.json')
+    expect(click).toHaveBeenCalledTimes(1)
+  })
+
+  it('concurrent 401s deduplicate into a single refresh call via global handler', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('Authorization')
+        if (auth === 'Bearer expired-token') {
+          return new Response(JSON.stringify({ error: { code: 'TOKEN', message: 'Expired' } }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify({ data: { path: String(input) } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }),
+    )
+
+    let inflight: Promise<string | null> | null = null
+    const refreshTokenCall = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 15))
+      return 'deduped-token'
+    })
+    setUnauthorizedHandler(() => {
+      if (inflight) return inflight
+      inflight = refreshTokenCall().finally(() => {
+        inflight = null
+      })
+      return inflight
+    })
+
+    const [a, b, c] = await Promise.all([
+      api<{ path: string }>('workspace', 'expired-token'),
+      api<{ path: string }>('dashboard', 'expired-token'),
+      api<{ path: string }>('devices', 'expired-token'),
+    ])
+
+    expect(refreshTokenCall).toHaveBeenCalledTimes(1)
+    expect(a.path).toBe('/api/v1/workspace')
+    expect(b.path).toBe('/api/v1/dashboard')
+    expect(c.path).toBe('/api/v1/devices')
   })
 })

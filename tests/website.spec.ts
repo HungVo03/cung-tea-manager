@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
 test.beforeEach(async ({ request }) => {
@@ -90,3 +91,71 @@ for (const width of [360, 390, 768, 1024, 1440]) {
     ).toBeVisible()
   })
 }
+test('chủ quán kiểm tra tài khoản, bảo mật và sao lưu/khôi phục JSON', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: 'Thêm' }).click()
+
+  await page.getByRole('button', { name: 'Tài khoản', exact: true }).click()
+  await expect(page.getByText('Email tài khoản')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Thiết bị và thông báo' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Bảo mật', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Phân quyền quản lý' })).toBeVisible()
+  const firstPermission = page.locator('input[name="rights"]').first()
+  const initialChecked = await firstPermission.isChecked()
+
+  await page.getByRole('button', { name: 'Dữ liệu', exact: true }).click()
+  const [backupResponse, download] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.url().includes('/api/v1/exports/backup') && res.request().method() === 'GET',
+    ),
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Tải bản sao lưu' }).click(),
+  ])
+  expect(backupResponse.status()).toBe(200)
+  const backupPath = await download.path()
+  expect(backupPath).toBeTruthy()
+  const backupJson = JSON.parse(readFileSync(backupPath as string, 'utf8')) as Record<string, unknown>
+  expect(backupJson).toBeTruthy()
+
+  await page.getByRole('button', { name: 'Bảo mật', exact: true }).click()
+  await firstPermission.click()
+  expect(await firstPermission.isChecked()).toBe(!initialChecked)
+  await page.getByRole('button', { name: 'Lưu quyền', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('Đã lưu thay đổi.')
+
+  await page.getByRole('button', { name: 'Dữ liệu', exact: true }).click()
+  await page.getByRole('button', { name: 'Khôi phục từ tệp' }).click()
+  await page
+    .getByRole('dialog')
+    .locator('input[type="file"]')
+    .setInputFiles(backupPath as string)
+  const [restoreResponse] = await Promise.all([
+    page.waitForResponse((res) => res.url().includes('/api/v1/restore') && res.request().method() === 'POST'),
+    page.getByRole('dialog').getByRole('button', { name: 'Xác nhận khôi phục' }).click(),
+  ])
+  expect(restoreResponse.status()).toBe(200)
+  await expect(page.getByRole('status')).toContainText('Đã lưu thay đổi.')
+
+  await page.getByRole('button', { name: 'Bảo mật', exact: true }).click()
+  await expect(page.locator('input[name="rights"]').first()).toHaveJSProperty('checked', initialChecked)
+})
+test('tài nguyên PWA trả về HTTP 200 với nội dung hợp lệ', async ({ request }) => {
+  const manifestResponse = await request.get('/manifest.webmanifest')
+  expect(manifestResponse.status()).toBe(200)
+  const manifest = (await manifestResponse.json()) as { name?: string; start_url?: string }
+  expect(manifest.name).toBe('Cưng Tea Manager')
+  expect(manifest.start_url).toBe('/')
+
+  const swResponse = await request.get('/sw.js')
+  expect(swResponse.status()).toBe(200)
+  const swText = await swResponse.text()
+  expect(swText).toContain("'/offline.html'")
+  expect(swText).toContain('self.addEventListener')
+
+  const offlineResponse = await request.get('/offline.html')
+  expect(offlineResponse.status()).toBe(200)
+  const offlineText = await offlineResponse.text()
+  expect(offlineText).toContain('Cưng Tea')
+  expect(offlineText).toContain('mất kết nối')
+})

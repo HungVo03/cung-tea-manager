@@ -59,6 +59,10 @@ export function randomId() {
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
+let unauthorizedHandler: (() => Promise<string | null>) | null = null
+export function setUnauthorizedHandler(handler: (() => Promise<string | null>) | null) {
+  unauthorizedHandler = handler
+}
 export async function api<T>(
   path: string,
   token?: string,
@@ -80,8 +84,9 @@ export async function api<T>(
     })
   }
   let response = await send(token)
-  if (response.status === 401 && refresh) {
-    const next = await refresh()
+  const refreshHandler = refresh ?? unauthorizedHandler
+  if (response.status === 401 && refreshHandler) {
+    const next = await refreshHandler()
     if (next) response = await send(next)
   }
   const text = await response.text()
@@ -98,8 +103,9 @@ export async function download(path: string, token: string, refresh?: () => Prom
   const send = (authToken: string) =>
     fetch(`/api/v1/exports/${path}`, { headers: { Authorization: `Bearer ${authToken}` } })
   let response = await send(token)
-  if (response.status === 401 && refresh) {
-    const next = await refresh()
+  const refreshHandler = refresh ?? unauthorizedHandler
+  if (response.status === 401 && refreshHandler) {
+    const next = await refreshHandler()
     if (next) response = await send(next)
   }
   if (!response.ok) {
