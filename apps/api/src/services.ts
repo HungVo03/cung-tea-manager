@@ -120,6 +120,29 @@ function generate(
   }
   return { created }
 }
+function copyPreviousWeek(db: Tables, from: string, now: string) {
+  const first = addDays(from, -7)
+  const source = db.Shifts.filter((shift) => shift.date >= first && shift.date < from)
+  requireThat(source.length > 0, 'Tuần trước chưa có lịch để sao chép.')
+  const nextWeek = (instant: string) => new Date(Date.parse(instant) + 7 * 86400000).toISOString()
+  let created = 0
+  for (const shift of source) {
+    const date = addDays(shift.date, 7)
+    if (db.Shifts.some((row) => row.date === date && row.templateId === shift.templateId)) continue
+    db.Shifts.push({
+      ...shift,
+      ...metadata(undefined, now),
+      date,
+      startsAt: nextWeek(shift.startsAt),
+      endsAt: nextWeek(shift.endsAt),
+      opensAt: nextWeek(shift.opensAt),
+      closesAt: nextWeek(shift.closesAt),
+    })
+    created++
+  }
+  return { created }
+}
+
 export function runJobs(db: Tables, clock: Date, manual = false) {
   const now = clock.toISOString(),
     today = vietnamDay(clock),
@@ -458,7 +481,15 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'shifts') {
     right('shifts.edit')
     if (id === 'generate') {
-      const { from, days } = extraInputs['shifts/generate'].parse(body)
+      const { from, days, copyPreviousWeek: copy } = extraInputs['shifts/generate'].parse(body)
+      if (copy) {
+        requireThat(
+          method === 'POST' && days === 7 && from >= vietnamDay(clock),
+          'Chọn một tuần bắt đầu từ hôm nay trở đi.',
+          400,
+        )
+        return copyPreviousWeek(db, from, now)
+      }
       return generate(db, from, days, now)
     }
     if (method === 'DELETE') {

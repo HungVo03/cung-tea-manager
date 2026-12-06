@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { Inbox, X } from 'lucide-react'
 import { clsx } from 'clsx'
@@ -74,11 +74,14 @@ export function Dialog({
   title,
   onClose,
   children,
+  className,
 }: {
   title: string
+  className?: string
   onClose: () => void
   children: ReactNode
 }) {
+  const titleId = useId()
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     ref.current?.showModal()
@@ -87,15 +90,19 @@ export function Dialog({
     // biome-ignore lint/a11y/useKeyWithClickEvents: Native dialog handles Escape via onCancel; backdrop click closes sheet.
     <dialog
       ref={ref}
-      className="dialog"
-      onCancel={onClose}
+      aria-labelledby={titleId}
+      className={clsx('dialog', className)}
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
       onClick={(e) => {
         if (e.target === ref.current) onClose()
       }}
     >
       <div className="dialog-handle" aria-hidden="true" />
       <div className="dialog-heading">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button type="button" className="icon-button" aria-label="Đóng" onClick={onClose}>
           <X size={18} strokeWidth={1.75} />
         </button>

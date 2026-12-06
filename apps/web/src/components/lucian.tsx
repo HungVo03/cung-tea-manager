@@ -1,5 +1,13 @@
-// Lucian UX/UI Prompt #416, #433, #435, #014 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+// Lucian UX/UI Prompt #416, #433, #435, #014, #403 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { X } from 'lucide-react'
 import { clsx } from 'clsx'
 
@@ -321,6 +329,170 @@ export function ProgressRing({ done, total }: { done: number; total: number }) {
           <path d="M3.5 8.4l3 3 6-6.4" />
         </svg>
       </span>
+    </div>
+  )
+}
+
+export function LucianSignInForm({
+  onSubmit,
+  busy,
+  error,
+  emailDefault = '',
+  submitLabel = 'Đăng nhập',
+  footer,
+}: {
+  onSubmit: (email: string, password: string) => void
+  busy: boolean
+  error?: string
+  emailDefault?: string
+  submitLabel?: string
+  footer?: ReactNode
+}) {
+  const uid = useId()
+  const emailWrapRef = useRef<HTMLDivElement>(null)
+  const passwordWrapRef = useRef<HTMLDivElement>(null)
+  const [email, setEmail] = useState(emailDefault)
+  const [password, setPassword] = useState('')
+  const [focused, setFocused] = useState<'email' | 'password' | null>(null)
+  const [showPassword, setShowPassword] = useState(false)
+  const [localError, setLocalError] = useState<{ field: 'email' | 'password'; text: string }>()
+  const [shakeCount, setShakeCount] = useState(0)
+
+  useEffect(() => {
+    setEmail(emailDefault)
+    setLocalError(undefined)
+  }, [emailDefault])
+
+  useEffect(() => {
+    if (error) setShakeCount((c) => c + 1)
+  }, [error])
+
+  const activeError = localError?.text || error || ''
+  const emailHasErr = localError?.field === 'email' || (Boolean(error) && !localError)
+  const passwordHasErr = localError?.field === 'password' || Boolean(error)
+
+  useEffect(() => {
+    if (shakeCount === 0) return
+    const targets = [
+      emailHasErr ? emailWrapRef.current : null,
+      passwordHasErr ? passwordWrapRef.current : null,
+    ]
+    for (const el of targets) {
+      if (!el) continue
+      el.classList.remove('is-shake')
+      void el.offsetWidth
+      el.classList.add('is-shake')
+    }
+  }, [shakeCount, emailHasErr, passwordHasErr])
+
+  return (
+    <div className="ux u403">
+      <form
+        className="u403-form"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (busy) return
+          const trimmed = email.trim()
+          if (!trimmed || !/\S+@\S+\.\S+/.test(trimmed)) {
+            setLocalError({ field: 'email', text: 'Kiểm tra lại địa chỉ email.' })
+            setShakeCount((c) => c + 1)
+            return
+          }
+          if (!password) {
+            setLocalError({ field: 'password', text: 'Hãy nhập mật khẩu.' })
+            setShakeCount((c) => c + 1)
+            return
+          }
+          setLocalError(undefined)
+          onSubmit(trimmed, password)
+        }}
+      >
+        <div
+          ref={emailWrapRef}
+          className={clsx(
+            'u403-f',
+            focused === 'email' && 'is-f',
+            (focused === 'email' || email.length > 0) && 'is-up',
+            emailHasErr && 'is-err',
+          )}
+        >
+          <input
+            id={`${uid}-email`}
+            className="u403-in"
+            type="email"
+            name="email"
+            autoComplete="username"
+            spellCheck={false}
+            value={email}
+            aria-invalid={emailHasErr || undefined}
+            onFocus={() => setFocused('email')}
+            onBlur={() => setFocused((cur) => (cur === 'email' ? null : cur))}
+            onChange={(e) => {
+              setEmail(e.target.value)
+              if (localError) setLocalError(undefined)
+            }}
+          />
+          <label htmlFor={`${uid}-email`}>Email</label>
+        </div>
+        <div
+          ref={passwordWrapRef}
+          className={clsx(
+            'u403-f u403-pw',
+            focused === 'password' && 'is-f',
+            (focused === 'password' || password.length > 0) && 'is-up',
+            passwordHasErr && 'is-err',
+          )}
+        >
+          <input
+            id={`${uid}-password`}
+            className="u403-in"
+            type={showPassword ? 'text' : 'password'}
+            name="password"
+            autoComplete="current-password"
+            value={password}
+            aria-invalid={passwordHasErr || undefined}
+            onFocus={() => setFocused('password')}
+            onBlur={() => setFocused((cur) => (cur === 'password' ? null : cur))}
+            onChange={(e) => {
+              setPassword(e.target.value)
+              if (localError) setLocalError(undefined)
+            }}
+          />
+          <label htmlFor={`${uid}-password`}>Mật khẩu</label>
+          <button
+            type="button"
+            className="u403-eye"
+            aria-label={showPassword ? 'Ẩn ký tự' : 'Hiện ký tự'}
+            aria-pressed={showPassword}
+            onClick={() => setShowPassword((v) => !v)}
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <g className="lid">
+                <path d="M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10z" />
+                <circle cx="10" cy="10" r="2.4" />
+              </g>
+              <g className="lash">
+                <path d="M3 10.4c2 2.4 4.4 3.4 7 3.4s5-1 7-3.4M6 13l-1 1.6M10 14v1.8M14 13l1 1.6" />
+              </g>
+            </svg>
+          </button>
+        </div>
+        <p className={clsx('u403-msg', activeError && 'is-on')} role={activeError ? 'alert' : undefined}>
+          {activeError}
+        </p>
+        <button type="submit" className={clsx('u403-go', busy && 'is-busy')} disabled={busy} aria-busy={busy}>
+          <span>{submitLabel}</span>
+          <i aria-hidden="true" />
+          <svg viewBox="0 0 22 22" aria-hidden="true">
+            <path d="M5.5 11.5l4 4L17 7.5" />
+          </svg>
+        </button>
+        {footer}
+      </form>
+      <p className="u403-live" aria-live="polite">
+        {busy ? 'Đang đăng nhập…' : ''}
+      </p>
     </div>
   )
 }

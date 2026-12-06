@@ -272,13 +272,15 @@ export function createApi(options: Options) {
         const days = range
           ? Math.floor((Date.parse(range.to) - Date.parse(range.from)) / 86400000) + 1
           : filter.days
-        return dashboard(db, end, days, filter.employee, now, filter.shiftId)
+        return dashboard(db, end, days, filter.employee, now, filter.shiftId, allowed(db, me, 'payroll'))
       }
       if (resource === 'roles')
         return {
           roles: db.Roles,
           permissions:
-            me.role === 'OWNER' ? db.Permissions : db.Permissions.filter((x) => x.role === me.role),
+            me.role === 'OWNER' || allowed(db, me, 'settings.roles')
+              ? db.Permissions
+              : db.Permissions.filter((x) => x.role === me.role),
         }
       if (resource === 'devices')
         return db.Devices.filter((x) => x.employeeId === me.id).map(({ id, label, active, version }) => ({
@@ -312,7 +314,8 @@ export function createApi(options: Options) {
         const first = range?.from ?? (filter.days ? addDays(today, 1 - filter.days) : undefined)
         const rangeDays = first ? Math.floor((Date.parse(end) - Date.parse(first)) / 86400000) + 1 : 7
         if (kind === 'summary') {
-          const summary = dashboard(db, end, rangeDays, filter.employee, now, filter.shiftId)
+          const includePayroll = allowed(db, me, 'payroll')
+          const summary = dashboard(db, end, rangeDays, filter.employee, now, filter.shiftId, includePayroll)
           const analytics = summary.analytics
           const tabs = [
             {
@@ -320,7 +323,7 @@ export function createApi(options: Options) {
               rows: [
                 ['Chỉ số', 'Giá trị'],
                 ['Giờ công trong kỳ', summary.hours],
-                ['Lương cơ bản ước tính', summary.payroll],
+                ...(includePayroll ? [['Lương cơ bản ước tính', summary.payroll]] : []),
                 ['Số nhân viên hoạt động', analytics?.employees.active ?? 0],
                 ['Số ca trong kỳ', analytics?.shifts.total ?? 0],
                 ['Tỷ lệ đủ người (%)', analytics?.shifts.fillRate ?? 0],
@@ -340,18 +343,22 @@ export function createApi(options: Options) {
                 ]),
               ],
             },
-            {
-              name: 'Tiền lương',
-              rows: [
-                ['Nhân viên', 'Số ca', 'Giờ công', 'Lương cơ bản ước tính'],
-                ...(analytics?.payroll.byEmployee ?? []).map((row) => [
-                  row.name,
-                  row.shifts,
-                  row.hours,
-                  row.pay,
-                ]),
-              ],
-            },
+            ...(includePayroll
+              ? [
+                  {
+                    name: 'Tiền lương',
+                    rows: [
+                      ['Nhân viên', 'Số ca', 'Giờ công', 'Lương cơ bản ước tính'],
+                      ...(analytics?.payroll.byEmployee ?? []).map((row) => [
+                        row.name,
+                        row.shifts,
+                        row.hours,
+                        row.pay,
+                      ]),
+                    ],
+                  },
+                ]
+              : []),
             {
               name: 'Checklist',
               rows: [

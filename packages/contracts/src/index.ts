@@ -454,7 +454,11 @@ export const patchInputs = {
   settings: inputs.settings.extend(version.shape),
 } as const
 export const extraInputs = {
-  'shifts/generate': z.object({ from: day, days: z.number().int().min(1).max(14) }),
+  'shifts/generate': z.object({
+    from: day,
+    days: z.number().int().min(1).max(14),
+    copyPreviousWeek: z.boolean().optional(),
+  }),
   'shift-registrations/bulk': z.object({
     shiftIds: z
       .array(id)

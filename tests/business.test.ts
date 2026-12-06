@@ -76,7 +76,7 @@ describe('Quy tắc dùng chung', () => {
   })
   it('phân loại đủ, sắp hết, hết và không đạt', () => {
     expect([classify(9, 2, true), classify(2, 2, true), classify(0, 2, true), classify(9, 2, false)]).toEqual(
-      ['ENOUGH', 'LOW', 'OUT', 'BAD'],
+      ['ENOUGH', 'ENOUGH', 'OUT', 'BAD'],
     )
   })
   it('từ chối dữ liệu giờ ca và số lượng không hợp lệ', () => {
@@ -164,6 +164,32 @@ describe('Quy tắc dùng chung', () => {
     expect(db.ScheduledJobs.some((x) => x.id === 'job-recent')).toBe(true)
   })
 })
+describe('Sao chép lịch tuần trước', () => {
+  it('sao chép nội dung ca, bỏ qua ca đã có và không sao chép đăng ký', async () => {
+    const { call, db } = fixture()
+    const from = '2026-12-22'
+    const sourceDate = addDays(from, -7)
+    const source = db().Shifts.find((row) => row.date === sourceDate && row.templateId === 'template-0')
+    const schedule = { from, days: 7, copyPreviousWeek: true }
+    if (!source) throw new Error('Missing source shift')
+    source.name = 'Ca đã chỉnh'
+    source.note = 'Chuẩn bị nguyên liệu'
+    source.capacity = 6
+    source.startsAt = localInstant(sourceDate, '07:15')
+    expect((await call('shifts/generate', schedule, 'employee-1')).status).toBe(403)
+    expect((await call('shifts/generate', schedule)).status).toBe(200)
+    const copied = db().Shifts.find((row) => row.date === from && row.templateId === source.templateId)
+    expect(copied).toMatchObject({
+      name: source.name,
+      note: source.note,
+      capacity: 6,
+      startsAt: localInstant(from, '07:15'),
+    })
+    expect(db().ShiftRegistrations.some((row) => row.shiftId === copied?.id)).toBe(false)
+    expect(await (await call('shifts/generate', schedule)).json()).toMatchObject({ data: { created: 0 } })
+  })
+})
+
 describe('REST API và xung đột ghi', () => {
   it('báo cáo lọc theo khoảng ngày, nhân viên và ca; từ chối khoảng không hợp lệ', async () => {
     const { call, db } = fixture()
@@ -1499,5 +1525,77 @@ describe('REST API và xung đột ghi', () => {
       (await call(`shifts/${attendedShift.id}`, { version: attendedShift.version }, 'owner', 'DELETE'))
         .status,
     ).toBe(409)
+  })
+
+  it('kiểm toán phân quyền V2.0: manager mặc định đồng bộ, ẩn lương khi không có quyền payroll, và chặn nhân viên', async () => {
+    const { call, db } = fixture()
+
+    // 1. Seeded MANAGER có settings, settings.roles, settings.backup đều false
+    for (const key of ['settings', 'settings.roles', 'settings.backup'] as const) {
+      const perm = db().Permissions.find((p) => p.role === 'MANAGER' && p.key === key)
+      expect(perm?.enabled).toBe(false)
+    }
+
+    // 2. Role có reports=true nhưng payroll=false không được thấy lương trong dashboard, workspace và exports/summary
+    const payrollPerm = db().Permissions.find((p) => p.role === 'MANAGER' && p.key === 'payroll')
+    if (!payrollPerm) throw new Error('Missing manager payroll permission')
+    payrollPerm.enabled = false
+
+    const wsRes = await call('workspace', undefined, 'manager')
+    expect(wsRes.status).toBe(200)
+    const ws = ((await wsRes.json()) as { data: Workspace }).data
+    expect(ws.dashboard).toBeDefined()
+    expect(ws.dashboard?.payroll).toBe(0)
+    expect(ws.dashboard?.todayPayroll).toBe(0)
+    expect(ws.dashboard?.analytics?.payroll.total).toBe(0)
+    expect(ws.dashboard?.analytics?.payroll.byEmployee).toEqual([])
+
+    const dashRes = await call('dashboard?days=7', undefined, 'manager')
+    expect(dashRes.status).toBe(200)
+    const dash = ((await dashRes.json()) as { data: NonNullable<Workspace['dashboard']> }).data
+    expect(dash.payroll).toBe(0)
+    expect(dash.todayPayroll).toBe(0)
+    expect(dash.analytics?.payroll.byEmployee).toEqual([])
+
+    const summaryRes = await call('exports/summary?days=7', undefined, 'manager')
+    expect(summaryRes.status).toBe(200)
+    const summaryFiles = unzipSync(new Uint8Array(await summaryRes.arrayBuffer()))
+    const workbookXml = strFromU8(summaryFiles['xl/workbook.xml'])
+    const stringsXml = strFromU8(summaryFiles['xl/sharedStrings.xml'])
+    expect(workbookXml).not.toContain('Tiền lương')
+    expect(stringsXml).not.toContain('Lương cơ bản ước tính')
+
+    // 3. Manager được cấp settings + settings.roles có thể đọc toàn bộ permissions qua GET /api/v1/roles
+    for (const key of ['settings', 'settings.roles'] as const) {
+      const perm = db().Permissions.find((p) => p.role === 'MANAGER' && p.key === key)
+      if (perm) perm.enabled = true
+    }
+    const rolesRes = await call('roles', undefined, 'manager')
+    expect(rolesRes.status).toBe(200)
+    const rolesData = ((await rolesRes.json()) as { data: { permissions: Tables['Permissions'] } }).data
+    expect(rolesData.permissions.length).toBeGreaterThanOrEqual(db().Permissions.length)
+
+    // 4. EMPLOYEE chỉ thấy hồ sơ chính mình ở /employees và bị chặn (403) ở các endpoint quản trị
+    const empListRes = await call('employees', undefined, 'employee-1')
+    expect(empListRes.status).toBe(200)
+    const empListData = ((await empListRes.json()) as { data: { items: Tables['Employees'] } }).data
+    expect(empListData.items.map((e) => e.id)).toEqual(['employee-1'])
+
+    for (const ep of ['dashboard', 'settings', 'exports/backup', 'exports/summary', 'pending']) {
+      expect((await call(ep, undefined, 'employee-1')).status).toBe(403)
+    }
+    expect(
+      (
+        await call(
+          'shift-templates',
+          { name: 'Ca lậu', start: '08:00', end: '12:00', capacity: 2, active: true },
+          'employee-1',
+        )
+      ).status,
+    ).toBe(403)
+    expect((await call('roles', { code: 'HACK', name: 'Hack', permissions: [] }, 'employee-1')).status).toBe(
+      403,
+    )
+    expect((await call('jobs', {}, 'employee-1')).status).toBe(403)
   })
 })

@@ -44,7 +44,7 @@ export function seed(clock = new Date()): Tables {
       ...record(`manager_${key}`),
       role: 'MANAGER' as const,
       key,
-      enabled: key !== 'settings',
+      enabled: key !== 'settings' && key !== 'settings.roles' && key !== 'settings.backup',
     })),
   )
   const employees = [

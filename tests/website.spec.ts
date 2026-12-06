@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
+import type { Workspace } from '../packages/contracts/src/index'
 
 test.beforeEach(async ({ page, request }, testInfo) => {
   if (!/production|khóa đối soát pending/.test(testInfo.title)) {
@@ -15,6 +16,7 @@ test.beforeEach(async ({ page, request }, testInfo) => {
   expect(response.ok()).toBeTruthy()
 })
 test('nhân viên đổi vai trò, đăng ký ca, chấm công và gửi báo cáo', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
@@ -24,34 +26,45 @@ test('nhân viên đổi vai trò, đăng ký ca, chấm công và gửi báo c�
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Ca làm' })
     .click()
+  await page
+    .locator('fieldset[aria-label="Chọn nội dung"]')
+    .getByRole('button', { name: 'Đăng ký ca', exact: true })
+    .click()
   const start = page
     .locator('.shift-card')
-    .filter({ has: page.getByRole('button', { name: 'Đăng ký ca', exact: true }) })
+    .filter({ has: page.getByRole('button', { name: '+ Chọn', exact: true }) })
     .first()
-  await start.getByRole('button', { name: 'Đăng ký ca', exact: true }).click()
+  await start.getByRole('button', { name: '+ Chọn', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Đã lưu')
   await page
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Hôm nay' })
     .click()
-  await page.getByRole('button', { name: 'Chấm công vào' }).click()
-  await expect(page.getByRole('button', { name: 'Chấm công ra', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Chấm công ra', exact: true }).click()
+  await page.getByRole('button', { name: 'Trượt để chấm công vào' }).press('Enter')
+  await expect(page.getByRole('button', { name: 'Tan ca', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Tan ca', exact: true }).click()
   await page.getByRole('button', { name: 'Xác nhận chấm công ra' }).click()
   await expect(page.getByText('Đã kết thúc', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Gửi báo cáo nguyên liệu', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Gửi báo cáo', exact: true }).click()
-  await expect(page.getByText('Ca này đã gửi báo cáo nguyên liệu.')).toBeVisible()
+  const quickQuantity = page
+    .locator('.staff-stock-collapse[data-expanded="true"] .today-quick-grid button')
+    .last()
+  for (let i = 0; i < 20; i++) {
+    await quickQuantity.evaluate((button) => button.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await quickQuantity.click()
+  }
+  await page.getByRole('button', { name: 'Gửi báo cáo', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Đã gửi ✓' })).toBeVisible()
   await page.reload()
-  await expect(page.getByText('Ca này đã gửi báo cáo nguyên liệu.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Đã gửi ✓' })).toBeVisible()
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
   await page
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Công việc' })
     .click()
-  await page.getByRole('button', { name: 'Báo cáo nguyên liệu', exact: true }).click()
+  await page.getByRole('button', { name: 'Nguyên liệu', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Báo cáo nguyên liệu' })).toBeVisible()
+  await page.getByRole('button', { name: /Xem .+ nguyên liệu đủ/ }).click()
   await expect(page.getByText('Trân châu đen')).toBeVisible()
 })
 test('quản lý duyệt giờ công rồi xác nhận kỳ lương', async ({ page }) => {
@@ -62,7 +75,7 @@ test('quản lý duyệt giờ công rồi xác nhận kỳ lương', async ({ p
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Ca làm' })
     .click()
-  await page.getByRole('button', { name: 'Yêu cầu điều chỉnh', exact: true }).click()
+  await page.getByRole('button', { name: 'Yêu cầu', exact: true }).click()
   for (const count of [1, 2, 3]) {
     const approve = page.getByRole('button', { name: 'Phê duyệt', exact: true }).first()
     await approve.click()
@@ -101,11 +114,11 @@ test('chấm công trình duyệt từ chối GPS sai lệch rồi chấp nhận
   await page.goto('/')
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
-  await page.getByRole('button', { name: 'Chấm công vào' }).click()
+  await page.getByRole('button', { name: 'Trượt để chấm công vào' }).press('Enter')
   await expect(page.getByRole('alert')).toContainText('Độ chính xác GPS')
   await context.setGeolocation({ latitude: 10.7769, longitude: 106.7009, accuracy: 10 })
-  await page.getByRole('button', { name: 'Chấm công vào' }).click()
-  await expect(page.getByRole('button', { name: 'Chấm công ra', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Trượt để chấm công vào' }).press('Enter')
+  await expect(page.getByRole('button', { name: 'Tan ca', exact: true })).toBeVisible()
 })
 test('hủy ca trong 2 giờ được quản lý duyệt trên giao diện', async ({ page, request }) => {
   const owner = { Authorization: 'Bearer demo-owner' }
@@ -157,15 +170,16 @@ test('hủy ca trong 2 giờ được quản lý duyệt trên giao diện', asy
     .click()
   await page.getByLabel('Chọn ngày bắt đầu').fill(day)
   const card = page.locator('.shift-card').filter({ hasText: 'Ca kiểm thử hủy' })
-  await card.getByRole('button', { name: 'Hủy đăng ký' }).click()
-  await expect(card.getByRole('button', { name: 'Chờ duyệt hủy ca' })).toBeDisabled()
+  await card.getByRole('button', { name: 'Hủy ca', exact: true }).click()
+  await card.getByRole('button', { name: 'Xác nhận', exact: true }).click()
+  await expect(card.getByText('Chờ duyệt hủy ca')).toBeVisible()
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
   await page
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Ca làm' })
     .click()
-  await page.getByRole('button', { name: 'Yêu cầu hủy ca', exact: true }).click()
+  await page.getByRole('button', { name: 'Yêu cầu', exact: true }).click()
   const row = page.locator('.list-row').filter({ hasText: 'Ca kiểm thử hủy' })
   await row.getByRole('button', { name: 'Duyệt hủy ca' }).click()
   await expect(row).toHaveCount(0)
@@ -178,6 +192,10 @@ test('nhân viên chọn nhiều ca và gửi một lần', async ({ page }) => 
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Ca làm' })
     .click()
+  await page
+    .locator('fieldset[aria-label="Chọn nội dung"]')
+    .getByRole('button', { name: 'Đăng ký ca', exact: true })
+    .click()
   const boxes = page.getByRole('checkbox', { name: 'Chọn ca' })
   await boxes.nth(0).check()
   await boxes.nth(1).check()
@@ -185,7 +203,27 @@ test('nhân viên chọn nhiều ca và gửi một lần', async ({ page }) => 
   await expect(page.getByRole('status')).toContainText('Đã lưu')
   await expect(page.getByRole('button', { name: 'Đăng ký 2 ca đã chọn' })).toHaveCount(0)
 })
-test('nhân viên gửi bổ sung chấm công và quản lý phê duyệt trên giao diện', async ({ page }) => {
+test('nhân viên gửi bổ sung chấm công và quản lý phê duyệt trên giao diện', async ({ page, request }) => {
+  const workspace = await request.get('/api/v1/workspace', {
+    headers: { Authorization: 'Bearer demo-employee-1' },
+  })
+  expect(workspace.ok()).toBe(true)
+  const { data }: { data: Workspace } = await workspace.json()
+  const shift = data.shifts.find((shift) => {
+    const attendance = data.attendance.find((entry) => entry.shiftId === shift.id && entry.outAt)
+    return (
+      attendance &&
+      !data.periods.some(
+        (p) =>
+          (p.status === 'CONFIRMED' || p.status === 'PAID') && p.from <= shift.date && shift.date <= p.to,
+      ) &&
+      !data.requests.some(
+        (r) => r.status === 'PENDING' && (r.shiftId === shift.id || r.attendanceId === attendance.id),
+      )
+    )
+  })
+  if (!shift) throw new Error('Dữ liệu demo thiếu ca đã chấm công trong kỳ lương còn mở')
+  const [, month, day] = shift.date.split('-')
   await page.goto('/')
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
@@ -193,25 +231,35 @@ test('nhân viên gửi bổ sung chấm công và quản lý phê duyệt trên
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Lịch sử' })
     .click()
-  await page.getByRole('button', { name: 'Yêu cầu bổ sung' }).first().click()
+  const card = page.locator('.staff-history-card').filter({
+    has: page.getByRole('heading', { name: `${shift.name} · ${day}/${month}`, exact: true }),
+  })
+  await expect(card).toBeVisible()
+  const details = card.getByText('Chi tiết chấm công', { exact: true })
+  if (await details.isVisible()) await details.click()
+  await card.getByRole('button', { name: /Gửi giải trình|Yêu cầu điều chỉnh/ }).click()
   await page.getByRole('dialog').getByLabel('Lý do').fill('Quên chấm công vào')
+  const submitted = page.waitForResponse(
+    (r) => r.url().endsWith('/api/v1/attendance-requests') && r.request().method() === 'POST',
+  )
   await page.getByRole('dialog').getByRole('button', { name: 'Gửi yêu cầu' }).click()
-  await expect(page.getByRole('status')).toContainText('Đã lưu')
+  expect((await submitted).ok()).toBe(true)
+  await expect(page.getByRole('dialog')).toBeHidden()
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
   await page
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Ca làm' })
     .click()
-  await page.getByRole('button', { name: 'Yêu cầu điều chỉnh', exact: true }).click()
-  const request = page.locator('.request-row').filter({ hasText: 'Quên chấm công vào' })
-  await request.getByRole('button', { name: 'Phê duyệt' }).click()
-  await expect(request).toContainText('Đã duyệt')
+  await page.getByRole('button', { name: 'Yêu cầu', exact: true }).click()
+  const review = page.locator('.request-row').filter({ hasText: 'Quên chấm công vào' })
+  await review.getByRole('button', { name: 'Phê duyệt' }).click()
+  await expect(review).toContainText('Đã duyệt')
 })
 test('chủ quán tạo chức vụ và đặt quyền trên giao diện', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: 'Thêm' }).click()
-  await page.getByRole('button', { name: 'Bảo mật', exact: true }).click()
+  await page.getByRole('button', { name: 'Bảo mật & Tài khoản' }).click()
   await page.getByLabel('Mã chức vụ (chữ in hoa, không dấu)').fill('SHIFT_LEAD')
   await page.getByLabel('Tên chức vụ').fill('Ca trưởng')
   await page.getByRole('button', { name: 'Thêm chức vụ' }).click()
@@ -222,7 +270,7 @@ test('chủ quán tạo chức vụ và đặt quyền trên giao diện', async
   await page.getByRole('button', { name: 'Lưu quyền' }).click()
   await expect(page.getByRole('status')).toContainText('Đã lưu')
   await page.reload()
-  await page.getByRole('button', { name: 'Bảo mật', exact: true }).click()
+  await page.getByRole('button', { name: 'Bảo mật & Tài khoản' }).click()
   await page.getByRole('combobox', { name: 'Chức vụ' }).selectOption('SHIFT_LEAD')
   await expect(page.getByLabel('Kiểm tra checklist', { exact: true })).toBeChecked()
 })
@@ -247,9 +295,10 @@ test('checklist cần duyệt hiển thị đúng cho nhân viên và quản lý
   await page.goto('/')
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
-  const task = page.locator('.list-row').filter({ hasText: items[1].name }).first()
-  await task.getByRole('button', { name: 'Hoàn thành' }).click()
-  await expect(task).toContainText('Chờ kiểm tra')
+  await page.getByRole('tab', { name: /Vệ sinh/ }).click()
+  const task = page.locator('.today-clean-list button').filter({ hasText: items[1].name }).first()
+  await task.click()
+  await expect(task).toContainText('Chờ duyệt')
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
   await page
@@ -288,6 +337,7 @@ test('chủ quán kiểm tra tài khoản, bảo mật và sao lưu/khôi phục
   await page.goto('/')
   await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: 'Thêm' }).click()
 
+  await page.getByRole('button', { name: 'Bảo mật & Tài khoản' }).click()
   await page.getByRole('button', { name: 'Tài khoản', exact: true }).click()
   await expect(page.getByText('Email tài khoản')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Thiết bị và thông báo' })).toBeVisible()
@@ -297,7 +347,8 @@ test('chủ quán kiểm tra tài khoản, bảo mật và sao lưu/khôi phục
   const firstPermission = page.locator('input[name="rights"]').first()
   const initialChecked = await firstPermission.isChecked()
 
-  await page.getByRole('button', { name: 'Dữ liệu', exact: true }).click()
+  await page.getByRole('button', { name: 'Về Thêm', exact: true }).click()
+  await page.getByRole('button', { name: 'Dữ liệu & Hệ thống' }).click()
   const [backupResponse, download] = await Promise.all([
     page.waitForResponse(
       (res) => res.url().includes('/api/v1/exports/backup') && res.request().method() === 'GET',
@@ -311,16 +362,19 @@ test('chủ quán kiểm tra tài khoản, bảo mật và sao lưu/khôi phục
   const backupJson = JSON.parse(readFileSync(backupPath as string, 'utf8')) as Record<string, unknown>
   expect(backupJson).toBeTruthy()
 
-  await page.getByRole('button', { name: 'Bảo mật', exact: true }).click()
+  await page.getByRole('button', { name: 'Về Thêm', exact: true }).click()
+  await page.getByRole('button', { name: 'Bảo mật & Tài khoản' }).click()
   await firstPermission.click()
   expect(await firstPermission.isChecked()).toBe(!initialChecked)
   await page.getByRole('button', { name: 'Lưu quyền', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Đã lưu thay đổi.')
 
-  await page.getByRole('button', { name: 'Dữ liệu', exact: true }).click()
+  await page.getByRole('button', { name: 'Về Thêm', exact: true }).click()
+  await page.getByRole('button', { name: 'Dữ liệu & Hệ thống' }).click()
   await page.getByRole('button', { name: 'Khôi phục từ tệp' }).click()
   await page
     .getByRole('dialog')
+    .last()
     .locator('input[type="file"]')
     .setInputFiles(backupPath as string)
   const [restoreResponse] = await Promise.all([
@@ -330,7 +384,8 @@ test('chủ quán kiểm tra tài khoản, bảo mật và sao lưu/khôi phục
   expect(restoreResponse.status()).toBe(200)
   await expect(page.getByRole('status')).toContainText('Đã lưu thay đổi.')
 
-  await page.getByRole('button', { name: 'Bảo mật', exact: true }).click()
+  await page.getByRole('button', { name: 'Về Thêm', exact: true }).click()
+  await page.getByRole('button', { name: 'Bảo mật & Tài khoản' }).click()
   await expect(page.locator('input[name="rights"]').first()).toHaveJSProperty('checked', initialChecked)
 })
 test('tài nguyên PWA trả về HTTP 200 với nội dung hợp lệ', async ({ request }) => {
@@ -498,14 +553,14 @@ test('khôi phục tại chỗ khi GPS lỗi và cảnh báo nhân viên cuối 
   await page.goto('/')
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
-  await page.getByRole('button', { name: 'Chấm công vào' }).click()
+  await page.getByRole('button', { name: 'Trượt để chấm công vào' }).press('Enter')
   await expect(page.getByRole('button', { name: 'Thử lại' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Gửi yêu cầu điều chỉnh' })).toBeVisible()
 
   await context.setGeolocation({ latitude: 10.7769, longitude: 106.7009, accuracy: 10 })
   await page.getByRole('button', { name: 'Thử lại' }).click()
-  await expect(page.getByRole('button', { name: 'Chấm công ra', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Chấm công ra', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Tan ca', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Tan ca', exact: true }).click()
   await page.getByRole('button', { name: 'Xác nhận chấm công ra' }).click()
   await expect(page.getByText('Đã kết thúc', { exact: true })).toBeVisible()
 })
@@ -518,7 +573,7 @@ test('tạo mẫu checklist có ảnh minh chứng, nhân viên tải ảnh và 
     .click()
   await page.getByRole('button', { name: 'Mẫu checklist', exact: true }).click()
   await page.getByRole('button', { name: 'Thêm mẫu' }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog').last()
   await dialog.getByLabel('Tên mẫu').fill('Checklist có ảnh')
   await dialog.getByPlaceholder('Công việc 1').fill('Chụp ảnh quầy')
   await dialog.getByLabel('Cần kiểm tra').check()
@@ -526,26 +581,34 @@ test('tạo mẫu checklist có ảnh minh chứng, nhân viên tải ảnh và 
   await dialog.getByRole('button', { name: 'Lưu thay đổi' }).click()
   await expect(page.getByRole('status')).toContainText('Đã lưu')
 
+  await page
+    .getByRole('dialog', { name: 'Mẫu checklist', exact: true })
+    .getByRole('button', { name: 'Đóng', exact: true })
+    .click()
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
-  const row = page.locator('.list-row').filter({ hasText: 'Chụp ảnh quầy' }).first()
-  await row.getByRole('button', { name: 'Hoàn thành' }).click()
+  await page.getByRole('dialog').last().getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  await page.getByRole('tab', { name: /Vệ sinh/ }).click()
+  const row = page.locator('.today-clean-list button').filter({ hasText: 'Chụp ảnh quầy' }).first()
+  await row.click()
   const pngBytes = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=',
     'base64',
   )
   await page
     .getByRole('dialog')
+    .last()
+    .last()
     .locator('input[type="file"]')
     .setInputFiles({ name: 'proof.png', mimeType: 'image/png', buffer: pngBytes })
-  await expect(page.getByRole('dialog').getByAltText('Xem trước minh chứng')).toBeVisible()
-  await page.getByRole('dialog').getByRole('button', { name: 'Hoàn thành' }).click()
-  await expect(row).toContainText('Chờ kiểm tra')
+  await expect(page.getByRole('dialog').last().getByAltText('Xem trước minh chứng')).toBeVisible()
+  await page.getByRole('dialog').last().getByRole('button', { name: 'Hoàn thành' }).click()
+  await expect(row).toContainText('Chờ duyệt')
 })
 
 test('báo cáo M10 hiển thị đủ 6 nhóm và thu nhập M05 hiển thị chi tiết', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: 'Thêm' }).click()
+  await page.getByRole('button', { name: /^Báo cáo/ }).click()
   await expect(page.getByRole('heading', { name: 'Vệ sinh & Vận hành' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Nguyên liệu' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Excel tổng hợp' })).toBeVisible()
@@ -556,7 +619,21 @@ test('báo cáo M10 hiển thị đủ 6 nhóm và thu nhập M05 hiển thị c
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Ca làm' })
     .click()
-  await page.getByRole('button', { name: 'Thu nhập', exact: true }).click()
+  const shiftTabs = page.locator('fieldset[aria-label="Chọn nội dung"]')
+  await expect(shiftTabs.locator('button')).toHaveCount(3)
+  await expect(page.getByRole('navigation', { name: 'Ngày trong tuần' })).toBeVisible()
+  await expect(page.locator('.shift-card').getByRole('button', { name: '+ Chọn', exact: true })).toHaveCount(
+    0,
+  )
+  await shiftTabs.getByRole('button', { name: 'Đăng ký ca', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Đăng ký ca làm', exact: true })).toBeVisible()
+  await expect(
+    page.locator('.shift-card').getByRole('button', { name: '+ Chọn', exact: true }).first(),
+  ).toBeVisible()
+  await expect(
+    page.locator('.shift-card').getByRole('button', { name: 'Hủy đăng ký', exact: true }),
+  ).toHaveCount(0)
+  await shiftTabs.getByRole('button', { name: 'Thu nhập', exact: true }).click()
   await expect(page.getByText('Số ca đã làm')).toBeVisible()
   await expect(page.locator('.income-card').filter({ hasText: 'Lương cơ bản' })).toBeVisible()
 })
@@ -572,9 +649,9 @@ test('giao diện mobile 375px và 390px không tràn ngang và thao tác mượ
   const ownerPages = [
     { href: '#overview', heading: 'Tổng quan' },
     { href: '#employees', heading: 'Đội ngũ cửa hàng' },
-    { href: '#shifts', heading: 'Lịch làm việc' },
+    { href: '#shifts', heading: 'Ca làm' },
     { href: '#work', heading: 'Tiến độ checklist' },
-    { href: '#more', heading: 'Báo cáo tổng hợp' },
+    { href: '#more', heading: 'Thêm' },
   ]
   for (const item of ownerPages) {
     await mobileNav.locator(`a[href="${item.href}"]`).click()
@@ -582,47 +659,36 @@ test('giao diện mobile 375px và 390px không tràn ngang và thao tác mượ
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
   }
 
-  for (const tabName of ['Cấu hình', 'Bảo mật']) {
-    await page.getByRole('button', { name: tabName, exact: true }).click()
+  for (const groupName of ['Quy tắc & Tự động hóa', 'Bảo mật & Tài khoản']) {
+    await page.getByRole('button', { name: new RegExp(groupName) }).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+    await page.getByRole('button', { name: 'Về Thêm', exact: true }).click()
   }
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('button', { name: 'Tài khoản & Ca của tôi' }).click()
+  await page.getByRole('button', { name: 'Đổi vai trò demo', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Hôm nay', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 
   await mobileNav.locator('a[href="#history"]').click()
-  await expect(page.getByRole('heading', { name: 'Lịch sử chấm công', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Lịch sử vận hành', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 
   await mobileNav.locator('a[href="#today"]').click()
-  await expect(page.getByRole('heading', { name: 'Ca làm của tôi', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Chấm công vào' }).click()
-  await expect(page.getByRole('button', { name: 'Chấm công ra', exact: true })).toBeVisible()
-
-  const stockAccordion = page.getByRole('button', { name: /Checklist nguyên liệu/ })
-  const cleanAccordion = page.getByRole('button', { name: /Checklist vệ sinh/ })
-  await expect(stockAccordion).toHaveAttribute('aria-expanded', 'false')
-  await expect(cleanAccordion).toHaveAttribute('aria-expanded', 'true')
-  await stockAccordion.click()
-  await expect(stockAccordion).toHaveAttribute('aria-expanded', 'true')
-  await page.getByRole('button', { name: 'Tăng Trân châu đen' }).click()
-  await expect(stockAccordion).toContainText('Đã kiểm 1/')
+  await page.getByRole('button', { name: 'Trượt để chấm công vào' }).press('Enter')
+  await expect(page.getByRole('button', { name: 'Tan ca', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Trân châu đen: 0 kg' }).click()
+  await expect(page.getByRole('button', { name: /Đã kiểm 1\/20/ })).toBeVisible()
+  await page.getByRole('tab', { name: /Vệ sinh/ }).click()
+  await expect(page.getByRole('tab', { name: /Vệ sinh/ })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('button', { name: 'Tan ca', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Chấm công ra' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-
-  await cleanAccordion.click()
-  await expect(cleanAccordion).toHaveAttribute('aria-expanded', 'false')
-
-  await page.getByRole('button', { name: 'Gửi báo cáo nguyên liệu', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toBeVisible()
-  await dialog.getByRole('button', { name: 'Gửi báo cáo', exact: true }).click()
-  await expect(page.getByText('Ca này đã gửi báo cáo nguyên liệu.')).toBeVisible()
 })
 
-test('lịch làm việc dạng thẻ ngày ngang và quản lý thêm sửa xóa khôi phục checklist trên mobile', async ({
+test('lịch làm việc dạng thẻ dọc theo ngày và quản lý thêm sửa xóa khôi phục checklist trên mobile', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 812 })
@@ -631,8 +697,8 @@ test('lịch làm việc dạng thẻ ngày ngang và quản lý thêm sửa xó
   await expect(mobileNav).toBeVisible()
 
   await mobileNav.locator('a[href="#shifts"]').click()
-  await expect(page.getByRole('heading', { name: 'Lịch làm việc', exact: true })).toBeVisible()
-  const firstDay = page.locator('.shift-day-card').first()
+  await expect(page.getByRole('heading', { name: 'Các ca trong ngày', exact: true })).toBeVisible()
+  const firstDay = page.locator('.shift-day-card[data-viewed-day="true"]')
   await expect(firstDay).toBeVisible()
   const cards = firstDay.locator('.shift-card')
   expect(await cards.count()).toBeGreaterThanOrEqual(2)
@@ -641,15 +707,15 @@ test('lịch làm việc dạng thẻ ngày ngang và quản lý thêm sửa xó
   expect(box0).toBeTruthy()
   expect(box1).toBeTruthy()
   if (box0 && box1) {
-    expect(box1.x).toBeGreaterThan(box0.x)
-    expect(Math.abs(box1.y - box0.y)).toBeLessThan(8)
+    expect(Math.abs(box1.x - box0.x)).toBeLessThan(8)
+    expect(box1.y).toBeGreaterThan(box0.y)
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
 
   await mobileNav.locator('a[href="#work"]').click()
   await page.getByRole('button', { name: 'Mẫu checklist', exact: true }).click()
   await page.getByRole('button', { name: 'Thêm mẫu' }).click()
-  let dialog = page.getByRole('dialog')
+  let dialog = page.getByRole('dialog').last()
   await dialog.getByLabel('Tên mẫu').fill('Mẫu kiểm thử CRUD')
   await dialog.getByPlaceholder('Công việc 1').fill('Lau máy pha')
   await dialog.getByRole('button', { name: 'Thêm công việc' }).click()
@@ -665,7 +731,7 @@ test('lịch làm việc dạng thẻ ngày ngang và quản lý thêm sửa xó
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
 
   await createdCard.getByRole('button', { name: 'Sửa', exact: true }).click()
-  dialog = page.getByRole('dialog')
+  dialog = page.getByRole('dialog').last()
   await dialog.getByLabel('Tên mẫu').fill('Mẫu CRUD đã sửa')
   await dialog.getByRole('button', { name: 'Xóa công việc' }).nth(1).click()
   await dialog.getByRole('button', { name: 'Lưu thay đổi' }).click()
@@ -676,7 +742,7 @@ test('lịch làm việc dạng thẻ ngày ngang và quản lý thêm sửa xó
   await expect(editedCard).toContainText('1 công việc')
 
   await editedCard.getByRole('button', { name: 'Xóa Mẫu CRUD đã sửa' }).click()
-  dialog = page.getByRole('dialog')
+  dialog = page.getByRole('dialog').last()
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Xác nhận xóa' }).click()
   await expect(page.getByRole('status')).toContainText('Đã xóa thành công')
@@ -689,9 +755,14 @@ test('lịch làm việc dạng thẻ ngày ngang và quản lý thêm sửa xó
   await page.getByRole('button', { name: /Tất cả/ }).click()
   await expect(editedCard).toBeVisible()
 
+  await page
+    .getByRole('dialog', { name: 'Mẫu checklist', exact: true })
+    .getByRole('button', { name: 'Đóng', exact: true })
+    .click()
   await page.getByRole('button', { name: 'Nguyên liệu', exact: true }).click()
+  await page.getByRole('button', { name: 'Danh mục', exact: true }).click()
   await page.getByRole('button', { name: 'Xóa Trân châu đen' }).click()
-  dialog = page.getByRole('dialog')
+  dialog = page.getByRole('dialog').last()
   await dialog.getByRole('button', { name: 'Xác nhận xóa' }).click()
   await expect(page.getByRole('status')).toContainText('Đã lưu')
   await page.getByRole('button', { name: 'Khôi phục Trân châu đen' }).click()
@@ -703,11 +774,12 @@ test('quản lý sửa nội dung ca và xóa ca trên giao diện mobile', asyn
   await page.goto('/')
   const mobileNav = page.getByRole('navigation', { name: 'Điều hướng trên điện thoại' })
   await mobileNav.locator('a[href="#shifts"]').click()
-  await expect(page.getByRole('heading', { name: 'Lịch làm việc', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Các ca trong ngày', exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Tuần sau', exact: true }).click()
-  const firstCard = page.locator('.shift-day-card').first().locator('.shift-card').first()
+  const firstCard = page.locator('.shift-day-card[data-viewed-day="true"]').locator('.shift-card').first()
   await expect(firstCard).toBeVisible()
+  await firstCard.getByRole('button', { name: 'Thao tác ca' }).click()
   await firstCard.getByRole('button', { name: 'Sửa ca' }).click()
 
   let dialog = page.getByRole('dialog')

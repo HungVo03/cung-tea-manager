@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Bell,
@@ -6,6 +6,7 @@ import {
   ClipboardList,
   Download,
   HardDrive,
+  Info,
   LogOut,
   Pencil,
   Plus,
@@ -20,24 +21,29 @@ import {
   type Workspace,
 } from '../../../../packages/contracts/src/index'
 import { permissionParent, type permissions } from '../../../../packages/contracts/src/permissions'
+import { ConfirmDialog } from '../components/staff-ui'
 import { SwitchControl } from '../components/lucian'
 import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, Tabs, values } from '../components/ui'
 import {
+  addDays,
   api,
   can,
   date,
   download,
   firebaseAuth,
   initials,
+  isStaff,
   money,
   number,
   roleLabels,
   staffName,
   time,
   uploadImage,
+  type Right,
 } from '../lib/client'
 import type { PushConfig } from '../lib/push'
 import { FormActions, StockReports, useForm, type PageProps } from './operations'
+import { ReportHoursChart } from './report-hours-chart'
 const rightLabels: Record<(typeof permissions)[number], string> = {
   employees: 'Nhân viên',
   shifts: 'Ca làm',
@@ -72,7 +78,9 @@ const permissionGroupList: { title: string; keys: (typeof permissions)[number][]
 
 export function Work(props: PageProps & { initialTab?: string }) {
   const { data, save } = props
-  const [tab, setTab] = useState(props.initialTab ?? 'Checklist')
+  const [tab, setTab] = useState(props.initialTab === 'Báo cáo nguyên liệu' ? 'Nguyên liệu' : 'Checklist')
+  const [catalog, setCatalog] = useState<'Mẫu checklist' | 'Danh mục nguyên liệu'>()
+  const [bulkBusy, setBulkBusy] = useState(false)
   const [edit, setEdit] = useState<Tables['Ingredients'][number] | 'new'>()
   const [template, setTemplate] = useState<Tables['ChecklistTemplates'][number] | 'new'>()
   const [itemDrafts, setItemDrafts] = useState<
@@ -125,6 +133,25 @@ export function Work(props: PageProps & { initialTab?: string }) {
   const canEditWork = can(data, 'work.edit')
   const canReviewWork = can(data, 'work.review')
   const canEditIngredients = can(data, 'ingredients.edit')
+  const eligible = data.results.filter((r) => {
+    if (r.status !== 'REVIEW' || r.note?.trim() || r.evidenceUrl) return false
+    const shift = shifts.find((x) => x.id === r.shiftId)
+    const item = data.items.find((x) => x.id === r.itemId && x.active)
+    const checklist =
+      item &&
+      data.checklists.find((x) => x.id === item.checklistId && x.active && x.templateId === shift?.templateId)
+    return !!(item && checklist && !(item.requiresPhoto ?? checklist.requiresPhoto))
+  })
+  const approveAll = async () => {
+    setBulkBusy(true)
+    try {
+      for (const row of eligible) {
+        await save(`checklist-results/${row.id}`, { version: row.version, status: 'DONE' }, 'PATCH')
+      }
+    } finally {
+      setBulkBusy(false)
+    }
+  }
   const activeChecklists = data.checklists.filter((c) => c.active)
   const archivedChecklists = data.checklists.filter((c) => !c.active)
   const totalActiveChecklistItems = activeChecklists.reduce(
@@ -137,11 +164,19 @@ export function Work(props: PageProps & { initialTab?: string }) {
       : activeChecklists.filter((c) => templateShiftFilter === 'ALL' || c.templateId === templateShiftFilter)
   return (
     <div className="stack">
-      <Tabs
-        tabs={['Checklist', 'Mẫu checklist', 'Nguyên liệu', 'Báo cáo nguyên liệu']}
-        current={tab}
-        onChange={setTab}
-      />
+      <div className="admin-work-tabs">
+        <Tabs tabs={['Checklist', 'Nguyên liệu']} current={tab} onChange={setTab} />
+        {tab === 'Checklist' && canEditWork && (
+          <Button variant="secondary" size="sm" onClick={() => setCatalog('Mẫu checklist')}>
+            Mẫu checklist
+          </Button>
+        )}
+        {tab === 'Nguyên liệu' && canEditIngredients && (
+          <Button variant="secondary" size="sm" onClick={() => setCatalog('Danh mục nguyên liệu')}>
+            Danh mục
+          </Button>
+        )}
+      </div>
       {tab === 'Checklist' && (
         <Panel>
           <SectionTitle
@@ -156,6 +191,11 @@ export function Work(props: PageProps & { initialTab?: string }) {
               />
             }
           />
+          {canReviewWork && eligible.length > 0 && (
+            <Button disabled={bulkBusy} onClick={() => void approveAll()}>
+              Duyệt tất cả ({eligible.length})
+            </Button>
+          )}
           {!shifts.length && <Empty />}
           {shifts.map((s) => {
             const shiftTasks = data.items
@@ -285,8 +325,8 @@ export function Work(props: PageProps & { initialTab?: string }) {
           })}
         </Panel>
       )}
-      {tab === 'Mẫu checklist' && (
-        <Panel>
+      {catalog === 'Mẫu checklist' && (
+        <Dialog title="Mẫu checklist" onClose={() => setCatalog(undefined)}>
           <SectionTitle
             title="Quản lý mẫu checklist"
             sub={`${activeChecklists.length} mẫu đang áp dụng · ${totalActiveChecklistItems} công việc`}
@@ -416,12 +456,12 @@ export function Work(props: PageProps & { initialTab?: string }) {
               )
             })}
           </div>
-        </Panel>
+        </Dialog>
       )}
-      {tab === 'Nguyên liệu' && (
-        <Panel>
+      {catalog === 'Danh mục nguyên liệu' && (
+        <Dialog title="Danh mục nguyên liệu" onClose={() => setCatalog(undefined)}>
           <SectionTitle
-            title="Danh mục nguyên liệu"
+            title="Quản lý danh mục"
             sub={`${data.ingredients.filter((i) => i.active).length} mặt hàng đang theo dõi`}
             action={
               canEditIngredients && (
@@ -509,9 +549,9 @@ export function Work(props: PageProps & { initialTab?: string }) {
               </tbody>
             </table>
           </div>
-        </Panel>
+        </Dialog>
       )}
-      {tab === 'Báo cáo nguyên liệu' && <StockReports data={data} />}
+      {tab === 'Nguyên liệu' && <StockReports data={data} />}
       {edit && (
         <Dialog title={ingredient ? 'Sửa nguyên liệu' : 'Thêm nguyên liệu'} onClose={close}>
           <form
@@ -822,10 +862,16 @@ export function Work(props: PageProps & { initialTab?: string }) {
   )
 }
 export function More(
-  props: PageProps & { identity?: { apiKey: string; push?: PushConfig }; onLogout: () => void },
+  props: PageProps & {
+    identity?: { apiKey: string; push?: PushConfig }
+    onLogout: () => void
+    go: (page: string) => void
+    initialTab?: string
+  },
 ) {
-  const { data, save, token, flash, identity, onLogout } = props
+  const { data, save, token, flash, identity, onLogout, initialTab, go } = props
   const canReports = can(data, 'reports')
+  const canPayroll = can(data, 'payroll')
   const canBackup = can(data, 'settings.backup')
   const canRoles = can(data, 'settings.roles')
   const settings = data.settings
@@ -838,7 +884,14 @@ export function More(
     'Tài khoản',
     'Hệ thống',
   ]
-  const [tab, setTab] = useState(availableTabs[0] ?? 'Tài khoản')
+  const [tab, setTab] = useState(initialTab && availableTabs.includes(initialTab) ? initialTab : '')
+  const activeTab = availableTabs.includes(tab) ? tab : ''
+  const groups = [
+    { name: 'Quy tắc & Tự động hóa', pages: ['Cấu hình', 'Tự động hóa'] },
+    { name: 'Dữ liệu & Hệ thống', pages: ['Dữ liệu', 'Hệ thống'] },
+    { name: 'Bảo mật & Tài khoản', pages: ['Bảo mật', 'Tài khoản'] },
+  ].map((group) => ({ ...group, pages: group.pages.filter((page) => availableTabs.includes(page)) }))
+  const activeGroup = groups.find((group) => group.pages.includes(activeTab))
   const [days, setDays] = useState(7)
   const [employee, setEmployee] = useState('')
   const [reportShift, setReportShift] = useState('')
@@ -849,9 +902,42 @@ export function More(
     (r) => r.code !== 'OWNER' && r.code !== 'EMPLOYEE' && (owner || r.code !== data.me.role),
   )
   const [selectedRole, setSelectedRole] = useState(editableRoles[0]?.code ?? 'MANAGER')
+  const roleEffectiveRights = (role: string) => {
+    const enabled = (key: Right) => data.permissions.find((x) => x.role === role && x.key === key)?.enabled
+    const next = new Set<Right>()
+    for (const group of permissionGroupList) {
+      for (const p of group.keys) {
+        const parent = permissionParent[p as keyof typeof permissionParent] as Right | undefined
+        const ok = parent ? enabled(parent) === true && (enabled(p) ?? true) : enabled(p) === true
+        if (ok) next.add(p)
+      }
+    }
+    return next
+  }
+  const [checkedRights, setCheckedRights] = useState<Set<Right>>(() => roleEffectiveRights(selectedRole))
+  useEffect(() => {
+    setCheckedRights(roleEffectiveRights(selectedRole))
+  }, [selectedRole, data.permissions])
+  const toggleRight = (p: Right, checked: boolean) => {
+    setCheckedRights((prev) => {
+      const next = new Set(prev)
+      if (checked) {
+        next.add(p)
+        const parent = permissionParent[p as keyof typeof permissionParent] as Right | undefined
+        if (parent && can(data, parent)) next.add(parent)
+      } else {
+        next.delete(p)
+        for (const [child, parent] of Object.entries(permissionParent)) {
+          if (parent === p) next.delete(child as Right)
+        }
+      }
+      return next
+    })
+  }
   const [file, setFile] = useState<File>()
   const [logoUrl, setLogoUrl] = useState(settings?.logoUrl ?? '')
   const [logoBusy, setLogoBusy] = useState(false)
+  const [settingsBusy, setSettingsBusy] = useState(false)
   const close = () => {
     setDialog(undefined)
     setFile(undefined)
@@ -875,10 +961,23 @@ export function More(
     queryFn: () => api<Dashboard>(`dashboard?${query}`, token),
     enabled: tab === 'Báo cáo' && !!data.dashboard && validRange,
   })
+  const priorQuery = new URLSearchParams(query)
+  priorQuery.delete('days')
+  const start = report.data?.chart[0]?.date
+  if (start && report.data) {
+    priorQuery.set('from', addDays(start, -report.data.chart.length))
+    priorQuery.set('to', addDays(start, -1))
+  }
+  const priorReport = useQuery({
+    queryKey: ['report', token, priorQuery.toString()],
+    queryFn: () => api<Dashboard>(`dashboard?${priorQuery}`, token),
+    enabled: !!start && activeTab === 'Báo cáo' && validRange && !reportShift,
+  })
   const exportFile = (kind: string) => void download(kind, token).catch((e) => flash(e.message, true))
   const updateSettings = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const v = values(e)
+    setSettingsBusy(true)
     void save(
       'settings',
       {
@@ -908,13 +1007,56 @@ export function More(
           .filter(Boolean),
       },
       'PATCH',
-    )
+    ).finally(() => setSettingsBusy(false))
   }
   return (
-    <div className="stack">
-      <Tabs tabs={availableTabs} current={tab} onChange={setTab} />
-      {tab === 'Báo cáo' && (
-        <Panel>
+    <div className={activeTab === 'Cấu hình' ? 'stack admin-v5-settings-page' : 'stack'}>
+      {activeTab ? (
+        <div className="admin-more-header">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => (initialTab === 'Cấu hình' ? go('more') : setTab(''))}
+          >
+            Về Thêm
+          </Button>
+          {activeGroup && activeGroup.pages.length > 1 && (
+            <Tabs tabs={activeGroup.pages} current={activeTab} onChange={setTab} />
+          )}
+        </div>
+      ) : (
+        <div className="admin-more-hub">
+          {canReports && (
+            <button type="button" className="admin-report-preview" onClick={() => setTab('Báo cáo')}>
+              <strong>Báo cáo</strong>
+              {data.dashboard && (
+                <span>
+                  {number(data.dashboard.hours)} giờ công · {data.dashboard.stockReports} ca gửi báo cáo hôm
+                  nay
+                </span>
+              )}
+            </button>
+          )}
+          {groups
+            .filter((group) => group.pages.length > 0)
+            .map((group) => (
+              <button
+                type="button"
+                key={group.name}
+                className="admin-hub-link"
+                onClick={() => (group.pages[0] === 'Cấu hình' ? go('more/settings') : setTab(group.pages[0]))}
+              >
+                <span>
+                  <strong>{group.name}</strong>
+                  {group.pages.length > 1 && <small>{group.pages.join(' · ')}</small>}
+                </span>
+                <span aria-hidden="true">›</span>
+              </button>
+            ))}
+        </div>
+      )}
+      {activeTab === 'Báo cáo' && canReports && (
+        <Panel className="admin-report-panel">
           <SectionTitle title="Báo cáo tổng hợp" sub="Giờ công, chi phí và tình trạng vận hành." />
           <div className="toolbar">
             <Field label="Khoảng thời gian">
@@ -959,24 +1101,18 @@ export function More(
                   <small>Giờ công đã ghi nhận</small>
                   <strong>{number(report.data.hours)} giờ</strong>
                 </div>
-                <div>
-                  <small>Lương cơ bản ước tính</small>
-                  <strong>{money(report.data.payroll)}</strong>
-                </div>
-              </div>
-              <div className="report-bars">
-                {report.data.chart.map((x) => (
-                  <div key={x.date}>
-                    <span>{date(x.date, { day: '2-digit', month: '2-digit' })}</span>
-                    <progress
-                      max={Math.max(1, ...report.data.chart.map((p) => p.hours))}
-                      value={x.hours}
-                      aria-label="Giờ công"
-                    />
-                    <strong>{number(x.hours)} giờ</strong>
+                {canPayroll && (
+                  <div>
+                    <small>Lương cơ bản ước tính</small>
+                    <strong>{money(report.data.payroll)}</strong>
                   </div>
-                ))}
+                )}
               </div>
+              <ReportHoursChart
+                key={query.toString()}
+                report={report.data}
+                previous={reportShift ? undefined : priorReport.data}
+              />
               {report.data.analytics && (
                 <div className="analytics-grid">
                   <div className="analytics-card">
@@ -1006,12 +1142,14 @@ export function More(
                       {report.data.analytics.attendance.late} · Sớm: {report.data.analytics.attendance.early}
                     </small>
                   </div>
-                  <div className="analytics-card">
-                    <h3>Tiền lương</h3>
-                    <small className="tabular">
-                      Tổng chi phí: {money(report.data.analytics.payroll.total)}
-                    </small>
-                  </div>
+                  {canPayroll && (
+                    <div className="analytics-card">
+                      <h3>Tiền lương</h3>
+                      <small className="tabular">
+                        Tổng chi phí: {money(report.data.analytics.payroll.total)}
+                      </small>
+                    </div>
+                  )}
                   <div className="analytics-card">
                     <h3>Vệ sinh & Vận hành</h3>
                     <small className="tabular">
@@ -1054,7 +1192,7 @@ export function More(
                   </div>
                 </div>
               )}
-              {report.data.analytics && report.data.analytics.payroll.byEmployee.length > 0 && (
+              {canPayroll && report.data.analytics && report.data.analytics.payroll.byEmployee.length > 0 && (
                 <div className="table-wrap">
                   <table className="responsive-table">
                     <thead>
@@ -1090,9 +1228,11 @@ export function More(
                 <Button variant="secondary" onClick={() => exportFile(`attendance?${query}`)}>
                   <Download size={16} /> Excel giờ công
                 </Button>
-                <Button variant="secondary" onClick={() => exportFile(`payroll?${query}`)}>
-                  <Download size={16} /> Excel tiền lương
-                </Button>
+                {canPayroll && (
+                  <Button variant="secondary" onClick={() => exportFile(`payroll?${query}`)}>
+                    <Download size={16} /> Excel tiền lương
+                  </Button>
+                )}
                 <Button variant="secondary" onClick={() => exportFile(`checklist?${query}`)}>
                   <Download size={16} /> Excel checklist
                 </Button>
@@ -1115,16 +1255,44 @@ export function More(
           )}
         </Panel>
       )}
-      {tab === 'Cấu hình' && settings && (
-        <Panel>
-          <SectionTitle title="Thiết lập cửa hàng" />
+      {activeTab === 'Cấu hình' && settings && (
+        <Panel className="admin-v5-settings">
+          <header className="admin-v5-settings-heading">
+            <h1>Cấu hình</h1>
+            <p>Điều chỉnh quy tắc cửa hàng</p>
+          </header>
+          <p className="admin-v5-settings-note">
+            <Info size={18} aria-hidden="true" /> Các thay đổi có hiệu lực sau khi lưu
+          </p>
           <form className="settings-form" key={settings.version} onSubmit={updateSettings}>
-            <div className="settings-section">
+            <section className="settings-section">
               <h3>Thông tin cửa hàng</h3>
+              <Field label="Tên cửa hàng">
+                <input name="name" defaultValue={settings.name} required />
+              </Field>
+              <small>Tên hiển thị trong hệ thống</small>
+            </section>
+            <section className="settings-section">
+              <h3>Chấm công & lịch</h3>
+              <Field label="Dung sai đi muộn (phút)">
+                <span className="admin-v5-unit">
+                  <input
+                    type="number"
+                    min={0}
+                    max={120}
+                    name="lateGrace"
+                    defaultValue={settings.lateGrace}
+                    aria-describedby="late-grace-hint"
+                    required
+                  />
+                  <span aria-hidden="true">phút</span>
+                </span>
+              </Field>
+              <small id="late-grace-hint">Từ 0 đến 120 phút.</small>
+            </section>
+            <div className="settings-section">
+              <h3>Liên hệ & nhận diện</h3>
               <div className="form-grid">
-                <Field label="Tên cửa hàng">
-                  <input name="name" defaultValue={settings.name} required />
-                </Field>
                 <Field label="Địa chỉ">
                   <input name="address" defaultValue={settings.address} />
                 </Field>
@@ -1172,9 +1340,6 @@ export function More(
                     name="lateCancelHours"
                     defaultValue={settings.lateCancelHours ?? 2}
                   />
-                </Field>
-                <Field label="Số phút cho phép đi muộn">
-                  <input type="number" min={0} max={120} name="lateGrace" defaultValue={settings.lateGrace} />
                 </Field>
                 <Field label="Mở đăng ký trước (ngày)">
                   <input
@@ -1288,11 +1453,15 @@ export function More(
                 />
               </Field>
             </div>
-            <Button type="submit">Lưu cấu hình</Button>
+            <div className="admin-v5-settings-save">
+              <Button type="submit" disabled={settingsBusy || logoBusy}>
+                {settingsBusy ? 'Đang lưu…' : 'Lưu thay đổi'}
+              </Button>
+            </div>
           </form>
         </Panel>
       )}
-      {tab === 'Tự động hóa' && (
+      {activeTab === 'Tự động hóa' && settings && (
         <Panel>
           <SectionTitle
             title="Tự động hóa cửa hàng"
@@ -1316,7 +1485,7 @@ export function More(
           </div>
         </Panel>
       )}
-      {tab === 'Thông báo' && (
+      {activeTab === 'Thông báo' && settings && (
         <Panel>
           <SectionTitle title="Gửi thông báo toàn cửa hàng" action={<Bell size={20} />} />
           <form
@@ -1340,7 +1509,7 @@ export function More(
           </form>
         </Panel>
       )}
-      {tab === 'Dữ liệu' && (
+      {activeTab === 'Dữ liệu' && canBackup && (
         <Panel>
           <SectionTitle
             title="Dữ liệu và sao lưu"
@@ -1364,7 +1533,7 @@ export function More(
           </div>
         </Panel>
       )}
-      {tab === 'Bảo mật' && (
+      {activeTab === 'Bảo mật' && canRoles && (
         <>
           <Panel>
             <SectionTitle title="Phân quyền quản lý" action={<ShieldCheck size={20} />} />
@@ -1389,54 +1558,48 @@ export function More(
             </form>
             <div className="settings-form settings-section">
               <h3>Quyền theo chức vụ</h3>
-              <Field label="Chức vụ">
-                <select value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)}>
-                  {editableRoles.map((r) => (
-                    <option key={r.code} value={r.code}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <form
-                key={selectedRole}
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void save(
-                    `roles/${selectedRole}`,
-                    { permissions: new FormData(e.currentTarget).getAll('rights') },
-                    'PATCH',
-                  )
-                }}
-              >
-                <div className="perm-groups">
-                  {permissionGroupList.map((group) => (
-                    <fieldset className="perm-group" key={group.title}>
-                      <legend>{group.title}</legend>
-                      {group.keys.map((p) => (
-                        <SwitchControl
-                          key={p}
-                          label={rightLabels[p]}
-                          name="rights"
-                          value={p}
-                          disabled={!can(data, p)}
-                          defaultChecked={
-                            data.permissions.find((x) => x.role === selectedRole && x.key === p)?.enabled ??
-                            (p in permissionParent &&
-                              data.permissions.some(
-                                (x) =>
-                                  x.role === selectedRole &&
-                                  x.key === permissionParent[p as keyof typeof permissionParent] &&
-                                  x.enabled,
-                              ))
-                          }
-                        />
+              {!editableRoles.length ? (
+                <Empty>Chưa có chức vụ nào để phân quyền.</Empty>
+              ) : (
+                <>
+                  <Field label="Chức vụ">
+                    <select value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)}>
+                      {editableRoles.map((r) => (
+                        <option key={r.code} value={r.code}>
+                          {r.name}
+                        </option>
                       ))}
-                    </fieldset>
-                  ))}
-                </div>
-                <Button type="submit">Lưu quyền</Button>
-              </form>
+                    </select>
+                  </Field>
+                  <form
+                    key={selectedRole}
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void save(`roles/${selectedRole}`, { permissions: [...checkedRights] }, 'PATCH')
+                    }}
+                  >
+                    <div className="perm-groups">
+                      {permissionGroupList.map((group) => (
+                        <fieldset className="perm-group" key={group.title}>
+                          <legend>{group.title}</legend>
+                          {group.keys.map((p) => (
+                            <SwitchControl
+                              key={p}
+                              label={rightLabels[p]}
+                              name="rights"
+                              value={p}
+                              disabled={!can(data, p)}
+                              checked={checkedRights.has(p)}
+                              onChange={(checked) => toggleRight(p, checked)}
+                            />
+                          ))}
+                        </fieldset>
+                      ))}
+                    </div>
+                    <Button type="submit">Lưu quyền</Button>
+                  </form>
+                </>
+              )}
             </div>
           </Panel>
           {owner && (
@@ -1463,10 +1626,10 @@ export function More(
           )}
         </>
       )}
-      {tab === 'Tài khoản' && (
+      {activeTab === 'Tài khoản' && (
         <Profile data={data} token={token} identity={identity} flash={flash} onLogout={onLogout} />
       )}
-      {tab === 'Hệ thống' && (
+      {activeTab === 'Hệ thống' && (
         <Panel>
           <SectionTitle title="Thông tin hệ thống" />
           <dl className="definition">
@@ -1536,6 +1699,9 @@ export function Profile({
     queryKey: ['devices', token],
     queryFn: () => api<{ id: string; label: string; active: boolean }[]>('devices', token),
   })
+  const staff = isStaff(data)
+  const [logoutChoice, setLogoutChoice] = useState<'current' | 'all'>()
+  const [logoutBusy, setLogoutBusy] = useState(false)
   const [password, setPassword] = useState(false)
   const [pushBusy, setPushBusy] = useState(false)
   const push = identity?.push
@@ -1566,10 +1732,26 @@ export function Profile({
       setPushBusy(false)
     }
   }
+  const revokeSessions = async () => {
+    setLogoutBusy(true)
+    try {
+      await api('sessions/revoke', token, { method: 'POST', body: {} })
+      flash('Đã thu hồi phiên trên tất cả thiết bị.')
+      onLogout()
+    } catch (error) {
+      flash((error as Error).message, true)
+    } finally {
+      setLogoutBusy(false)
+    }
+  }
+  const currentDevice = devices.data?.find(
+    (device) => device.active && device.id === localStorage.getItem('cung-tea-push-device'),
+  )
   const employee = data.employees.find((e) => e.id === data.me.id)
   return (
-    <div className="stack">
-      <Panel>
+    <div className={staff ? 'stack staff-profile' : 'stack'}>
+      <Panel className={staff ? 'staff-reference-header' : undefined}>
+        {staff && <h1>Cá nhân</h1>}
         <div className="profile-head">
           <span className="avatar">{initials(data.me.name)}</span>
           <div>
@@ -1597,7 +1779,8 @@ export function Profile({
         <SectionTitle
           title="Thiết bị và thông báo"
           action={
-            push && (
+            push &&
+            !staff && (
               <Button disabled={pushBusy} onClick={() => void togglePush()}>
                 Bật trên thiết bị này
               </Button>
@@ -1609,13 +1792,30 @@ export function Profile({
               : 'Thiết bị nhận thông báo được liên kết với tài khoản của bạn.'
           }
         />
+        {staff && push && (
+          <div className="staff-profile-switch">
+            <SwitchControl
+              label="Thông báo trên thiết bị này"
+              checked={Boolean(currentDevice)}
+              disabled={pushBusy || devices.isPending}
+              onChange={() => void togglePush(currentDevice)}
+            />
+            <small>
+              {pushBusy
+                ? 'Đang cập nhật…'
+                : currentDevice
+                  ? 'Đang bật thông báo đẩy'
+                  : 'Đang tắt thông báo đẩy'}
+            </small>
+          </div>
+        )}
         {devices.data?.length ? (
           <div className="list">
             {devices.data.map((d) => (
               <div className="list-row" key={d.id}>
                 <strong>{d.label}</strong>
                 <Badge status={d.active ? 'ENOUGH' : 'CANCELLED'}>{d.active ? 'Hoạt động' : 'Đã tắt'}</Badge>
-                {push && d.active && (
+                {push && d.active && (!staff || d.id !== currentDevice?.id) && (
                   <Button variant="secondary" disabled={pushBusy} onClick={() => void togglePush(d)}>
                     Tắt
                   </Button>
@@ -1630,24 +1830,31 @@ export function Profile({
       <Panel>
         <SectionTitle title="Cài đặt tài khoản" />
         <div className="actions">
-          <Button variant="secondary" onClick={onLogout}>
+          <Button variant="secondary" onClick={() => (staff ? setLogoutChoice('current') : onLogout())}>
             <LogOut size={16} /> Đăng xuất
           </Button>
           <Button
             variant="danger"
-            onClick={() =>
-              void api('sessions/revoke', token, { method: 'POST', body: {} })
-                .then(() => {
-                  flash('Đã thu hồi phiên trên tất cả thiết bị.')
-                  onLogout()
-                })
-                .catch((e) => flash((e as Error).message, true))
-            }
+            disabled={logoutBusy}
+            onClick={() => (staff ? setLogoutChoice('all') : void revokeSessions())}
           >
             Đăng xuất tất cả thiết bị
           </Button>
         </div>
       </Panel>
+      {logoutChoice && (
+        <ConfirmDialog
+          title={logoutChoice === 'all' ? 'Đăng xuất tất cả thiết bị' : 'Đăng xuất'}
+          description={
+            logoutChoice === 'all'
+              ? 'Bạn sẽ cần đăng nhập lại trên tất cả thiết bị.'
+              : 'Bạn sẽ cần đăng nhập lại trên thiết bị này.'
+          }
+          busy={logoutBusy}
+          onClose={() => setLogoutChoice(undefined)}
+          onConfirm={() => (logoutChoice === 'all' ? void revokeSessions() : onLogout())}
+        />
+      )}
       {password && identity && (
         <Dialog title="Đổi mật khẩu" onClose={() => setPassword(false)}>
           <form

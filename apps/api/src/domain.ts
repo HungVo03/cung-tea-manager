@@ -29,7 +29,7 @@ export const attendanceTotals = (
   early: outAt ? minutes(outAt, shift.endsAt) : 0,
 })
 export const classify = (quantity: number, minimum: number, good: boolean) =>
-  !good ? 'BAD' : quantity === 0 ? 'OUT' : quantity <= minimum ? 'LOW' : 'ENOUGH'
+  !good ? 'BAD' : quantity === 0 ? 'OUT' : quantity < minimum ? 'LOW' : 'ENOUGH'
 export const metadata = (id = crypto.randomUUID() as string, now = new Date().toISOString()) => ({
   id,
   version: 1,

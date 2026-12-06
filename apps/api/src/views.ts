@@ -32,6 +32,7 @@ export function dashboard(
   employee?: string,
   now = new Date(),
   shiftId?: string,
+  includePayroll = true,
 ): Dashboard {
   const first = addDays(today, 1 - days)
   const schedule = db.Shifts.filter(
@@ -133,7 +134,9 @@ export function dashboard(
     late: new Set(live.filter((x) => x.late > 0).map((x) => x.employeeId)).size,
     understaffed: current.filter((x) => activeRegistrations(db, x.id).length < x.capacity).length,
     todayHours: Math.round(live.reduce((n, x) => n + x.minutes, 0) / 6) / 10,
-    todayPayroll: live.reduce((n, x) => n + basePay(x.minutes, rateFor(db, x.employeeId, today)), 0),
+    todayPayroll: includePayroll
+      ? live.reduce((n, x) => n + basePay(x.minutes, rateFor(db, x.employeeId, today)), 0)
+      : 0,
     tasksDone: results.length,
     tasksTotal: tasks,
     stockReports: new Set(db.StockReports.filter((x) => x.date === today).map((x) => x.shiftId)).size,
@@ -159,7 +162,7 @@ export function dashboard(
     ),
     attendanceAnomalies,
     hours: Math.round(events.reduce((n, x) => n + x.minutes, 0) / 6) / 10,
-    payroll: payrollTotal,
+    payroll: includePayroll ? payrollTotal : 0,
     progress: tasks ? Math.round((100 * results.length) / tasks) : 0,
     warnings: todayDetails.filter((x) => x.status !== 'ENOUGH').length,
     pending: Math.max(0, tasks - results.length),
@@ -189,8 +192,8 @@ export function dashboard(
         early: events.filter((x) => x.early > 0).length,
       },
       payroll: {
-        total: payrollTotal,
-        byEmployee,
+        total: includePayroll ? payrollTotal : 0,
+        byEmployee: includePayroll ? byEmployee : [],
       },
       checklist: {
         total: checklistTotal,
@@ -307,7 +310,7 @@ export function workspace(
       b.createdAt.localeCompare(a.createdAt),
     ),
     settings: allowed(db, me, 'settings') ? db.Settings[0] : undefined,
-    dashboard: reportAccess ? dashboard(db, today, 7, undefined, now) : undefined,
+    dashboard: reportAccess ? dashboard(db, today, 7, undefined, now, undefined, payAccess) : undefined,
     permissions:
       me.role === 'OWNER' || allowed(db, me, 'settings.roles')
         ? db.Permissions

@@ -11,9 +11,13 @@ import {
   ClipboardList,
   Coffee,
   Ellipsis,
+  History as HistoryIcon,
+  House,
   LayoutDashboard,
+  Leaf,
   LogOut,
   Store,
+  Settings2,
   UserRound,
   Users,
 } from 'lucide-react'
@@ -26,30 +30,35 @@ import '@fontsource/be-vietnam-pro/latin-500.css'
 import '@fontsource/be-vietnam-pro/latin-600.css'
 import '@fontsource/be-vietnam-pro/latin-700.css'
 import type { Workspace } from '../../../packages/contracts/src/index'
-import { Button, Dialog, Empty, Field, values } from './components/ui'
+import { Button, Dialog, Empty } from './components/ui'
 import {
   ApiError,
   api,
-  can,
   date,
-  firebaseAuth,
   initials,
+  isStaff,
   randomId,
-  refreshFirebaseToken,
   roleLabels,
-  sendPasswordReset,
+  refreshFirebaseToken,
   setUnauthorizedHandler,
   time,
 } from './lib/client'
+import { resolveAuthorizedRoute, resolveNotificationRoute, visibleNavIds } from './lib/navigation'
 import type { PushConfig } from './lib/push'
+import { notificationCategory } from './lib/notifications'
 import type { Save } from './features/operations'
+import { LoginPage, type DemoAccount, type PendingBoxState } from './features/login'
 import { LucianToast } from './components/lucian'
+import { undoDuration } from './components/staff-ui'
+import { ReviewQueueContext, UndoReview, useSwipeReview, type ReviewQueue } from './features/review-swipe'
 import './components/lucian-tokens.css'
+import './components/lucian-403.css'
 import './components/lucian-416.css'
 import './components/lucian-433.css'
 import './components/lucian-435.css'
 import './components/lucian-014.css'
 import './style.css'
+import './admin-mobile.css'
 const DashboardPage = lazy(() => import('./features/dashboard').then((x) => ({ default: x.DashboardPage })))
 const Employees = lazy(() => import('./features/operations').then((x) => ({ default: x.Employees })))
 const Shifts = lazy(() => import('./features/operations').then((x) => ({ default: x.Shifts })))
@@ -67,15 +76,33 @@ const adminNav = [
   { id: 'more', label: 'Thêm', icon: Ellipsis },
 ]
 const staffNav = [
-  { id: 'today', label: 'Hôm nay', icon: LayoutDashboard },
+  { id: 'today', label: 'Hôm nay', icon: House },
   { id: 'shifts', label: 'Ca làm', icon: CalendarDays },
-  { id: 'history', label: 'Lịch sử', icon: ClipboardList },
+  { id: 'history', label: 'Lịch sử', icon: HistoryIcon },
   { id: 'profile', label: 'Cá nhân', icon: UserRound },
 ]
-const accounts = [
-  { name: 'Chủ quán', token: 'demo-owner' },
-  { name: 'Quản lý', token: 'demo-manager' },
-  { name: 'Nhân viên', token: 'demo-employee-1' },
+const accounts: DemoAccount[] = [
+  {
+    name: 'Chủ quán',
+    token: 'demo-owner',
+    email: 'owner@cungtea.example',
+    personName: 'Linh Nguyễn',
+    scope: '5 mục · Toàn quyền hệ thống',
+  },
+  {
+    name: 'Quản lý',
+    token: 'demo-manager',
+    email: 'manager@cungtea.example',
+    personName: 'Hà Trần',
+    scope: '5 mục · Vận hành & duyệt ca',
+  },
+  {
+    name: 'Nhân viên',
+    token: 'demo-employee-1',
+    email: 'employee-1@cungtea.example',
+    personName: 'An Nguyễn',
+    scope: '4 mục · Chấm công & ca làm',
+  },
 ]
 type Config = { mode: 'demo' | 'production'; identity?: { apiKey: string; push?: PushConfig } }
 const queryClient = new QueryClient({
@@ -90,6 +117,57 @@ function Loading() {
     </div>
   )
 }
+function NotificationItems({
+  data,
+  save,
+  open,
+}: {
+  data: Workspace
+  save: Save
+  open: (notification: Workspace['notifications'][number]) => void
+}) {
+  const swipe = useSwipeReview()
+  return (
+    <div className="list notification-list">
+      {data.notifications.length ? (
+        data.notifications.map((n) => {
+          const id = `notification-${n.id}`
+          const pending = swipe.queue?.contains(id)
+          return (
+            <div className="admin-notification-row" key={n.id}>
+              <button
+                type="button"
+                className={`notification notification-${notificationCategory(n).key} ${!n.read && !pending ? 'unread' : ''}`}
+                {...swipe.bind(
+                  id,
+                  !isStaff(data) && !n.read ? () => save(`notifications/${n.id}`, {}, 'PATCH') : undefined,
+                )}
+                onClick={() => {
+                  if (!swipe.consumeClick()) open(n)
+                }}
+              >
+                <span className="notification-meta">
+                  <span className="notification-category">{notificationCategory(n).label}</span>
+                  {!n.read && !pending && <span className="notification-new">Chưa đọc</span>}
+                </span>
+                <strong>{n.title}</strong>
+                <span>{n.body}</span>
+                <small>
+                  {date(n.createdAt)} · {time(n.createdAt)}{' '}
+                  <span className="notification-action">Xem chi tiết →</span>
+                </small>
+              </button>
+              <UndoReview id={id} label="Đánh dấu đã đọc" />
+            </div>
+          )
+        })
+      ) : (
+        <Empty>Chưa có thông báo.</Empty>
+      )}
+    </div>
+  )
+}
+
 function App() {
   const qc = useQueryClient()
   const config = useQuery({ queryKey: ['config'], queryFn: () => api<Config>('config') })
@@ -97,19 +175,15 @@ function App() {
     () => sessionStorage.getItem('cung-tea-session') ?? localStorage.getItem('cung-tea-session'),
   )
   const [page, setPage] = useState(() => location.hash.slice(1))
-  const [popup, setPopup] = useState<'bell' | 'account' | 'generate'>()
+  const [popup, setPopup] = useState<'bell' | 'account' | 'generate' | 'profile'>()
   const [toast, setToast] = useState<{ message: string; error: boolean; id: number }>()
-  const [signing, setSigning] = useState(false)
-  const [loginError, setLoginError] = useState('')
-  const [resetMode, setResetMode] = useState(false)
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
-  const [pendingBox, setPendingBox] = useState<{
-    checked: boolean
-    pendingId: string | null
-    committed: boolean
-    busy: boolean
-    error?: string
-  }>({ checked: false, pendingId: null, committed: false, busy: false })
+  const [pendingBox, setPendingBox] = useState<PendingBoxState>({
+    checked: false,
+    pendingId: null,
+    committed: false,
+    busy: false,
+  })
   const active = session ?? ''
   const refreshPending = useRef<Promise<string | null> | null>(null)
   const refreshSession = () => {
@@ -179,17 +253,70 @@ function App() {
     return () => window.removeEventListener('hashchange', change)
   }, [])
   useEffect(() => {
+    if (!info.data) return
+    const next = resolveAuthorizedRoute(info.data, page)
+    if (next !== page) {
+      window.history.replaceState(null, '', `#${next}`)
+      setPage(next)
+    }
+  }, [info.data, page])
+  useEffect(() => {
     if (!toast) return
     const id = window.setTimeout(() => setToast(undefined), 4500)
     return () => clearTimeout(id)
   }, [toast])
+  useEffect(() => {
+    if (popup !== 'bell') return
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPopup(undefined)
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [popup])
+  const reviewTimers = useRef(new Map<string, number>())
+  const [pendingReviews, setPendingReviews] = useState<Set<string>>(() => new Set())
+  const clearPendingReview = (id: string) => {
+    window.clearTimeout(reviewTimers.current.get(id))
+    reviewTimers.current.delete(id)
+    setPendingReviews((previous) => {
+      const next = new Set(previous)
+      next.delete(id)
+      return next
+    })
+  }
+  useEffect(
+    () => () => {
+      for (const timer of reviewTimers.current.values()) window.clearTimeout(timer)
+      reviewTimers.current.clear()
+      setPendingReviews((previous) => (previous.size ? new Set() : previous))
+    },
+    [session],
+  )
+  const reviewQueue: ReviewQueue = {
+    contains: (id) => pendingReviews.has(id),
+    undo: clearPendingReview,
+    enqueue: (id, action) => {
+      if (reviewTimers.current.has(id)) return
+      setPendingReviews((previous) => new Set(previous).add(id))
+      reviewTimers.current.set(
+        id,
+        window.setTimeout(async () => {
+          try {
+            await action()
+          } finally {
+            clearPendingReview(id)
+          }
+        }, undoDuration),
+      )
+    },
+  }
   const flash = (message: string, error = false) => setToast({ message, error, id: Date.now() })
   const go = (target: string) => {
     location.hash = target
     setPage(target)
     window.scrollTo(0, 0)
   }
-  const login = (token: string, refreshToken?: string) => {
+  const login = (token: string, refreshToken?: string, resetRoute = false) => {
     sessionStorage.setItem('cung-tea-session', token)
     if (refreshToken) {
       localStorage.setItem('cung-tea-session', token)
@@ -202,9 +329,11 @@ function App() {
     }
     setSession(token)
     setPopup(undefined)
-    go(token === 'demo-employee-1' ? 'today' : 'overview')
-    setLoginError('')
-    setResetMode(false)
+    if (resetRoute) {
+      window.history.replaceState(null, '', `${location.pathname}${location.search}`)
+      setPage('')
+      window.scrollTo(0, 0)
+    } else if (page === 'login') go('')
     setPendingBox({ checked: false, pendingId: null, committed: false, busy: false })
   }
   const logout = () => {
@@ -214,10 +343,11 @@ function App() {
     localStorage.removeItem('cung-tea-refresh')
     setSession('')
     setPopup(undefined)
-    setResetMode(false)
     setPendingBox({ checked: false, pendingId: null, committed: false, busy: false })
     qc.removeQueries({ queryKey: ['workspace'] })
-    go('')
+    window.history.replaceState(null, '', `${location.pathname}${location.search}`)
+    setPage('')
+    window.scrollTo(0, 0)
   }
   const save: Save = async (path, body, method = 'POST') => {
     try {
@@ -295,182 +425,35 @@ function App() {
       }
     }
     return (
-      <main className="login">
-        <div className="login-panel panel">
-          <div className="brand">
-            <span className="brand-icon">
-              <Coffee size={22} />
-            </span>
-            <div>
-              <strong>Cưng Tea</strong>
-              <small>Quản lý cửa hàng</small>
-            </div>
-          </div>
-          <h1>
-            {showPendingRecovery ? 'Tạm dừng để đối soát' : resetMode ? 'Đặt lại mật khẩu' : 'Đăng nhập'}
-          </h1>
-          {(config.isError || info.isError || loginError) && (
-            <p className="error-copy" role="alert">
-              {loginError || info.error?.message || 'Không thể kết nối máy chủ.'}
-            </p>
-          )}
-          {showPendingRecovery ? (
-            <div className="stack">
-              <div className="actions">
-                <Button onClick={() => void info.refetch()} disabled={pendingBox.busy}>
-                  Thử tải lại
-                </Button>
-                <Button variant="secondary" onClick={() => void checkPending()} disabled={pendingBox.busy}>
-                  Kiểm tra khóa đối soát
-                </Button>
-              </div>
-              {pendingBox.checked &&
-                (!pendingBox.pendingId ? (
-                  <p className="muted">Không có khóa đối soát đang chờ.</p>
-                ) : pendingBox.committed ? (
-                  <p className="muted">
-                    Giao dịch {pendingBox.pendingId} đã ghi lên Google Sheets. Hãy bấm Thử tải lại.
-                  </p>
-                ) : (
-                  <div className="stack">
-                    <p className="muted">
-                      Khóa đang chờ: <strong>{pendingBox.pendingId}</strong>. Kiểm tra Google Sheets và sao
-                      lưu dữ liệu trước khi giải phóng.
-                    </p>
-                    <Button variant="danger" onClick={() => void clearPending()} disabled={pendingBox.busy}>
-                      Giải phóng khóa đối soát
-                    </Button>
-                  </div>
-                ))}
-              {pendingBox.error && (
-                <p className="error-copy" role="alert">
-                  {pendingBox.error}
-                </p>
-              )}
-              <Button variant="ghost" onClick={logout}>
-                <LogOut size={16} /> Đăng xuất
-              </Button>
-            </div>
-          ) : config.data?.mode === 'demo' ? (
-            <>
-              <p className="muted">Chọn tài khoản mẫu để trải nghiệm cửa hàng.</p>
-              <div className="login-options">
-                {accounts.map((a) => (
-                  <Button
-                    key={a.token}
-                    variant="secondary"
-                    onClick={() => {
-                      login(a.token)
-                      void info.refetch()
-                    }}
-                  >
-                    {a.name}
-                    <ArrowRight size={17} />
-                  </Button>
-                ))}
-              </div>
-            </>
-          ) : config.data?.identity ? (
-            resetMode ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const v = values(e)
-                  setSigning(true)
-                  setLoginError('')
-                  void sendPasswordReset(config.data?.identity?.apiKey ?? '', String(v.email))
-                    .then(() => {
-                      flash('Đã gửi liên kết đặt lại mật khẩu nếu email tồn tại.')
-                      setResetMode(false)
-                    })
-                    .catch((err) => setLoginError((err as Error).message))
-                    .finally(() => setSigning(false))
-                }}
-              >
-                <Field label="Email">
-                  <input type="email" name="email" required autoComplete="username" />
-                </Field>
-                <div className="actions">
-                  <Button type="submit" disabled={signing}>
-                    {signing ? 'Đang gửi…' : 'Gửi email đặt lại mật khẩu'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => {
-                      setResetMode(false)
-                      setLoginError('')
-                    }}
-                  >
-                    Quay lại đăng nhập
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const v = values(e)
-                  setSigning(true)
-                  void firebaseAuth(config.data?.identity?.apiKey ?? '', 'signInWithPassword', {
-                    email: v.email,
-                    password: v.password,
-                    returnSecureToken: true,
-                  })
-                    .then((r) => {
-                      if (r.idToken) login(r.idToken, r.refreshToken)
-                    })
-                    .catch((err) => setLoginError((err as Error).message))
-                    .finally(() => setSigning(false))
-                }}
-              >
-                <Field label="Email">
-                  <input type="email" name="email" required autoComplete="username" />
-                </Field>
-                <Field label="Mật khẩu">
-                  <input type="password" name="password" required autoComplete="current-password" />
-                </Field>
-                <div className="actions">
-                  <Button type="submit" disabled={signing}>
-                    {signing ? 'Đang đăng nhập…' : 'Đăng nhập'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => {
-                      setResetMode(true)
-                      setLoginError('')
-                    }}
-                  >
-                    Quên mật khẩu?
-                  </Button>
-                </div>
-              </form>
-            )
-          ) : (
-            <Button onClick={() => void config.refetch()}>Thử lại</Button>
-          )}
-        </div>
-        {toastView}
-      </main>
+      <LoginPage
+        config={config.data}
+        configError={config.isError}
+        infoError={info.isError}
+        infoErrorMessage={info.error?.message}
+        showPendingRecovery={showPendingRecovery}
+        pendingBox={pendingBox}
+        onCheckPending={() => void checkPending()}
+        onClearPending={() => void clearPending()}
+        onRetryWorkspace={() => void info.refetch()}
+        onRetryConfig={() => void config.refetch()}
+        onLogin={(token, refreshToken) => {
+          login(token, refreshToken)
+          void info.refetch()
+        }}
+        onLogout={logout}
+        flash={flash}
+        accounts={accounts}
+        toastView={toastView}
+      />
     )
   }
   const data = info.data
-  const staff =
-    data?.me.role === 'EMPLOYEE' ||
-    (data?.me.role !== 'OWNER' &&
-      data?.me.role !== 'MANAGER' &&
-      !data?.permissions.some((p) => !p.key.includes('.') && p.enabled))
-  const visibleAdminNav = data
-    ? adminNav.filter((item) => {
-        if (item.id === 'overview') return can(data, 'reports')
-        if (item.id === 'employees') return can(data, 'employees')
-        if (item.id === 'work') return can(data, 'work')
-        return true
-      })
-    : adminNav
-  const nav = staff ? staffNav : visibleAdminNav
-  const current = nav.find((x) => x.id === page.split('/')[0]) ?? nav[0]
+  const staff = data ? isStaff(data) : false
+  const authorizedPage = data ? resolveAuthorizedRoute(data, page) : page
+  const navIds = data ? visibleNavIds(data) : undefined
+  const navPool = staff ? staffNav : adminNav
+  const nav = navIds ? navPool.filter((item) => navIds.includes(item.id as (typeof navIds)[number])) : navPool
+  const current = nav.find((x) => x.id === authorizedPage.split('/')[0]) ?? nav[0]
   const description: Record<string, string> = {
     overview: 'Tình hình vận hành cửa hàng',
     employees: 'Quản lý đội ngũ và tài khoản',
@@ -512,7 +495,11 @@ function App() {
         work: data?.dashboard?.overdueTasks ?? 0,
       }
   return (
-    <div className="shell">
+    <div
+      className={staff ? 'shell staff-shell' : 'shell admin-shell'}
+      data-admin-page={staff ? undefined : current.id}
+      data-staff-page={staff ? current.id : undefined}
+    >
       <a href="#main" className="skip-link">
         Đến nội dung chính
       </a>
@@ -599,11 +586,31 @@ function App() {
             <strong>{current.label}</strong>
           </div>
           <a className="brand mobile-brand" href={staff ? '#today' : '#overview'}>
-            <span className="brand-icon">
-              <Coffee size={18} />
-            </span>
-            <strong>Cưng Tea</strong>
+            <span className="brand-icon">{staff ? <Coffee size={18} /> : <Leaf size={18} />}</span>
+            <strong>{data?.settings?.name ?? 'Cưng Tea'}</strong>
           </a>
+          {staff && current.id === 'today' && (
+            <div className="staff-today-identity">
+              <span className="avatar">{initials(data?.me.name ?? 'Cưng Tea')}</span>
+              <div>
+                <h1 aria-label="Hôm nay">Chào {data?.me.name ?? 'bạn'},</h1>
+                <span>
+                  {data ? date(data.today, { weekday: 'long', day: '2-digit', month: '2-digit' }) : 'Hôm nay'}
+                </span>
+              </div>
+              <small>{data?.settings?.name ?? 'Cưng Tea'}</small>
+            </div>
+          )}
+          {!staff && data && (
+            <div className="admin-mobile-identity">
+              <span>
+                {date(data.today, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}
+              </span>
+              <h1 aria-label={current.label}>
+                {current.id === 'overview' ? `Chào ${data.me.name},` : current.label}
+              </h1>
+            </div>
+          )}
           <div className="header-actions">
             {data?.mode === 'demo' && (
               <button type="button" className="demo-pill" onClick={() => setPopup('account')}>
@@ -614,76 +621,120 @@ function App() {
               type="button"
               className="icon-button notify-button"
               aria-label={`Thông báo${unread ? ` (${unread} chưa đọc)` : ''}`}
-              onClick={() => setPopup('bell')}
+              aria-expanded={popup === 'bell'}
+              aria-controls="notification-panel"
+              onClick={() => setPopup(popup === 'bell' ? undefined : 'bell')}
             >
               <Bell size={18} strokeWidth={1.75} />
               {unread > 0 && <span className="notify-badge">{unread > 9 ? '9+' : unread}</span>}
             </button>
             <button
               type="button"
-              className="avatar header-avatar"
-              aria-label="Tài khoản và vai trò"
-              onClick={() => setPopup('account')}
+              className="avatar header-avatar admin-mobile-account"
+              aria-label={staff ? 'Tài khoản và vai trò' : 'Tài khoản & Ca của tôi'}
+              onClick={() => setPopup(staff ? 'account' : 'profile')}
             >
               {initials(data?.me.name ?? 'Cưng Tea')}
             </button>
+            {!staff && (
+              <button
+                type="button"
+                className="avatar header-avatar admin-desktop-account"
+                aria-label="Tài khoản và vai trò"
+                onClick={() => setPopup('account')}
+              >
+                {initials(data?.me.name ?? 'Cưng Tea')}
+              </button>
+            )}
           </div>
         </header>
         <main className="main" id="main">
-          <div className="page-heading">
-            <div>
-              <h1>{current.label}</h1>
-              <p>{description[current.id]}</p>
-            </div>
-            {data && (
-              <div className="date-chip">
-                <CalendarDays size={16} />{' '}
-                {date(data.today, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}
+          {!staff && (
+            <div className={`page-heading ${current.id === 'today' ? 'today-page-heading' : ''}`}>
+              <div>
+                <h1>{current.label}</h1>
+                <p>{description[current.id]}</p>
               </div>
-            )}
-          </div>
+              {data && (
+                <div className="date-chip">
+                  <CalendarDays size={16} />{' '}
+                  {date(data.today, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}
+                </div>
+              )}
+            </div>
+          )}
           {!props ? (
             <Loading />
           ) : (
             <Suspense fallback={<Loading />}>
-              <div className="view-stage" key={current.id}>
-                {current.id === 'overview' && (
-                  <DashboardPage
-                    data={props.data}
-                    token={active}
-                    go={go}
-                    generate={() => setPopup('generate')}
-                  />
-                )}
-                {current.id === 'employees' && <Employees {...props} />}
-                {current.id === 'shifts' && (
-                  <Shifts
-                    key={active + page}
-                    {...props}
-                    initialTab={
-                      page.endsWith('/payroll')
-                        ? staff
-                          ? 'Thu nhập'
-                          : 'Tiền lương'
-                        : page.endsWith('/requests')
-                          ? 'Yêu cầu điều chỉnh'
-                          : page.endsWith('/mine')
-                            ? staff
-                              ? 'Lịch của tôi'
-                              : 'Ca của tôi'
-                            : undefined
-                    }
-                  />
-                )}
+              <div className="view-stage" key={`${active}:${current.id}`}>
+                <ReviewQueueContext.Provider value={reviewQueue}>
+                  {current.id === 'overview' && (
+                    <DashboardPage {...props} go={go} generate={() => setPopup('generate')} />
+                  )}
+                  {current.id === 'employees' && (
+                    <Employees
+                      key={authorizedPage}
+                      {...props}
+                      workingOnly={authorizedPage.endsWith('/working')}
+                    />
+                  )}
+                  {current.id === 'shifts' && (
+                    <Shifts
+                      key={active + authorizedPage}
+                      {...props}
+                      initialTab={
+                        authorizedPage.endsWith('/payroll')
+                          ? staff
+                            ? 'Thu nhập'
+                            : 'Tiền lương'
+                          : authorizedPage.endsWith('/requests')
+                            ? 'Yêu cầu'
+                            : authorizedPage.endsWith('/attendance')
+                              ? 'Chấm công'
+                              : authorizedPage.endsWith('/register')
+                                ? staff
+                                  ? 'Đăng ký ca'
+                                  : undefined
+                                : authorizedPage.endsWith('/mine')
+                                  ? staff
+                                    ? 'Lịch làm'
+                                    : 'Ca của tôi'
+                                  : undefined
+                      }
+                    />
+                  )}
+                </ReviewQueueContext.Provider>
                 {current.id === 'work' && (
                   <Work
-                    key={page}
+                    key={authorizedPage}
                     {...props}
-                    initialTab={page.endsWith('/stock') ? 'Báo cáo nguyên liệu' : undefined}
+                    initialTab={authorizedPage.endsWith('/stock') ? 'Báo cáo nguyên liệu' : undefined}
                   />
                 )}
                 {current.id === 'more' && (
-                  <More {...props} identity={config.data?.identity} onLogout={logout} />
+                  <More
+                    key={active + authorizedPage}
+                    {...props}
+                    identity={config.data?.identity}
+                    onLogout={logout}
+                    go={go}
+                    initialTab={
+                      authorizedPage.endsWith('/account')
+                        ? 'Tài khoản'
+                        : authorizedPage.endsWith('/reports')
+                          ? 'Báo cáo'
+                          : authorizedPage.endsWith('/notifications')
+                            ? 'Thông báo'
+                            : authorizedPage.endsWith('/settings')
+                              ? 'Cấu hình'
+                              : authorizedPage.endsWith('/data')
+                                ? 'Dữ liệu'
+                                : authorizedPage.endsWith('/security')
+                                  ? 'Bảo mật'
+                                  : undefined
+                    }
+                  />
                 )}
                 {current.id === 'today' && <Today {...props} />}
                 {current.id === 'history' && <History {...props} />}
@@ -713,9 +764,11 @@ function App() {
           const count = navBadges[id] ?? 0
           return (
             <a href={`#${id}`} aria-current={current.id === id ? 'page' : undefined} key={id}>
-              <Icon size={20} strokeWidth={1.75} />
+              <span className="nav-icon">
+                <Icon size={20} strokeWidth={1.75} />
+              </span>
               {count > 0 && <span className="nav-badge">{count > 99 ? '99+' : count}</span>}
-              <span>{label}</span>
+              <span>{!staff && id === 'shifts' ? 'Lịch & ca' : label}</span>
             </a>
           )
         })}
@@ -740,7 +793,7 @@ function App() {
                 <Button
                   variant={active === a.token ? 'primary' : 'secondary'}
                   key={a.token}
-                  onClick={() => login(a.token)}
+                  onClick={() => login(a.token, undefined, true)}
                 >
                   {a.name}
                   {active === a.token ? <Check size={17} /> : <ArrowRight size={17} />}
@@ -753,44 +806,107 @@ function App() {
           </Button>
         </Dialog>
       )}
-      {popup === 'bell' && data && (
-        <Dialog title="Thông báo" onClose={() => setPopup(undefined)}>
-          {unread > 0 && (
-            <Button variant="secondary" onClick={() => void save('notifications/all', {}, 'PATCH')}>
-              Đánh dấu tất cả đã đọc
+      {popup === 'profile' && data && (
+        <Dialog
+          title={data.me.role === 'OWNER' ? 'Tài khoản' : 'Tài khoản & Ca của tôi'}
+          onClose={() => setPopup(undefined)}
+        >
+          <div className="profile-head">
+            <span className="avatar">{initials(data.me.name)}</span>
+            <div>
+              <strong>{data.me.name}</strong>
+              <small>{roleLabels[data.me.role] ?? data.me.role}</small>
+            </div>
+          </div>
+          <div className="stack">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setPopup(undefined)
+                go('more/account')
+              }}
+            >
+              Cài đặt tài khoản
             </Button>
-          )}
-          <div className="list notification-list">
-            {data.notifications.length ? (
-              data.notifications.map((n) => (
-                <button
-                  type="button"
-                  className={`notification ${!n.read ? 'unread' : ''}`}
-                  key={n.id}
-                  onClick={() => {
-                    if (!n.read) void save(`notifications/${n.id}`, {}, 'PATCH')
-                    go(
-                      staff && n.page === 'work'
-                        ? 'today'
-                        : !staff && n.page === 'today'
-                          ? 'shifts/mine'
-                          : n.page,
-                    )
-                    setPopup(undefined)
-                  }}
-                >
-                  <strong>{n.title}</strong>
-                  <span>{n.body}</span>
-                  <small>
-                    {date(n.createdAt)} · {time(n.createdAt)}
-                  </small>
-                </button>
-              ))
-            ) : (
-              <Empty>Chưa có thông báo.</Empty>
+            {data.me.role !== 'OWNER' && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setPopup(undefined)
+                  go('shifts/mine')
+                }}
+              >
+                Ca của tôi
+              </Button>
+            )}
+            {data.mode === 'demo' && (
+              <Button variant="ghost" onClick={() => setPopup('account')}>
+                Đổi vai trò demo
+              </Button>
             )}
           </div>
         </Dialog>
+      )}
+      {popup === 'bell' && data && (
+        <div className="notification-overlay">
+          <button
+            type="button"
+            className="notification-backdrop"
+            aria-label="Đóng bảng thông báo"
+            onClick={() => setPopup(undefined)}
+          />
+          <section
+            id="notification-panel"
+            className="notification-panel"
+            role="dialog"
+            aria-label="Thông báo"
+          >
+            <div className="notification-header">
+              <div>
+                <h2>Thông báo</h2>
+                <p>{unread ? `${unread} thông báo chưa đọc` : 'Bạn đã xem hết thông báo'}</p>
+              </div>
+              {!staff && data.settings && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Cài đặt thông báo"
+                  onClick={() => {
+                    go('more/notifications')
+                    setPopup(undefined)
+                  }}
+                >
+                  <Settings2 size={18} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="notification-close"
+                aria-label="Đóng thông báo"
+                onClick={() => setPopup(undefined)}
+              >
+                ×
+              </button>
+            </div>
+            {unread > 0 && (
+              <Button variant="secondary" onClick={() => void save('notifications/all', {}, 'PATCH')}>
+                Đánh dấu tất cả đã đọc
+              </Button>
+            )}
+            <ReviewQueueContext.Provider value={reviewQueue}>
+              <NotificationItems
+                data={data}
+                save={save}
+                open={(notification) => {
+                  if (!notification.read && !reviewQueue.contains(`notification-${notification.id}`))
+                    void save(`notifications/${notification.id}`, {}, 'PATCH')
+                  go(resolveNotificationRoute(data, notification))
+                  setPopup(undefined)
+                }}
+              />
+            </ReviewQueueContext.Provider>
+          </section>
+        </div>
       )}
       {toastView}
     </div>

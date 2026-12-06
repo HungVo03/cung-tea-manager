@@ -1,0 +1,20 @@
+import { expect, test } from '@playwright/test'
+
+test('chuông mở danh sách và dẫn tới báo cáo nguyên liệu trên điện thoại', async ({ page, request }) => {
+  await request.post('/api/v1/demo-reset', { headers: { Authorization: 'Bearer demo-owner' }, data: {} })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-owner'))
+  await page.goto('/#overview')
+  await page.getByRole('button', { name: /^Thông báo/ }).click()
+  const panel = page.getByRole('dialog', { name: 'Thông báo' })
+  await expect(panel).toBeVisible()
+  await panel.getByRole('button', { name: /Nguyên liệu cần bổ sung/ }).click()
+  await expect(page).toHaveURL(/#work\/stock$/)
+  await expect(page.getByRole('heading', { name: 'Báo cáo nguyên liệu', exact: true })).toBeVisible()
+  await expect(panel).toBeHidden()
+  await page.getByRole('button', { name: /^Thông báo/ }).click()
+  await expect(panel.getByRole('button', { name: /Nguyên liệu cần bổ sung/ })).not.toContainText('Chưa đọc')
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
+})

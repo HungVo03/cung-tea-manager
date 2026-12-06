@@ -10,6 +10,11 @@ export function can(data: Workspace, key: Right): boolean {
   if (parent) return enabled(parent) === true && (enabled(key) ?? true)
   return enabled(key) === true
 }
+export function isStaff(data: Workspace): boolean {
+  if (data.me.role === 'EMPLOYEE') return true
+  if (data.me.role === 'OWNER' || data.me.role === 'MANAGER') return false
+  return !data.permissions.some((p) => p.role === data.me.role && !p.key.includes('.') && p.enabled)
+}
 export function staffName(data: Workspace, employeeId: string): string {
   return data.staffNames?.[employeeId] ?? data.employees.find((e) => e.id === employeeId)?.name ?? 'Nhân viên'
 }
