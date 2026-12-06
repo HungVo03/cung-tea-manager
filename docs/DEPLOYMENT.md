@@ -4,7 +4,7 @@
 
 1. Chạy các kiểm thử trong README. Chạy `pnpm preflight` để kiểm tra biến môi trường bắt buộc và tùy chọn (định dạng `SHEETS_ID`, `GOOGLE_CLIENT_EMAIL`, `GOOGLE_PRIVATE_KEY` PEM, cảnh báo khi cấu hình thiếu một phần Web Push), thêm `--bootstrap` nếu sắp chạy bootstrap (`OWNER_UID`, `OWNER_NAME`, `OWNER_EMAIL`), hoặc `pnpm preflight --check-live` để kiểm tra thêm kết nối thực tế tới Google Sheets (15/23 tab), Google Drive (`DRIVE_FOLDER_ID`) và Firebase Identity Toolkit trước khi triển khai. Build tài sản tĩnh bằng `pnpm build`.
 2. Tạo các binding bí mật cho môi trường `production` bằng trang cấu hình Workers hoặc `pnpm exec wrangler secret put TÊN --env production`. Xem tên biến trong .env.example. Firebase web API key là cấu hình client có thể công khai, khóa riêng của service account chỉ nằm tại backend.
-3. Cấu hình route HTTPS của cửa hàng tại Cloudflare. Tên Worker, tài sản tĩnh, SQLite Durable Object migration và cron 15 phút nằm trong wrangler.jsonc. Preview URL và workers.dev đã tắt sẵn.
+3. Môi trường production dùng HTTPS qua `workers.dev` khi cửa hàng chưa có tên miền riêng. Tên Worker, tài sản tĩnh, SQLite Durable Object migration và cron 15 phút nằm trong `wrangler.jsonc`. Preview URL vẫn tắt.
 4. Sau khi được phép triển khai, dùng `pnpm exec wrangler deploy --env production`. Thử đăng nhập từng vai trò và đối soát một ca, một báo cáo, một kỳ lương bằng spreadsheet thử riêng trước khi chuyển dữ liệu thật.
 
 Cloudflare có Durable Objects SQLite ở gói Free. Google Sheets có hạn mức theo phút và khuyến nghị giữ payload nhỏ. Kiểm tra hạn mức và khả năng dùng Drive Shared Drive trên tài khoản cụ thể trước khi bật sao lưu tự động.

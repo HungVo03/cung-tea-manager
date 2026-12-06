@@ -20,7 +20,7 @@
       "vars": { "MODE": "production" },
       "durable_objects": { "bindings": [{ "name": "TEA_STORE", "class_name": "TeaStore" }] },
       "triggers": { "crons": ["*/15 * * * *"] },
-      "workers_dev": false,
+      "workers_dev": true,
       "preview_urls": false
     }
   }

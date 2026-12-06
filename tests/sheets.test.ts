@@ -695,6 +695,7 @@ it('nâng cấp đúng các tiêu đề 15 tab ở bản fda71d5', () => {
     if (!sheet) throw new Error(`Missing ${title}`)
     expect(upgradeHeaders(sheet, headers)).toEqual(sheet.headers)
     expect(sheet.headers.slice(0, headers.length)).toEqual(headers)
+    expect(new Set(sheet.headers).size).toBe(sheet.headers.length)
   }
 })
 

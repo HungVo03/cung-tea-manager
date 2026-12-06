@@ -81,7 +81,6 @@ export const readableSheets: Sheet[] = [
               ...(title === 'ShiftSchedule'
                 ? ['weekdays', 'registrationDays', 'closeBeforeMinutes', 'allowedRoles', 'autoRepeat', 'note']
                 : []),
-              ...(title === 'InventoryReports' ? ['quantityStatus'] : []),
             ],
     }),
   ),
