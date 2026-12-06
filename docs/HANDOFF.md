@@ -1,5 +1,14 @@
 # Bàn giao Cưng Tea Manager
 
+## T42 — Triển khai production trên Cloudflare, 07/12/2026
+
+- Codex. Bản phát hành từ worktree `E:/cungteamanager-t42-release`, nhánh `codex/t42-release`; mã triển khai `32908d0` trên bản tích hợp `bc5970c`. Nhánh chưa push.
+- Production tại https://cung-tea-manager.cung-tea.workers.dev, Worker `cung-tea-manager`, phiên bản `2122e049-45ff-49ea-ac5e-06e257d0e3c9`. Dùng `workers.dev` HTTPS trong lúc cửa hàng chưa có tên miền riêng.
+- Firebase Spark bật Email/Password, khóa đăng ký công khai, đã tạo tài khoản Chủ quán `cungtea`. Chủ quán đặt mật khẩu qua nút **Quên mật khẩu?**. Google Sheets vận hành có 15 tab riêng, được khởi tạo bằng `pnpm bootstrap --apply` với Chủ quán và cấu hình mặc định.
+- Phạm vi sửa thêm trong T42 gồm `apps/api/src/infrastructure/google.ts`, `tests/sheets.test.ts`, `wrangler.jsonc` và `docs/DEPLOYMENT.md`. Sửa cột `quantityStatus` bị lặp. Nâng cấp 9 tab trên bản sao pilot và đối chiếu tiêu đề cả 15 tab cùng bốn dòng dữ liệu đầu mỗi tab.
+- Kiểm chứng đạt build, lint, typecheck, 103 Vitest, 42 Playwright (lượt chạy lại dùng timeout 60 giây sau một bài hết thời gian lúc cache Vite còn trống), dry-run, schema thật và preflight trực tiếp. Smoke production xác minh HTTPS, Firebase đăng nhập, API chưa đăng nhập trả 401, quyền OWNER và dữ liệu Sheets qua workspace. Chromium 390 px vào giao diện quản trị sau đăng nhập.
+- Cron đã đăng ký mỗi 15 phút. Tiếp tục T23 để xác nhận một lần cron chạy thật, kiểm tra tài khoản Quản lý/Nhân viên, FCM trên điện thoại, sao lưu và ảnh qua Drive Shared Drive, GPS/IPv4 tại quán. T24 còn chốt lưu trữ dữ liệu nghiệp vụ.
+
 ## T41 — Màu header bản chính, 07/12/2026
 
 - Codex: đổi header quản trị mobile sang xanh thương hiệu trong `apps/web/src/admin-mobile.css`; checkout `E:/cungteamanager`, nhánh `codex/t28-integrate-agents`, thay đổi chưa commit và chưa push.
