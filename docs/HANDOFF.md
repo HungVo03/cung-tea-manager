@@ -1,5 +1,13 @@
 # Bàn giao Cưng Tea Manager
 
+## T49 — Kiểm tra R2 và gộp production vào main, 07/12/2026
+
+- Phụ trách: Codex. PR #1 đã gộp vào `main`, merge commit `cbbdd3d`; nội dung mã khớp bản production `e362046`, hai lịch sử được giữ bằng merge commit `3e88768`.
+- Production: ảnh PNG thử qua giao diện Chủ quán dùng cùng API `uploads` với checklist; tải xuống đối chiếu hash đạt, ảnh thử đã xóa và không lưu thay đổi cấu hình. Màn nhân viên có hai checklist hiện tại nhưng không yêu cầu ảnh; chưa kiểm tra giao diện minh chứng checklist cụ thể để tránh ghi kết quả vận hành.
+- Cron 17:30 giờ Việt Nam đã tạo `backups/cung-tea-2026-12-07.json` trên bucket R2 production; đọc lại JSON thành công, các bảng chính có mặt, Devices rỗng. Chưa thử phục hồi để tránh ghi đè dữ liệu thật.
+- Theo dõi tiếp: thử giao diện minh chứng khi có checklist thử yêu cầu ảnh và thử phục hồi trên môi trường riêng; theo dõi dung lượng R2. Bảng tiến độ chưa cập nhật được: connector kiểm tra cell trả 404; thông tin ghi tại đây.
+
+
 ## T48 — Ảnh và sao lưu trên Cloudflare R2, 07/12/2026
 
 - Phụ trách: Codex. Nhánh `codex/t48-r2-storage`, dựa trên `antigravity/t47-ui-motion-perf` tại `9d3dc48`; giữ nguyên checkout chính. Phạm vi: Worker, adapter R2, cấu hình Wrangler, nhãn trạng thái nhân viên, kiểm thử và tài liệu triển khai.
