@@ -3088,7 +3088,7 @@ export function Today({ data, save, token, flash }: PageProps) {
                   const f = e.target.files?.[0]
                   if (!f) return
                   setPhotoBusy(true)
-                  void uploadImage(f, token)
+                  void uploadImage(f, token, 'checklist')
                     .then((url) => setEvidenceUrl(url))
                     .catch((err) => flash((err as Error).message, true))
                     .finally(() => setPhotoBusy(false))
@@ -3130,7 +3130,7 @@ export function Today({ data, save, token, flash }: PageProps) {
                   const f = e.target.files?.[0]
                   if (!f) return
                   setPhotoBusy(true)
-                  void uploadImage(f, token)
+                  void uploadImage(f, token, 'checklist')
                     .then((url) => setEvidenceUrl(url))
                     .catch((err) => flash((err as Error).message, true))
                     .finally(() => setPhotoBusy(false))

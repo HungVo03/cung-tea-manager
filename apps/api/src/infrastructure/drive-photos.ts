@@ -51,6 +51,15 @@ export function drivePhotos(config: DrivePhotosConfig) {
     },
     async load(id: string) {
       const fileId = id.slice('drive-'.length)
+      const metadata = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=parents,mimeType,trashed`,
+        { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(12000) },
+      )
+      if (metadata.status === 404) return null
+      if (!metadata.ok) throw new Error('Không thể kiểm tra ảnh trên Google Drive.')
+      const info = (await metadata.json()) as { parents?: string[]; mimeType?: string; trashed?: boolean }
+      if (info.trashed || !info.parents?.includes(config.folderId) || !info.mimeType?.startsWith('image/'))
+        return null
       const response = await fetch(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
         {

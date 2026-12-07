@@ -9,6 +9,7 @@ describe('Google Drive photo storage', () => {
       .fn()
       .mockResolvedValueOnce(Response.json({ access_token: 'access', expires_in: 3600 }))
       .mockResolvedValueOnce(Response.json({ id: 'file123' }))
+      .mockResolvedValueOnce(Response.json({ parents: ['folder'], mimeType: 'image/png', trashed: false }))
       .mockResolvedValueOnce(
         new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/png' } }),
       )
@@ -25,7 +26,25 @@ describe('Google Drive photo storage', () => {
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer access')
     expect(new TextDecoder().decode(init.body as Uint8Array)).toContain('"parents":["folder"]')
     expect(await photos.load(id)).toEqual({ bytes: new Uint8Array([1, 2, 3]), contentType: 'image/png' })
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('does not expose Drive files outside the photo folder', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ access_token: 'access', expires_in: 3600 }))
+      .mockResolvedValueOnce(
+        Response.json({ parents: ['another-folder'], mimeType: 'image/png', trashed: false }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const photos = drivePhotos({
+      clientId: 'id',
+      clientSecret: 'secret',
+      refreshToken: 'refresh',
+      folderId: 'folder',
+    })
+    expect(await photos.load('drive-elsewhere')).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('does not claim success when Google rejects the upload', async () => {

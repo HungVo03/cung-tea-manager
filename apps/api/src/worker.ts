@@ -26,6 +26,7 @@ type Env = Partial<GoogleConfig> & {
   DRIVE_PHOTOS_CLIENT_SECRET?: string
   DRIVE_PHOTOS_REFRESH_TOKEN?: string
   DRIVE_PHOTOS_FOLDER_ID?: string
+  DRIVE_PHOTOS_WRITE_ENABLED?: string
 }
 const jwks = createRemoteJWKSet(
   new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
@@ -161,8 +162,11 @@ export class TeaStore extends DurableObject<Env> {
           return { uid: payload.sub, authTime: payload.auth_time }
         },
         uploads: {
-          save: (filename, contentType, bytes) => {
-            if (photoDrive) return photoDrive.save(filename, contentType, bytes)
+          save: (filename, contentType, bytes, purpose) => {
+            if (purpose === 'checklist' && config.DRIVE_PHOTOS_WRITE_ENABLED === 'true') {
+              if (!photoDrive) throw new Error('Google Drive photo storage not configured')
+              return photoDrive.save(filename, contentType, bytes)
+            }
             if (!config.STORAGE) throw new Error('R2 storage not configured')
             return r2Uploads(config.STORAGE).save(filename, contentType, bytes)
           },

@@ -487,6 +487,7 @@ export const extraInputs = {
   broadcast: z.object({ title: name, body: note }),
   uploads: z.object({
     filename: name,
+    purpose: z.literal('checklist').optional(),
     contentType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
     data: z.string().min(1).max(2_800_000),
   }),

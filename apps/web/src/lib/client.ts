@@ -176,7 +176,7 @@ export async function refreshFirebaseToken(
   if (!data.id_token || !data.refresh_token) throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.')
   return { idToken: data.id_token, refreshToken: data.refresh_token }
 }
-export async function uploadImage(file: File, token: string): Promise<string> {
+export async function uploadImage(file: File, token: string, purpose?: 'checklist'): Promise<string> {
   const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'] as const
   const toBase64 = async (blob: Blob) => {
     const buffer = await blob.arrayBuffer()
@@ -213,7 +213,7 @@ export async function uploadImage(file: File, token: string): Promise<string> {
   }
   const uploaded = await api<{ id: string; url: string }>('uploads', token, {
     method: 'POST',
-    body: { filename: file.name || 'image.jpg', contentType, data },
+    body: { filename: file.name || 'image.jpg', contentType, data, purpose },
   })
   return uploaded.url
 }
