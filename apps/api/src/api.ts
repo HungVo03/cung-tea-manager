@@ -42,7 +42,7 @@ type Options = {
     clear: (id: string) => Promise<boolean>
   }
   uploads?: {
-    save: (filename: string, contentType: string, bytes: Uint8Array) => Promise<string>
+    save: (filename: string, contentType: string, bytes: Uint8Array, purpose?: 'checklist') => Promise<string>
     load: (id: string) => Promise<{ bytes: Uint8Array; contentType: string } | null>
   }
 }
@@ -267,7 +267,7 @@ export function createApi(options: Options) {
       const payload = extraInputs.uploads.parse(body)
       const raw = Uint8Array.from(atob(payload.data), (ch) => ch.charCodeAt(0))
       requireThat(raw.length > 0 && raw.length <= 2 * 1024 * 1024, 'Tệp ảnh vượt quá 2 MB.', 413)
-      const fileId = await uploads.save(payload.filename, payload.contentType, raw)
+      const fileId = await uploads.save(payload.filename, payload.contentType, raw, payload.purpose)
       return c.json({ data: { id: fileId, url: `${prefix}/uploads/${fileId}` } })
     }
     if (resource === 'pending' && !id) {

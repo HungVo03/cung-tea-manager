@@ -4,6 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { createApi } from './api.ts'
 import { vietnamDay } from './domain.ts'
 import { GoogleClient, SheetsStore, type GoogleConfig } from './infrastructure/google.ts'
+import { drivePhotos } from './infrastructure/drive-photos.ts'
 import { backupToR2, r2Uploads } from './infrastructure/r2.ts'
 import { coordinated, type Repository } from './repository.ts'
 import { seed } from './seed.ts'
@@ -21,6 +22,11 @@ type Env = Partial<GoogleConfig> & {
   ASSETS: Fetcher
   TEA_STORE: DurableObjectNamespace
   STORAGE?: R2Bucket
+  DRIVE_PHOTOS_CLIENT_ID?: string
+  DRIVE_PHOTOS_CLIENT_SECRET?: string
+  DRIVE_PHOTOS_REFRESH_TOKEN?: string
+  DRIVE_PHOTOS_FOLDER_ID?: string
+  DRIVE_PHOTOS_WRITE_ENABLED?: string
 }
 const jwks = createRemoteJWKSet(
   new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
@@ -91,6 +97,18 @@ export class TeaStore extends DurableObject<Env> {
         FIREBASE_API_KEY,
       } = config
       this.google = new GoogleClient({ SHEETS_ID, GOOGLE_CLIENT_EMAIL, GOOGLE_PRIVATE_KEY, DRIVE_FOLDER_ID })
+      const photoDrive =
+        config.DRIVE_PHOTOS_CLIENT_ID &&
+        config.DRIVE_PHOTOS_CLIENT_SECRET &&
+        config.DRIVE_PHOTOS_REFRESH_TOKEN &&
+        config.DRIVE_PHOTOS_FOLDER_ID
+          ? drivePhotos({
+              clientId: config.DRIVE_PHOTOS_CLIENT_ID,
+              clientSecret: config.DRIVE_PHOTOS_CLIENT_SECRET,
+              refreshToken: config.DRIVE_PHOTOS_REFRESH_TOKEN,
+              folderId: config.DRIVE_PHOTOS_FOLDER_ID,
+            })
+          : undefined
       const sheets = new SheetsStore(this.google, {
         get: () => state.storage.get('pending'),
         put: (v) => state.storage.put('pending', v),
@@ -144,11 +162,19 @@ export class TeaStore extends DurableObject<Env> {
           return { uid: payload.sub, authTime: payload.auth_time }
         },
         uploads: {
-          save: (filename, contentType, bytes) => {
+          save: (filename, contentType, bytes, purpose) => {
+            if (purpose === 'checklist' && config.DRIVE_PHOTOS_WRITE_ENABLED === 'true') {
+              if (!photoDrive) throw new Error('Google Drive photo storage not configured')
+              return photoDrive.save(filename, contentType, bytes)
+            }
             if (!config.STORAGE) throw new Error('R2 storage not configured')
             return r2Uploads(config.STORAGE).save(filename, contentType, bytes)
           },
           load: (fileId) => {
+            if (fileId.startsWith('drive-')) {
+              if (!photoDrive) throw new Error('Google Drive photo storage not configured')
+              return photoDrive.load(fileId)
+            }
             if (fileId.startsWith('r2-')) {
               if (!config.STORAGE) throw new Error('R2 storage not configured')
               return r2Uploads(config.STORAGE).load(fileId)

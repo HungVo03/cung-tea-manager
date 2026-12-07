@@ -1,5 +1,10 @@
 # Bàn giao Cưng Tea Manager
 
+## T50 — Ảnh checklist trên Google Drive, 07/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager-t50`, nhánh `codex/t50-drive-photos`, đang triển khai; không thay đổi checkout chính. Ảnh checklist mới được định tuyến tới Drive khi bật cấu hình; ảnh khác và sao lưu vẫn dùng R2, ảnh R2 cũ vẫn đọc được. Có thể tắt ghi Drive mà vẫn giữ khả năng đọc ảnh Drive.
+- Đã tạo OAuth Personal mode chỉ cho tài khoản chủ Drive, cấp `drive.file` cho thư mục ảnh đã chọn; không bị giới hạn token Testing 7 ngày. Không ghi credentials vào git. Đã tải và đọc lại hai ảnh thử trên Drive thật, xác nhận thư mục và dữ liệu.
+- Kiểm thử adapter chặn đọc tệp ngoài thư mục. Cần hoàn tất kiểm tra build, triển khai, xác minh upload checklist qua production và cập nhật trạng thái cuối. Bảng theo dõi trước đó trả 404 khi kiểm tra ô, chưa cập nhật.
 ## T49 — Kiểm tra R2 và gộp production vào main, 07/12/2026
 
 - Phụ trách: Codex. PR #1 đã gộp vào `main`, merge commit `cbbdd3d`; nội dung mã khớp bản production `e362046`, hai lịch sử được giữ bằng merge commit `3e88768`.
@@ -7,14 +12,12 @@
 - Cron 17:30 giờ Việt Nam đã tạo `backups/cung-tea-2026-12-07.json` trên bucket R2 production; đọc lại JSON thành công, các bảng chính có mặt, Devices rỗng. Chưa thử phục hồi để tránh ghi đè dữ liệu thật.
 - Theo dõi tiếp: thử giao diện minh chứng khi có checklist thử yêu cầu ảnh và thử phục hồi trên môi trường riêng; theo dõi dung lượng R2. Bảng tiến độ chưa cập nhật được: connector kiểm tra cell trả 404; thông tin ghi tại đây.
 
-
 ## T48 — Ảnh và sao lưu trên Cloudflare R2, 07/12/2026
 
 - Phụ trách: Codex. Nhánh `codex/t48-r2-storage`, dựa trên `antigravity/t47-ui-motion-perf` tại `9d3dc48`; giữ nguyên checkout chính. Phạm vi: Worker, adapter R2, cấu hình Wrangler, nhãn trạng thái nhân viên, kiểm thử và tài liệu triển khai.
 - Bucket production riêng `cung-tea-manager-production`: ảnh mới lưu R2, ảnh Drive cũ tiếp tục đọc từ Drive; sao lưu JSON theo ngày Việt Nam không chứa token thiết bị. Các bản sao không tự xóa; theo dõi dung lượng và chi phí. Sửa nhãn PENDING thành Chờ duyệt.
 - Đã deploy production Worker version `a9f6bc02-8523-4e74-bfca-3de84dfdb253`, commit `189177e` đã push. API cấu hình HTTP 200; R2 ghi/đọc/xóa tệp thử từ xa đạt. Vitest 119/119, Playwright 53/53, lint, typecheck, build và Wrangler dry-run đạt. Chưa xác minh tải ảnh checklist qua tài khoản thật và bản sao từ cron thực; cron chạy mỗi 15 phút. Bảng theo dõi đọc được nhưng kiểm tra ô qua connector trả 404, chưa cập nhật bảng.
 - `main` và nhánh production không có lịch sử chung, không thể mở PR thông thường. Không ép ghép lịch sử; cần xử lý riêng trước khi đồng bộ `main`. Bước tiếp: kiểm tra bản sao `backups/` sau cron, xác minh tải ảnh và phục hồi trên môi trường thử, rồi cập nhật bảng theo dõi.
-
 
 ## T47 — Nâng cấp giao diện crafting-ui, thông báo #074, tối ưu hiệu suất mobile, phân quyền thông báo và triển khai production, 07/12/2026
 
