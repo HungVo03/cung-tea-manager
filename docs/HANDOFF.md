@@ -6,7 +6,7 @@
 - Gộp T44 và T45 với phần Antigravity bàn giao ở T42 về GPS và lọc Wi-Fi theo IPv4/IPv6/CIDR. Giữ địa chỉ HTTPS và schema Google Sheets production đang dùng. Phạm vi gồm API, `packages/contracts`, các màn Đăng nhập, Nhân viên, Thêm, Cấu hình, Hôm nay và kiểm thử liên quan.
 - Cấp vai trò tùy chỉnh `TeaEmployeeProvisioning` cho tài khoản dịch vụ Worker với đúng hai quyền `firebaseauth.users.create` và `firebaseauth.users.get`.
 - Đạt lint, typecheck, build, 111 Vitest và 48/48 Playwright trong lần chạy lại toàn bộ. Đã cập nhật mock bài khôi phục phiên sang API đăng nhập bằng email.
-- Production đã xác minh giao diện đăng ký, từ chối yêu cầu thiếu dữ liệu, từ chối truy cập chưa đăng nhập, cấu hình Web Push và service worker. Đang chờ phối hợp với người dùng để tạo một đăng ký thử, xác nhận push khi app đóng và duyệt trên điện thoại thật.
+- Production đã tạo đúng một tài khoản thử bằng email (HTTP 202). Firebase và Sheets đã lưu hồ sơ `PENDING`, đăng nhập trước duyệt trả `ACCOUNT_PENDING` (403). Người dùng xác nhận điện thoại nhận thông báo nghiệp vụ khi app đã đóng. Người dùng báo đã bấm duyệt, nhưng Google Sheets và API đăng nhập vẫn trả trạng thái chờ. Đang xác minh thao tác duyệt và phản hồi hiển thị trên điện thoại.
 
 ## T45 — Cấp tài khoản và duyệt tự đăng ký, 07/12/2026
 
