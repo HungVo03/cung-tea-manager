@@ -2,11 +2,11 @@
 
 ## T45 — Cấp tài khoản và duyệt tự đăng ký, 07/12/2026
 
-- Codex phụ trách. Worktree `E:/cungteamanager-t45`, nhánh `codex/t45-account-approval` dựa trên T44. Commit tính năng `fd3ab2f`, chưa push và chưa triển khai.
+- Codex phụ trách. Worktree `E:/cungteamanager-t45`, nhánh `codex/t45-account-approval` dựa trên T44. Commit tính năng `fd3ab2f`, hiệu chỉnh đăng nhập bằng email `015f408`, chưa push và chưa triển khai.
 - Phạm vi: hợp đồng tài khoản, API, Firebase Auth, lưu Google Sheets, form đăng nhập và đăng ký, danh sách Nhân viên, thông báo đẩy và kiểm thử.
-- Quản lý có quyền tạo hồ sơ cấp tên đăng nhập và mật khẩu ban đầu trực tiếp. Tự đăng ký luôn tạo hồ sơ Nhân viên chờ duyệt. Chủ quán và quản lý có quyền sửa và khóa nhận thông báo dẫn tới Nhân viên. Người tự đăng ký chỉ vào ứng dụng sau duyệt. Email dùng khôi phục mật khẩu với tài khoản mới. Tài khoản cũ giữ cách đăng nhập bằng email.
+- Quản lý có quyền tạo hồ sơ cấp tài khoản bằng email và mật khẩu ban đầu trực tiếp. Tự đăng ký luôn tạo hồ sơ Nhân viên chờ duyệt. Chủ quán và quản lý có quyền sửa và khóa nhận thông báo dẫn tới Nhân viên. Người tự đăng ký chỉ vào ứng dụng sau duyệt. Email là tên đăng nhập và địa chỉ khôi phục mật khẩu cho cả tài khoản mới lẫn tài khoản cũ.
 - Kiểm chứng: 110 Vitest, 7 Playwright liên quan, lint, typecheck, build và Wrangler dry-run đạt. Firebase và phản hồi thông báo trong kiểm thử dùng mô phỏng.
-- Tiếp theo: theo `docs/DEPLOYMENT.md`, thử nâng cấp tab Employees trên bản sao, cấp quyền Firebase cho Worker, rồi phối hợp thêm cột username và phát hành. Kiểm tra tài khoản Firebase thử và thông báo trên điện thoại thật.
+- Tiếp theo: theo `docs/DEPLOYMENT.md`, cấp quyền Firebase cho Worker rồi phát hành. Bản hiệu chỉnh dùng cột email hiện có trong tab Employees. Kiểm tra tài khoản Firebase thử và thông báo trên điện thoại thật.
 
 ## T44 — Menu Thêm, hồ sơ nhân viên và form bật lên, 07/12/2026
 
