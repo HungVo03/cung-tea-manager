@@ -1,5 +1,16 @@
 # Bàn giao Cưng Tea Manager
 
+## T47 — Nâng cấp giao diện crafting-ui, thông báo #074, tối ưu hiệu suất mobile, phân quyền thông báo và triển khai production, 07/12/2026
+
+- Antigravity phụ trách. Worktree `E:/cungteamanager-t47`, nhánh `antigravity/t47-ui-motion-perf` dựa trên `codex/t46-production` (`65a4c92`), commit tính năng `2d1380f`, đã push lên `origin/antigravity/t47-ui-motion-perf` (không push trực tiếp vào `main`).
+- Worker production `cung-tea-manager` tại https://cung-tea-manager.cung-tea.workers.dev đang chạy phiên bản `43772b2a-098b-4230-b169-a571f51f9e5d` (cron `*/15 * * * *`). Bản T46 trước đó để khôi phục là `72b239bd-f0ad-41dd-8ff1-a6ea624d18e3`.
+- Phạm vi:
+  - Giao diện & chuyển động (`apps/web/src/style.css`, `admin-mobile.css`, `components/lucian.tsx`, `components/lucian-074.css`, `components/ui.tsx`, `main.tsx`): nâng cấp hoạt ảnh GPU, chuông và bảng thông báo #074 (lọc tab, đánh dấu tất cả đã đọc, hoàn trả focus), sửa các lỗi chồng ô nhập/nút trên mobile & desktop, giữ nguyên đầy đủ tính năng T42–T46.
+  - Tối ưu mobile & kích thước gói (`apps/web/index.html`, `manifest.webmanifest`, `login-hero.webp`, `features/dashboard.tsx`, `dashboard-hours-chart.tsx`, `profile.tsx`, `admin.tsx`, `operations.tsx`, `login.tsx`): màn hình khởi động `.app-splash`, ảnh WebP `login-hero.webp`, tách lazy biểu đồ Recharts và `profile.tsx`, thanh tiến độ `scaleX`, loại bỏ mã/CSS thừa.
+  - Phân quyền thông báo & thông báo đăng ký ca (`apps/api/src/services.ts`, `views.ts`, `worker.ts`, `apps/web/src/main.tsx`, `tests/notifications.test.ts`): thêm thông báo «Nhân viên đăng ký ca» / «Nhân viên vào danh sách chờ» gửi tới Chủ quán và tài khoản có quyền `shifts` khi nhân viên tự đăng ký ca; thêm lớp kiểm tra quyền `canReceiveNotification` dùng chung cho cả `workspace` và `worker` push để lọc thông báo vượt quyền (tài khoản chờ duyệt chỉ gửi/hiển thị cho quyền `employees.edit` + `employees.lock`, báo cáo nguyên liệu chỉ gửi/hiển thị cho quyền `work`, không tự báo lại cho người thao tác); lọc `allowedRoles` khi cron gửi «Đã mở đăng ký ca»; tắt thiết bị push khi đăng xuất để tránh rò rỉ thông báo khi đổi tài khoản trên cùng thiết bị.
+- Kiểm chứng: `pnpm lint` (100 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm test` (117/117 Vitest trên 12 tệp), `pnpm build`, Playwright (`tests/admin-mobile-v3.spec.ts`, `forms.spec.ts`, `work-navigation.spec.ts`, `notification-panel.spec.ts`, `account-approval.spec.ts` đạt 12/12 với `--workers=1`, cùng 50/53 ở lượt chạy song song trước đó — tổng 53/53 bài đã xác nhận), `wrangler deploy --env production --dry-run` và smoke production (`/` HTTP 200 có `app-splash` & `index-BT1Od3Gw.js`, `/login-hero.webp` HTTP 200, `/api/v1/config` HTTP 200 `mode: production`, `/api/v1/workspace` HTTP 401).
+- Lưu ý bàn giao: plugin `gsheets` chưa đăng nhập nên chưa tự động cập nhật bảng theo dõi Google Sheets; cần mở PR từ `antigravity/t47-ui-motion-perf` vào `main` nếu muốn gộp nhánh.
+
 ## T46 — Triển khai tài khoản và cập nhật chấm công, 07/12/2026
 
 - Codex, `codex/t46-production`, mã triển khai `706df1a`, chưa push. Worker production chạy 100% phiên bản `72b239bd-f0ad-41dd-8ff1-a6ea624d18e3`. Bản trước để khôi phục là `102bfd72-c113-4b98-aa50-67c40b66272f`.
