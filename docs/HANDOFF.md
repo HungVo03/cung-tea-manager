@@ -1,5 +1,13 @@
 # Bàn giao Cưng Tea Manager
 
+## T44 — Menu Thêm, hồ sơ nhân viên và form bật lên, 07/12/2026
+
+- Codex phụ trách. Worktree `E:/cungteamanager-t44`, nhánh `codex/t44-forms`, commit tính năng `bea1a72`, chưa push và chưa triển khai. Demo dữ liệu hư cấu ở cổng 3044.
+- Phạm vi: `apps/web/src/features/{admin,operations}.tsx`, `components/ui.tsx`, `style.css`, API nhân viên, adapter Google/Firebase và kiểm thử. Menu Thêm có nút bật thông báo ngay trên thiết bị. Form tạo chỉ có họ tên, email và chức vụ mặc định Nhân viên; các thông tin bổ sung nằm trong form sửa. Hộp thoại dùng chung bố cục trên mobile và desktop.
+- Worker tạo tài khoản Firebase theo email của hồ sơ đang hoạt động. Nhân viên chọn **Quên mật khẩu?** để đặt mật khẩu lần đầu. UID hiện có được giữ khi cập nhật. Nếu Firebase đã có tài khoản cùng email nhưng chưa liên kết từ luồng này, liên hệ quản trị viên để đối soát.
+- Kiểm chứng: 109 Vitest, 10 Playwright liên quan, lượt chạy cuối 2/2 Playwright cho menu và form có thêm xác nhận payload, lint, typecheck, build và Wrangler dry-run đạt. Đã xem ảnh Chromium 375 px và 1280 px. Luồng Firebase tạo tài khoản dùng phản hồi giả lập; chưa kiểm thử production hoặc nhận tin khi đóng ứng dụng trên điện thoại thật.
+- Tiếp theo: trước khi triển khai bản này, cấp cho tài khoản dịch vụ Worker quyền `firebaseauth.users.create` và `firebaseauth.users.get`; thử tạo tài khoản mẫu ở môi trường thử và xác minh đặt mật khẩu, đăng nhập, kích hoạt và nhận thông báo trên điện thoại thật.
+
 ## T43 — Thông báo đẩy trên điện thoại, 07/12/2026
 
 - Codex phụ trách. Worktree `E:/cungteamanager-t43`, nhánh `codex/t43-mobile-push` dựa trên T42 `b142db5`. Commit tính năng `caf6d01`, đã deploy và chưa push.
