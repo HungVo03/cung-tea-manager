@@ -1,0 +1,141 @@
+/* Lucian UX/UI Prompt #462 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#462 */
+.u462 {
+  position: relative;
+  width: 340px;
+  height: 300px;
+  display: grid;
+  place-items: center;
+}
+.u462-tr {
+  --u462-w: 280px;
+  position: relative;
+  width: var(--u462-w);
+  height: 60px;
+  border-radius: 30px;
+  background: var(--ux-surface-2);
+  box-shadow:
+    inset 0 1px 3px var(--ux-shadow),
+    inset 0 0 0 1px var(--ux-line);
+  transition:
+    width 0.62s cubic-bezier(0.34, 1.32, 0.5, 1),
+    background-color 0.35s var(--ux-ease),
+    box-shadow 0.35s var(--ux-ease);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.u462-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: calc(var(--u462-x, 0px) + 60px);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--ux-accent) 16%, transparent);
+  opacity: var(--u462-fo, 1);
+  pointer-events: none;
+}
+.u462-lb {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding-left: 52px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.u462-sh {
+  color: var(--ux-ink-3);
+  background:
+    linear-gradient(100deg, var(--ux-ink-3) 42%, var(--ux-ink) 50%, var(--ux-ink-3) 58%) 0 0 / 300% 100%
+    no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: u462-sh 2.6s linear infinite;
+  opacity: calc(1 - var(--u462-p, 0) * 1.7);
+  transform: translateX(calc(var(--u462-p, 0) * 18px));
+  transition: opacity 0.3s var(--ux-ease);
+}
+@keyframes u462-sh {
+  0% {
+    background-position: 100% 0;
+  }
+  70%,
+  100% {
+    background-position: 0 0;
+  }
+}
+.u462-th {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--ux-accent);
+  color: var(--ux-accent-ink);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.25) inset,
+    0 8px 16px -8px var(--ux-accent),
+    0 2px 4px -1px var(--ux-shadow);
+  transform-origin: 0 50%;
+  transform: translateX(var(--u462-x, 0px)) scale(var(--u462-qx, 1), var(--u462-qy, 1));
+  cursor: grab;
+  touch-action: none;
+  transition:
+    background-color 0.35s var(--ux-ease),
+    color 0.35s var(--ux-ease),
+    box-shadow 0.35s var(--ux-ease);
+}
+.u462-th:active {
+  cursor: grabbing;
+}
+.u462 .u462-th:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 3px;
+}
+.u462-th svg {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition:
+    opacity 0.2s var(--ux-ease),
+    transform 0.45s var(--ux-spring);
+}
+.u462-ar {
+  animation: u462-nd 2.6s var(--ux-ease) infinite;
+}
+.u462-ar path + path {
+  opacity: 0.45;
+}
+@keyframes u462-nd {
+  0%,
+  55%,
+  100% {
+    transform: translateX(0);
+  }
+  70% {
+    transform: translateX(3px);
+  }
+}
+.u462.is-run .u462-th {
+  transition: none;
+}
+.u462.is-back .u462-th {
+  transition:
+    transform 0.62s cubic-bezier(0.34, 1.32, 0.5, 1),
+    background-color 0.35s var(--ux-ease),
+    color 0.35s var(--ux-ease),
+    box-shadow 0.35s var(--ux-ease);
+}

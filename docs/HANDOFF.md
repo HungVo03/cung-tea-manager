@@ -1,0 +1,305 @@
+# Bàn giao Cưng Tea Manager
+
+## T48 — Ảnh và sao lưu trên Cloudflare R2, 07/12/2026
+
+- Phụ trách: Codex. Nhánh `codex/t48-r2-storage`, dựa trên `antigravity/t47-ui-motion-perf` tại `9d3dc48`; giữ nguyên checkout chính. Phạm vi: Worker, adapter R2, cấu hình Wrangler, nhãn trạng thái nhân viên, kiểm thử và tài liệu triển khai.
+- Bucket production riêng `cung-tea-manager-production`: ảnh mới lưu R2, ảnh Drive cũ tiếp tục đọc từ Drive; sao lưu JSON theo ngày Việt Nam không chứa token thiết bị. Các bản sao không tự xóa; theo dõi dung lượng và chi phí. Sửa nhãn PENDING thành Chờ duyệt.
+- Đã deploy production Worker version `a9f6bc02-8523-4e74-bfca-3de84dfdb253`, commit `189177e` đã push. API cấu hình HTTP 200; R2 ghi/đọc/xóa tệp thử từ xa đạt. Vitest 119/119, Playwright 53/53, lint, typecheck, build và Wrangler dry-run đạt. Chưa xác minh tải ảnh checklist qua tài khoản thật và bản sao từ cron thực; cron chạy mỗi 15 phút. Bảng theo dõi đọc được nhưng kiểm tra ô qua connector trả 404, chưa cập nhật bảng.
+- `main` và nhánh production không có lịch sử chung, không thể mở PR thông thường. Không ép ghép lịch sử; cần xử lý riêng trước khi đồng bộ `main`. Bước tiếp: kiểm tra bản sao `backups/` sau cron, xác minh tải ảnh và phục hồi trên môi trường thử, rồi cập nhật bảng theo dõi.
+
+
+## T47 — Nâng cấp giao diện crafting-ui, thông báo #074, tối ưu hiệu suất mobile, phân quyền thông báo và triển khai production, 07/12/2026
+
+- Antigravity phụ trách. Worktree `E:/cungteamanager-t47`, nhánh `antigravity/t47-ui-motion-perf` dựa trên `codex/t46-production` (`65a4c92`), commit tính năng `2d1380f`, đã push lên `origin/antigravity/t47-ui-motion-perf` (không push trực tiếp vào `main`).
+- Worker production `cung-tea-manager` tại https://cung-tea-manager.cung-tea.workers.dev đang chạy phiên bản `43772b2a-098b-4230-b169-a571f51f9e5d` (cron `*/15 * * * *`). Bản T46 trước đó để khôi phục là `72b239bd-f0ad-41dd-8ff1-a6ea624d18e3`.
+- Phạm vi:
+  - Giao diện & chuyển động (`apps/web/src/style.css`, `admin-mobile.css`, `components/lucian.tsx`, `components/lucian-074.css`, `components/ui.tsx`, `main.tsx`): nâng cấp hoạt ảnh GPU, chuông và bảng thông báo #074 (lọc tab, đánh dấu tất cả đã đọc, hoàn trả focus), sửa các lỗi chồng ô nhập/nút trên mobile & desktop, giữ nguyên đầy đủ tính năng T42–T46.
+  - Tối ưu mobile & kích thước gói (`apps/web/index.html`, `manifest.webmanifest`, `login-hero.webp`, `features/dashboard.tsx`, `dashboard-hours-chart.tsx`, `profile.tsx`, `admin.tsx`, `operations.tsx`, `login.tsx`): màn hình khởi động `.app-splash`, ảnh WebP `login-hero.webp`, tách lazy biểu đồ Recharts và `profile.tsx`, thanh tiến độ `scaleX`, loại bỏ mã/CSS thừa.
+  - Phân quyền thông báo & thông báo đăng ký ca (`apps/api/src/services.ts`, `views.ts`, `worker.ts`, `apps/web/src/main.tsx`, `tests/notifications.test.ts`): thêm thông báo «Nhân viên đăng ký ca» / «Nhân viên vào danh sách chờ» gửi tới Chủ quán và tài khoản có quyền `shifts` khi nhân viên tự đăng ký ca; thêm lớp kiểm tra quyền `canReceiveNotification` dùng chung cho cả `workspace` và `worker` push để lọc thông báo vượt quyền (tài khoản chờ duyệt chỉ gửi/hiển thị cho quyền `employees.edit` + `employees.lock`, báo cáo nguyên liệu chỉ gửi/hiển thị cho quyền `work`, không tự báo lại cho người thao tác); lọc `allowedRoles` khi cron gửi «Đã mở đăng ký ca»; tắt thiết bị push khi đăng xuất để tránh rò rỉ thông báo khi đổi tài khoản trên cùng thiết bị.
+- Kiểm chứng: `pnpm lint` (100 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm test` (117/117 Vitest trên 12 tệp), `pnpm build`, Playwright (`tests/admin-mobile-v3.spec.ts`, `forms.spec.ts`, `work-navigation.spec.ts`, `notification-panel.spec.ts`, `account-approval.spec.ts` đạt 12/12 với `--workers=1`, cùng 50/53 ở lượt chạy song song trước đó — tổng 53/53 bài đã xác nhận), `wrangler deploy --env production --dry-run` và smoke production (`/` HTTP 200 có `app-splash` & `index-BT1Od3Gw.js`, `/login-hero.webp` HTTP 200, `/api/v1/config` HTTP 200 `mode: production`, `/api/v1/workspace` HTTP 401).
+- Lưu ý bàn giao: plugin `gsheets` chưa đăng nhập nên chưa tự động cập nhật bảng theo dõi Google Sheets; cần mở PR từ `antigravity/t47-ui-motion-perf` vào `main` nếu muốn gộp nhánh.
+
+## T46 — Triển khai tài khoản và cập nhật chấm công, 07/12/2026
+
+- Codex, `codex/t46-production`, mã triển khai `706df1a`, chưa push. Worker production chạy 100% phiên bản `72b239bd-f0ad-41dd-8ff1-a6ea624d18e3`. Bản trước để khôi phục là `102bfd72-c113-4b98-aa50-67c40b66272f`.
+- Gộp T44 và T45 với phần Antigravity bàn giao ở T42 về GPS và lọc Wi-Fi theo IPv4/IPv6/CIDR. Giữ địa chỉ HTTPS và schema Google Sheets production đang dùng. Phạm vi gồm API, `packages/contracts`, các màn Đăng nhập, Nhân viên, Thêm, Cấu hình, Hôm nay và kiểm thử liên quan.
+- Cấp vai trò tùy chỉnh `TeaEmployeeProvisioning` cho tài khoản dịch vụ Worker với đúng hai quyền `firebaseauth.users.create` và `firebaseauth.users.get`.
+- Đạt lint, typecheck, build, 111 Vitest và 48/48 Playwright trong lần chạy lại toàn bộ. Đã cập nhật mock bài khôi phục phiên sang API đăng nhập bằng email.
+- Production đã tạo đúng một tài khoản thử bằng email (HTTP 202). Firebase và Sheets đã lưu hồ sơ `PENDING`, đăng nhập trước duyệt trả `ACCOUNT_PENDING` (403). Người dùng xác nhận điện thoại nhận thông báo nghiệp vụ khi app đã đóng. Người dùng báo đã bấm duyệt, nhưng Google Sheets và API đăng nhập vẫn trả trạng thái chờ. Đang xác minh thao tác duyệt và phản hồi hiển thị trên điện thoại.
+
+## T45 — Cấp tài khoản và duyệt tự đăng ký, 07/12/2026
+
+- Codex phụ trách. Worktree `E:/cungteamanager-t45`, nhánh `codex/t45-account-approval` dựa trên T44. Commit tính năng `fd3ab2f`, hiệu chỉnh đăng nhập bằng email `015f408`, chưa push và chưa triển khai.
+- Phạm vi: hợp đồng tài khoản, API, Firebase Auth, lưu Google Sheets, form đăng nhập và đăng ký, danh sách Nhân viên, thông báo đẩy và kiểm thử.
+- Quản lý có quyền tạo hồ sơ cấp tài khoản bằng email và mật khẩu ban đầu trực tiếp. Tự đăng ký luôn tạo hồ sơ Nhân viên chờ duyệt. Chủ quán và quản lý có quyền sửa và khóa nhận thông báo dẫn tới Nhân viên. Người tự đăng ký chỉ vào ứng dụng sau duyệt. Email là tên đăng nhập và địa chỉ khôi phục mật khẩu cho cả tài khoản mới lẫn tài khoản cũ.
+- Kiểm chứng: 110 Vitest, 7 Playwright liên quan, lint, typecheck, build và Wrangler dry-run đạt. Firebase và phản hồi thông báo trong kiểm thử dùng mô phỏng.
+- Tiếp theo: theo `docs/DEPLOYMENT.md`, cấp quyền Firebase cho Worker rồi phát hành. Bản hiệu chỉnh dùng cột email hiện có trong tab Employees. Kiểm tra tài khoản Firebase thử và thông báo trên điện thoại thật.
+
+## T44 — Menu Thêm, hồ sơ nhân viên và form bật lên, 07/12/2026
+
+- Codex phụ trách. Worktree `E:/cungteamanager-t44`, nhánh `codex/t44-forms`, commit tính năng `bea1a72`, chưa push và chưa triển khai. Demo dữ liệu hư cấu ở cổng 3044.
+- Phạm vi: `apps/web/src/features/{admin,operations}.tsx`, `components/ui.tsx`, `style.css`, API nhân viên, adapter Google/Firebase và kiểm thử. Menu Thêm có nút bật thông báo ngay trên thiết bị. Form tạo chỉ có họ tên, email và chức vụ mặc định Nhân viên; các thông tin bổ sung nằm trong form sửa. Hộp thoại dùng chung bố cục trên mobile và desktop.
+- Worker tạo tài khoản Firebase theo email của hồ sơ đang hoạt động. Nhân viên chọn **Quên mật khẩu?** để đặt mật khẩu lần đầu. UID hiện có được giữ khi cập nhật. Nếu Firebase đã có tài khoản cùng email nhưng chưa liên kết từ luồng này, liên hệ quản trị viên để đối soát.
+- Kiểm chứng: 109 Vitest, 10 Playwright liên quan, lượt chạy cuối 2/2 Playwright cho menu và form có thêm xác nhận payload, lint, typecheck, build và Wrangler dry-run đạt. Đã xem ảnh Chromium 375 px và 1280 px. Luồng Firebase tạo tài khoản dùng phản hồi giả lập; chưa kiểm thử production hoặc nhận tin khi đóng ứng dụng trên điện thoại thật.
+- Tiếp theo: trước khi triển khai bản này, cấp cho tài khoản dịch vụ Worker quyền `firebaseauth.users.create` và `firebaseauth.users.get`; thử tạo tài khoản mẫu ở môi trường thử và xác minh đặt mật khẩu, đăng nhập, kích hoạt và nhận thông báo trên điện thoại thật.
+
+## T43 — Thông báo đẩy trên điện thoại, 07/12/2026
+
+- Codex phụ trách. Worktree `E:/cungteamanager-t43`, nhánh `codex/t43-mobile-push` dựa trên T42 `b142db5`. Commit tính năng `caf6d01`, đã deploy và chưa push.
+- Phạm vi: `apps/web/src/features/admin.tsx`, `apps/web/src/lib/push.ts`, `apps/web/public/sw.js`, `apps/api/src/infrastructure/google.ts`, `docs/DEPLOYMENT.md` và kiểm thử thông báo. Xin quyền ngay khi bấm, hướng dẫn cài lên màn hình chính trên iPhone/iPad, gắn tag để gộp bản gửi trùng và mở trang của ứng dụng khi chạm thông báo.
+- Đạt lint, typecheck, build, 107 Vitest, hai bài Playwright thông báo và Wrangler dry-run. Bộ Edge đạt 41/42 bài, một bài khôi phục JSON hết thời gian đợi API và chạy riêng bằng Chrome đã đạt.
+- Đã tạo cặp khóa Web Push trong Firebase, triển khai Cloudflare Worker production phiên bản `102bfd72-c113-4b98-aa50-67c40b66272f` và cấp quyền Firebase Cloud Messaging API Admin cho tài khoản dịch vụ Worker. API production trả cấu hình push, Service Worker mới trả HTTP 200, API thiết bị yêu cầu đăng nhập.
+- Chrome trên Windows đăng ký FCM thật bằng hồ sơ thử riêng. Đóng toàn bộ tab ứng dụng trước khi gửi duy nhất một tin qua FCM HTTP v1. Chrome đã nhận đúng tiêu đề, mã chống trùng và đích `shifts`. Phép thử gửi trực tiếp tới token thử qua FCM, chưa chạy qua một nghiệp vụ tạo thông báo trong Worker. Còn xác nhận nhận tin trên Android hoặc iPhone thật khi ứng dụng đã đóng.
+
+## T42 — Triển khai production trên Cloudflare, 07/12/2026
+
+- Codex. Bản phát hành từ worktree `E:/cungteamanager-t42-release`, nhánh `codex/t42-release`; mã triển khai `32908d0` trên bản tích hợp `bc5970c`. Nhánh chưa push.
+- Production tại https://cung-tea-manager.cung-tea.workers.dev, Worker `cung-tea-manager`, phiên bản `2122e049-45ff-49ea-ac5e-06e257d0e3c9`. Dùng `workers.dev` HTTPS trong lúc cửa hàng chưa có tên miền riêng.
+- Firebase Spark bật Email/Password, khóa đăng ký công khai, đã tạo tài khoản Chủ quán `cungtea`. Chủ quán đặt mật khẩu qua nút **Quên mật khẩu?**. Google Sheets vận hành có 15 tab riêng, được khởi tạo bằng `pnpm bootstrap --apply` với Chủ quán và cấu hình mặc định.
+- Phạm vi sửa thêm trong T42 gồm `apps/api/src/infrastructure/google.ts`, `tests/sheets.test.ts`, `wrangler.jsonc` và `docs/DEPLOYMENT.md`. Sửa cột `quantityStatus` bị lặp. Nâng cấp 9 tab trên bản sao pilot và đối chiếu tiêu đề cả 15 tab cùng bốn dòng dữ liệu đầu mỗi tab.
+- Kiểm chứng đạt build, lint, typecheck, 103 Vitest, 42 Playwright (lượt chạy lại dùng timeout 60 giây sau một bài hết thời gian lúc cache Vite còn trống), dry-run, schema thật và preflight trực tiếp. Smoke production xác minh HTTPS, Firebase đăng nhập, API chưa đăng nhập trả 401, quyền OWNER và dữ liệu Sheets qua workspace. Chromium 390 px vào giao diện quản trị sau đăng nhập.
+- Cron đã đăng ký mỗi 15 phút. Tiếp tục T23 để xác nhận một lần cron chạy thật, kiểm tra tài khoản Quản lý/Nhân viên, FCM trên điện thoại, sao lưu và ảnh qua Drive Shared Drive, GPS/IPv4 tại quán. T24 còn chốt lưu trữ dữ liệu nghiệp vụ.
+
+## T41 — Màu header bản chính, 07/12/2026
+
+- Codex: đổi header quản trị mobile sang xanh thương hiệu trong `apps/web/src/admin-mobile.css`; checkout `E:/cungteamanager`, nhánh `codex/t28-integrate-agents`, thay đổi chưa commit và chưa push.
+- Đã kiểm tra build, Biome và màu header trên Chrome ở 390 px cho Tổng quan, Ca làm, Yêu cầu và Cấu hình. Demo cổng 3000 đã cập nhật; chưa kiểm tra trên điện thoại thật.
+- Tiếp theo: xem trên điện thoại cùng Wi-Fi và phản hồi nếu cần chỉnh thêm.
+
+## T40 — Tối ưu Figma Admin Mobile V5 (01 · Vận hành mỗi ngày), 06/12/2026
+
+- Phụ trách: Antigravity. Chỉ chỉnh sửa trực tiếp trong Figma (`tf19Jb59evngLrobPqAvnO`, section `4:513` «01 · Vận hành mỗi ngày»), không thay đổi mã nguồn ứng dụng, nhánh hay commit.
+- Bản sao lưu trước khi sửa: section `30:2698` mang tên «01 · Vận hành mỗi ngày (trước tối ưu T40)» đặt tại `(1840, 0)`.
+- Thay đổi chính:
+  - Dùng chung cả 4 màn (`4:516`, `4:620`, `4:765`, `4:912`): bỏ viền đáy/trái/phải thừa trên `Bottom navigation` (giữ viền trên 1 px); thống nhất nút trong section về cao `44 px`, bo `12 px`, icon `18 px`, khoảng cách `6 px`, chữ `Inter 14/600`; chuẩn hóa tiêu đề trang `26/700`, tiêu đề thẻ Tổng quan `15/600`, lề ngang `16 px` và khoảng cách nhóm `12/24 px`. Không sửa main component dùng chung để tránh ảnh hưởng các section `02..07`.
+  - Tổng quan (`4:516`): đồng bộ 3 nút «Cần xử lý» rộng `128×44 px` (một dòng) với cột chữ `FILL` cắt `…`; 2 nút «Thao tác nhanh» chia đều `44 px`; bỏ ghi chú bản mẫu sát thanh điều hướng.
+  - Ca làm (`4:620`): nút «Mẫu ca» và «Tạo lịch» chuẩn `44 px`, 7 ô ngày `FILL` đều trong `358 px`.
+  - Yêu cầu (`4:765`): chip lọc cao `38 px`, padding ngang `14 px`; nút «Phê duyệt» chuyển sang biến thể `Primary` xanh đặc, nút «Từ chối» giảm độ đậm nền đỏ.
+  - Cấu hình (`4:912`): thay icon `X` ở «Giờ mở cửa» / «Giờ đóng cửa» bằng `Lucide/clock`; bỏ `X` ở «Dung sai đi muộn (phút)» và thêm hậu tố `phút`; thanh «Lưu thay đổi» chỉ giữ viền trên + bóng nhẹ; tinh chỉnh khoảng cách `Content` để dòng gợi ý «Từ 0 đến 120 phút.» hiển thị đầy đủ phía trên thanh lưu.
+- Kiểm chứng: đã chụp ảnh và đối chiếu trực tiếp 4 frame và cả section `4:513` sau khi sửa; thanh điều hướng đáy sạch đường kẻ thừa, nút đồng bộ chiều cao/cỡ chữ, không có nội dung tràn khung 390 px hay bị cắt chữ dở dang ở Cấu hình.
+- Bản Dark Mode (**3 lựa chọn**): do file Figma giới hạn 1 mode/collection, đã tạo 3 collection biến riêng (`Cưng Tea / Semantic (Dark)` — Forest Night, `Dark · Graphite`, `Dark · Espresso`, mỗi bộ 24 biến) và 3 section tương ứng đặt dọc cột `x = 1840` để đối chiếu cạnh bản Sáng `4:513`:
+  - `38:3253` — `01 · Vận hành mỗi ngày (Dark · Forest Night)` tại `(1840, 1040)`.
+  - `42:3781` — `01 · Vận hành mỗi ngày (Dark · Graphite)` tại `(1840, 2080)`.
+  - `42:4590` — `01 · Vận hành mỗi ngày (Dark · Espresso)` tại `(1840, 3120)`.
+    Đã chụp kiểm chứng cả 3 bản đạt tương phản rõ nét, đồng bộ nút/thẻ/ô nhập.
+- Bước tiếp theo: đồng bộ các thay đổi giao diện sang code web app (`apps/web`) nếu được duyệt.
+
+## T39 — Giao diện Admin Mobile V3+, 06/12/2026
+
+- Codex. Đã cập nhật theo bản Canvas Gemini đã chốt. Worktree `E:/cungteamanager-t39`, nhánh `codex/t39-admin-mobile-v3`, commit chức năng `881c7b7` trên bản chụp tích hợp `7889423`. Nhánh cục bộ, chưa ghép checkout chính. Demo riêng tại `http://127.0.0.1:3039/`.
+- Phạm vi `apps/web/src/main.tsx`, `style.css`, `lib/navigation.ts`, các feature `dashboard`, `operations`, `admin`, `admin-mobile-ui`, `report-hours-chart`, `review-swipe`, hợp đồng `shifts/generate` và kiểm thử liên quan.
+- Tổng quan có ba chỉ số bấm được và bảng xử lý ca tại chỗ. Nhân viên có bộ lọc từ ô số và hồ sơ mở từ tên/avatar. Ca làm có điều phối theo giờ đã phân, trạng thái chấm công cần kiểm tra, chênh lệch giờ yêu cầu và nhóm lương cần rà soát. Công việc có hai tab, duyệt theo lô với mục đủ điều kiện, biểu đồ tỷ lệ nguyên liệu và nhóm đủ thu gọn. Thêm có bốn nhóm và báo cáo kéo để xem theo ngày. Vuốt yêu cầu hoặc thông báo có 4 giây hoàn tác trước khi ghi.
+- Sao chép tuần trước qua tùy chọn `copyPreviousWeek` của `shifts/generate`, chỉ thêm ca còn thiếu và giữ đăng ký ở lịch gốc. Chức năng xác nhận lương ghi nhận theo kỳ. Chủ quán có lối tắt tài khoản, quản lý có thêm Ca của tôi. Điều phối dùng số giờ đã phân trong tuần vì hệ thống chưa lưu hạn mức giờ riêng.
+- Kiểm thử: 103 Vitest, độ phủ dòng API/contracts 94,26%; 39 Playwright toàn bộ, sau tinh chỉnh Báo cáo chạy lại 4 Playwright liên quan đều đạt. Đã kiểm tra sáu màn hình ở 360/390/430 px, kéo biểu đồ và vuốt có hoàn tác trong Chromium. Tiếp theo là kiểm tra điện thoại thật và tích hợp nhánh.
+
+### T39 — Tích hợp vào checkout chính, 06/12/2026
+
+- Codex. Đã áp dụng bản thay đổi T39 từ 7889423..f3f9b0f vào `E:/cungteamanager`, nhánh `codex/t28-integrate-agents` tại `c65994d`. Commit chức năng nguồn `881c7b7`. Đã đối chiếu 19 tệp tích hợp với bản nguồn và kiểm tra mã băm của 19 tệp có chỉnh sửa ngoài T39. Chưa commit hoặc push phần tích hợp.
+- Chạy lại tại checkout chính: build, Biome, typecheck, 103 Vitest với độ phủ dòng API/contracts 94,26% và 40 Playwright đều đạt. Build có cảnh báo annotation từ Zod. Playwright dùng cổng 3100 và tệp dữ liệu riêng.
+- Demo checkout chính tại `http://127.0.0.1:3000/#overview`. Sáu màn hình Admin ở 360/390/430 px không tràn ngang và kéo biểu đồ đổi số liệu. Còn thử trên điện thoại thật.
+
+## T38 — Giao diện Nhân viên V3+, 06/12/2026
+
+- Phụ trách Codex. Đã triển khai và kiểm thử trên demo tại worktree E:/cungteamanager-t38, nhánh codex/t38-staff-v3. Commit giao diện 6fde769; commit nền ff6f773 chụp các thay đổi đang có ở checkout tích hợp. Nhánh chưa push; checkout chính vẫn giữ nguyên.
+- Phạm vi apps/web/src/main.tsx, style.css, features/operations.tsx, features/admin.tsx, components/ui.tsx, components/staff-ui.tsx, CSS Lucian #462 và #470, cấu hình Biome cho Tailwind v4 và các bài Playwright liên quan.
+- Hôm nay có trượt chấm công, đồng hồ ca, kiểm kê nhanh và hoàn tác bản nháp trong 4 giây. Nút gửi báo cáo dùng API hiện có theo cả ca. Các tab Ca làm, Lịch sử và Cá nhân có lịch tuần/ẩn thu nhập, yêu cầu dạng bottom sheet và xác nhận đăng xuất. Giữ API, payload, route chính và phụ thuộc hiện có.
+- Build Vite, typecheck, Biome, 102 Vitest và 37 Playwright đạt. Đã xem ảnh và thử chạm, hủy trượt, trượt ở Chromium mô phỏng điện thoại. Các khung 360, 390 và 430 px không tràn ngang, cuộn được đến mục kiểm kê cuối.
+- Tiếp theo: rà soát trên điện thoại thật. Công tắc thông báo đẩy dùng tích hợp hiện có và cần xác minh với cấu hình Firebase thật trước khi áp dụng production.
+
+### T38 — Đối chiếu mẫu Gemini, 06/12/2026
+
+- Codex. Đã triển khai trong worktree E:/cungteamanager-t38, nhánh codex/t38-staff-v3, commit giao diện 687eda8, chưa push.
+- Đối chiếu mã mẫu Gemini Cưng Tea / Nhân Viên V3+ và áp dụng màu, đầu trang, thẻ, điều hướng cho bốn tab. Phần khung xem thử và dữ liệu minh họa thuộc bản mẫu. Bản ứng dụng dùng dữ liệu Workspace cho thống kê tháng và dòng thời gian, dùng biểu mẫu và API hiện có để gửi giải trình.
+- File: apps/web/src/main.tsx, apps/web/src/style.css, apps/web/src/features/operations.tsx, apps/web/src/features/admin.tsx, tests/staff-v3.spec.ts, tests/website.spec.ts.
+- Build, typecheck, Biome, 102 Vitest và 37 Playwright đạt. Đã kiểm tra bản xem trước 360/390/430 px và trượt bằng cảm ứng mô phỏng. Bản demo mở ở cổng 3018. Còn xác nhận hiển thị trên điện thoại thật và thông báo đẩy production.
+
+### T38 — Tích hợp vào dự án chính, 06/12/2026
+
+- Codex. Đã áp dụng thay đổi T38 từ ff6f773..02099c7 vào E:/cungteamanager, nhánh codex/t28-integrate-agents tại c65994d. Commit giao diện nguồn 687eda8. Tích hợp chưa commit/push vì checkout còn các thay đổi ngoài T38.
+- Đã đối chiếu toàn bộ tệp trong bản tích hợp trước khi thêm ghi chú này. Build, Biome, typecheck, 102 Vitest và 37 Playwright đạt. Playwright dùng cổng và tệp dữ liệu riêng.
+- Đã mở tab Lịch sử vận hành bằng tài khoản nhân viên demo tại http://127.0.0.1:3000/#history. Dữ liệu demo cổng 3000 được giữ nguyên. Tiếp theo là xác nhận trên điện thoại thật.
+
+## T37 — Tích hợp Hôm nay, 06/12/2026
+
+- Codex; đã tích hợp checkout `E:/cungteamanager`, nhánh `codex/t28-integrate-agents`, HEAD `c65994d`; chưa commit/push. Giữ các thay đổi có sẵn.
+- Phạm vi: `apps/web/src/features/operations.tsx`, `main.tsx`, `style.css`, `apps/api/src/domain.ts`, `tests/business.test.ts`, `tests/today-mobile.spec.ts`. Nguyên liệu bằng ngưỡng tối thiểu được tính đủ; trạng thái báo cáo đã lưu không thay đổi.
+- Kiểm tra: 45 Vitest, Biome, typecheck và Playwright 390px đạt. Demo cổng 3000 đã khởi động lại để áp dụng backend. Còn thử điện thoại thật và rà soát commit.
+
+## T36 — Tích hợp thông báo, 06/12/2026
+
+- Codex; đã tích hợp vào checkout `E:/cungteamanager`, nhánh `codex/t28-integrate-agents`, HEAD `c65994d`; chưa commit/push. Giữ các thay đổi có sẵn.
+- Phạm vi: `apps/web/src/main.tsx`, `style.css`, `lib/navigation.ts`, `tests/navigation.test.ts`, `tests/notification-panel.spec.ts`. Danh sách thả xuống, đọc và điều hướng màn hình theo vai trò; chưa có ID để mở chi tiết bản ghi.
+- Kiểm thử: 14 Vitest, Biome và Playwright 390px đạt; demo chạy tại cổng 3000. Cần thử điện thoại thật cùng Wi-Fi.
+- Tiếp theo: nhận phản hồi giao diện trên điện thoại, rà soát và commit phần liên quan.
+
+## T34 — Trang đăng nhập Lucian UI, Điều hướng theo vai trò & Kiểm toán phân quyền V2.0, 05/12/2026
+
+- Phụ trách: Antigravity; nhánh `codex/t28-integrate-agents` (chưa push).
+- Phạm vi: `apps/api/src/{seed,views,api}.ts`, `apps/web/src/lib/{client,navigation}.ts`, `apps/web/src/components/{lucian-403.css,lucian.tsx}`, `apps/web/src/features/{login,dashboard,operations,admin}.tsx`, `apps/web/src/{main.tsx,style.css}`, `apps/web/public/login-hero.jpg`, `tests/{business.test,navigation.test,login-role.spec}.ts`.
+- Đã triển khai:
+  - **Trang đăng nhập mới (`crafting-ui` Track B + Lucian `#403` + ảnh `login-hero.jpg`)**: tách thành `LoginPage` (`apps/web/src/features/login.tsx`) với bố cục split-screen desktop / banner gọn trên mobile (`375px` không tràn ngang); Demo hỗ trợ 2 tab `Chọn vai trò` và `Email mẫu`; Production giữ nguyên Firebase Auth (`signInWithPassword`, `Quên mật khẩu?`) và khôi phục khóa đối soát 503 (`Tạm dừng để đối soát`).
+  - **Điều hướng theo vai trò (`apps/web/src/lib/navigation.ts` + `main.tsx`)**: chuẩn hóa hash trái phép qua `resolveAuthorizedRoute` (nhân viên vào `#overview`, `#employees`, `#work`, `#more`, `#shifts/requests` tự chuyển về `#today`/`#shifts`; quản lý bị chặn tab/route không có quyền; bấm thông báo qua `resolveNotificationRoute`); reset state khi đổi vai trò (`key={active:current.id}`).
+  - **Kiểm toán phân quyền V2.0 (Backend + Frontend)**: đồng bộ mặc định `MANAGER` tắt `settings`, `settings.roles`, `settings.backup`; ẩn số liệu lương trong `dashboard`, `workspace`, `exports/summary` và UI `Tổng quan`/`Báo cáo` khi không có quyền `payroll`; mở `GET /api/v1/roles` cho `settings.roles`; sửa `isStaff` và biểu mẫu `Employees` khi field bị `disabled`; đồng bộ cha–con trong `Phân quyền quản lý`.
+- Kiểm thử sau chỉnh sửa cuối: `pnpm lint` (0 lỗi, 0 cảnh báo), `pnpm typecheck` (0 lỗi), `pnpm test` (**101/101** Vitest trên 9 tệp), `pnpm build` (đạt), `pnpm test:e2e` (**32/32** Playwright trên Chrome local).
+- Lưu ý: `gemini-api` CLI và `GEMINI_API_KEY` chưa được cấu hình nên ảnh `login-hero.jpg` được tạo bằng `image-generator` tích hợp; plugin Google Sheets chưa đăng nhập nên chưa cập nhật lên bảng tiến độ.
+
+## T26-UI-3 — Tự động lặp lịch tuần cuốn chiếu & Quản lý sửa/xóa nội dung từng ca, 05/12/2026
+
+- Phụ trách: Antigravity; nhánh `antigravity/t26-spec-completion` (chưa push), tiếp nối từ `b0b4062`.
+- Phạm vi: `packages/contracts/src/index.ts`, `apps/api/src/{services,openapi}.ts`, `apps/api/src/infrastructure/google.ts`, `apps/web/src/features/operations.tsx`, `apps/web/src/style.css`, `tests/{business.test,website.spec}.ts`.
+- Đã triển khai:
+  - **Tự động lặp lịch tuần cuốn chiếu từ `Mẫu ca`**: nâng cấp `runJobs()` tự động bổ sung các ngày còn thiếu cho 21 ngày tới (`auto-day` theo từng ngày, không phụ thuộc thứ Hai, không ghi đè ca đã sửa); tạo/cập nhật `Mẫu ca` có `autoRepeat` tự sinh sẵn 14 ngày tới; tab `Mẫu ca` hiển thị rõ lịch lặp (`Hằng ngày` / `T2..CN`) và badge `Lặp hàng tuần` / `Thủ công`.
+  - **Quản lý sửa nội dung ca & xóa ca đơn lẻ**: mở rộng `PATCH /api/v1/shifts/:id` và hộp thoại `Sửa ca làm` cho phép chỉnh `Tên ca`, `Giờ bắt đầu`, `Giờ kết thúc`, `Số người`, và `Ghi chú nội dung ca` (hiển thị ngay trên thẻ ca `.shift-note`, đồng bộ cột `note` vào `ShiftSchedule` trên Google Sheets); bổ sung `DELETE /api/v1/shifts/:id` (kiểm tra quyền `shifts.edit`, `version`, chặn xóa nếu đã chấm công, hủy đăng ký & thông báo nhân viên, đánh dấu `auto-day` để không tự sinh lại ca ngày nghỉ).
+- Kiểm thử sau chỉnh sửa cuối: `pnpm lint` (71 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck` (0 lỗi), `pnpm test` (**87/87** Vitest trên 7 tệp), `pnpm build` (đạt), `pnpm test:e2e` (**26/26** Playwright trên Chrome local), `git diff --check` đạt.
+
+## T28 — Tích hợp công việc các agent, 05/12/2026
+
+- Phụ trách: Codex; thư mục làm việc chính `E:\cungteamanager`, nhánh `codex/t28-integrate-agents` (chưa push); commit mã tích hợp `c870d3b`, cơ sở `b0b4062` chứa lịch sử T20–T26.
+- Giữ các thay đổi T26 chưa commit của Antigravity, đồng thời nhập T27: yêu cầu chọn tài khoản demo khi chưa có phiên, kiểm thử đăng nhập và điều chỉnh bộ Playwright. Các ghi chú T26 của Codex đã hiện diện trong tài liệu này và `docs/T26-HANDOFF.md`.
+- Đã tạo bản sao lưu từng worktree, gồm dữ liệu cục bộ, tại `C:\Users\HUNG VO\.codex\backups\cungteamanager-merge-20261205-154121` và kiểm tra tính toàn vẹn archive. Không đưa bí mật hoặc dữ liệu cục bộ vào Git.
+- Bản hợp nhất đạt build, typecheck, lint, 87 Vitest và 26 Playwright (chạy riêng cổng 3101 và dữ liệu thử riêng). Bài thử hủy ca tắt lặp tự động để tránh tạo ca trùng. Firebase, FCM, Drive và Cloudflare thật vẫn chờ xác minh.
+- Dọn dẹp chưa xong: `git worktree remove --force` gỡ đăng ký `E:\cungteamanager-storage` nhưng báo thư mục chưa rỗng; lệnh xóa đệ quy phần còn lại bị chính sách chặn. `E:\cungteamanager-t20-t24` và `E:\cungteamanager-t27` vẫn còn; junction `node_modules` của T27 đã được khôi phục. Đã xóa tệp tạm `E:\cungteamanager-t27-snapshot.patch` sau khi xác nhận có bản sao lưu. Bảng tiến độ trả HTTP 404 khi cập nhật T28.
+
+## T27 — Đăng nhập và màn hình theo vai trò, 05/12/2026
+
+- Phụ trách: Codex; nhập vào thư mục chính theo T28. Giữ vai trò và quyền theo đặc tả V2.0; demo không tự đăng nhập Chủ quán khi chưa có phiên. Production vẫn dùng Firebase; giao diện và API phân quyền đã có từ T26.
+- Trước khi tích hợp: build, typecheck, lint, 86 Vitest và 25 Playwright đạt tại worktree T27; font bị Vite chặn do liên kết thư viện sang checkout gốc. Firebase thực tế chưa được xác minh.
+
+## T26-UI-2 — Quản lý CRUD Checklist (Thêm/Sửa/Xóa/Khôi phục) & Bố cục Ca làm thẻ ngày ngang, 05/12/2026
+
+- Phụ trách: Antigravity; nhánh `antigravity/t26-spec-completion` (chưa push), tiếp nối từ `b0b4062`.
+- Phạm vi: `packages/contracts/src/index.ts`, `apps/api/src/{api,services,openapi}.ts`, `apps/web/src/lib/client.ts`, `apps/web/src/main.tsx`, `apps/web/src/features/{operations,admin}.tsx`, `apps/web/src/style.css`, `tests/{business.test,website.spec}.ts`.
+- Đã triển khai:
+  - **Quản lý CRUD mẫu checklist (`Công việc -> Mẫu checklist`) & nguyên liệu**: bổ sung `DELETE /api/v1/checklists/:id` (xóa mềm `active: false` có kiểm tra quyền `work.edit`, optimistic `version`, giữ nguyên lịch sử `ChecklistResults`, ghi `AuditLogs`) và `PATCH /api/v1/checklists/:id` hỗ trợ khôi phục nhanh `{ version, active }`; cập nhật OpenAPI, `api()` client hỗ trợ `DELETE`. Giao diện `Mẫu checklist` có chip lọc theo ca + `Đã xóa`, thẻ xem trước danh sách công việc có thể ẩn/hiện, nút `Thêm mẫu`, `Sửa`, `Xóa` (hộp thoại xác nhận) và `Khôi phục`; tab `Nguyên liệu` bổ sung nút `Xóa` (xác nhận) và `Khôi phục`.
+  - **Bố cục `Lịch làm việc` (`#shifts`) dạng thẻ ngày dọc + ca nằm ngang**: các ngày xếp dọc theo từng thẻ `.shift-day-card` (làm nổi bật `Hôm nay` và hiển thị tổng số ca/suất), bên trong mỗi thẻ ngày là dải `.shift-grid` nằm ngang cuộn mượt (`scroll-snap-type: x proximity` trên mobile, 0 tràn ngang tài liệu ở `375px`).
+- Kiểm thử sau chỉnh sửa cuối: `pnpm lint` (70 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck` (0 lỗi), `pnpm test` (**86/86** Vitest trên 7 tệp), `pnpm build` (đạt), `pnpm test:e2e` (**24/24** Playwright trên Chrome local, gồm test mobile `375px` kiểm tra bố cục ca ngang trong thẻ ngày và toàn bộ luồng thêm/sửa/xóa/khôi phục checklist + nguyên liệu), `git diff --check` đạt.
+
+## T26-UI — Antigravity tái thiết kế giao diện mobile-first (`crafting-ui`: `lucian-uxui` + `unslop`), 05/12/2026
+
+- Phụ trách: Antigravity; nhánh `antigravity/t26-spec-completion` (chưa push), tiếp nối từ `b0b4062`.
+- Phạm vi: `apps/web/src/components/{lucian-tokens.css,lucian-416.css,lucian-433.css,lucian-435.css,lucian-014.css,lucian.tsx,ui.tsx}`, `apps/web/src/{style.css,main.tsx}`, `apps/web/src/features/{dashboard.tsx,operations.tsx,admin.tsx}`, `tests/website.spec.ts`.
+- Đã triển khai theo `crafting-ui` Track B (`lucian-uxui` + `unslop`):
+  - **Hệ thống token & bề mặt ấm (`unslop`)**: chuẩn hóa bảng màu giấy trà ấm + 1 màu nhấn xanh trà `#214e3c`, lưới khoảng cách `4px`, cỡ chữ tối thiểu `12px`, số liệu `tabular-nums`, vùng chạm mobile `44px` (`16px` input tránh auto-zoom iOS), bỏ câu chào có `!` và chữ in hoa giãn cách.
+  - **Thành phần Lucian UX/UI (`#416`, `#433`, `#435`, `#014`)**: `SegmentedTabs` trượt mượt (`#416`) cho thanh tab và bộ chọn khoảng thời gian biểu đồ, `SwitchControl` co giãn mượt (`#433`) cho phân quyền và cấu hình, `LucianToast` vuốt ngang đóng và thanh đếm ngược (`#435`), `ProgressRing` vòng tiến độ SVG (`#014`) cho Checklist hôm nay và Dashboard.
+  - **Tối ưu thao tác mobile & trực quan hóa**: Dialog chuyển thành **Bottom Sheet** trượt từ đáy màn hình trên `<640px`; toàn bộ bảng dữ liệu chuyển thành **Mobile Card** trên `<768px` (0 tràn ngang); màn hình `Hôm nay` đưa thẻ ca làm hiện tại + nút chấm công lớn lên đầu trang kèm chấm sống khi đang trong ca; **Checklist nguyên liệu** được thiết kế dạng danh sách trực tiếp đồng bộ với **Checklist vệ sinh**, cả hai đều hỗ trợ **ẩn/hiện (accordion)** kèm thanh tiến độ + vòng tròn `#014` (`Xác nhận báo cáo nguyên liệu` qua bottom-sheet tóm tắt), lọc nhóm nguyên liệu và nút `- / +` stepper; `Công việc -> Checklist` (Quản lý) hỗ trợ thu gọn/mở rộng từng ca; `Ca làm` thêm nút `Tuần trước / Hôm nay / Tuần sau`, thanh lấp đầy ca và thanh đăng ký nhiều ca nổi; Dashboard sắp xếp `Trung tâm xử lý` theo mức độ cần xử lý trước và thêm thanh phân bổ nguyên liệu.
+- Kiểm thử sau chỉnh sửa cuối: `pnpm lint` (70 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck` (0 lỗi), `pnpm test` (**85/85** Vitest trên 7 tệp), `pnpm build` (đạt), `pnpm test:e2e` (**23/23** Playwright trên Chrome local, gồm 5 kích thước responsive `360–1440px` và luồng mobile `375x812` & `390x844`), và rà soát thực tế toàn bộ **38 trạng thái màn hình/hộp thoại ở `375px`** (Chủ quán & Nhân viên) đạt `scrollWidth === 375`, `0` phần tử tràn ngang và `0` chữ `< 12px` (đã sửa tràn ngang `<fieldset class="u416-tl">` ở các trang có thanh tab, thu gọn nút trình sửa checklist, ẩn spinner ô số stepper, xếp 1 cột `Cấu hình`, tách khối `Bảo mật` và căn đều nút checklist `Hôm nay`).
+
+## T26 — Antigravity hoàn thiện đối chiếu đặc tả V2.0 (tiếp tục từ Codex `85374ab`), 05/12/2026
+
+- Phụ trách: Antigravity; nhánh `antigravity/t26-spec-completion` (chưa push), cơ sở `85374ab` (`codex/t26-spec-completion`), checkout `E:\cungteamanager`. Kế thừa toàn bộ phần Codex đã triển khai ở `85374ab` (không làm lại), không sửa checkout/worktree của Codex hay nhánh `antigravity/hardening-t14-t24`.
+- Đã hoàn thiện theo đặc tả V2.0 (ưu tiên Chấm công, Phân quyền, Checklist và các module còn lại):
+  - **Chấm công (M04)**: bán kính GPS mặc định `50m`; `REVIEW` không bị tính tồn đọng khi Check-out; khung khôi phục tại chỗ khi lỗi GPS/Wi-Fi (**Thử lại** + **Gửi yêu cầu điều chỉnh**); cảnh báo nhân viên cuối ca + chip lý do nhanh; hiển thị `reviewedBy` và `outstandingReason`; cấu hình ngưỡng check-in sớm; thông báo đi muộn/về sớm bất thường, nhắc check-in trễ và nhắc check-out cho quản lý; banner báo mất mạng.
+  - **Phân quyền (M02)**: bổ sung `settings.roles` và `settings.backup`; chặn quản lý cấp/gán quyền vượt quá quyền của mình hoặc tự sửa vai trò mình; lọc tab/nút giao diện theo `can(data, right)` và bổ sung `staffNames` tối giản; gom nhóm giao diện phân quyền theo 7 nhóm dạng công tắc.
+  - **Checklist (M06)**: thứ tự công việc `order` + trình sửa từng dòng (thêm/xóa/lên/xuống/hạn/kiểm tra/ảnh) cho cả tạo mới và sửa; ảnh minh chứng (`requiresPhoto`, `evidenceUrl`, `POST/GET /api/v1/uploads` qua local `.data/uploads` / DO / Google Drive + nén ảnh client); đủ 6 trạng thái (gồm badge `Quá hạn`, `Tồn đọng`); ghi chú phản hồi khi yêu cầu làm lại; đồng bộ tự động 30s trên `Hôm nay`.
+  - **Các module khác (M01, M03, M05, M07, M08, M09, M10, M11, M12)**: tự sinh mã NV (`NV001`…), badge `Đang trong ca`/`Ngoài ca`, tải ảnh đại diện, lịch sử/lịch làm/thu hồi phiên trong chi tiết NV; `allowedRoles` & `autoRepeat` cho mẫu ca, kiểm tra `opensAt < closesAt`, tab `Lịch của tôi`, cảnh báo `Ca thiếu nhân viên`; chi tiết `Thu nhập` (M05.2), xuất Excel kỳ lương đúng khoảng ngày, thông báo cập nhật/thanh toán lương; phân loại số lượng nguyên liệu trực tiếp khi nhập; thu hồi phiên từ xa (`POST /api/v1/sessions/revoke` + kiểm tra `auth_time` JWT trong Worker); Dashboard `working/scheduledToday`, đủ Trung tâm xử lý và 4 trạng thái nguyên liệu; Báo cáo M10 đủ 6 nhóm + `exports/checklist` + `exports/summary`; Cài đặt `contactPhone`, `logoUrl`, mốc nhắc việc; sửa `endColumn()` (>26 cột) và `upgradeHeaders` tương thích cả `fda71d5` và `85374ab`.
+- Kiểm thử cục bộ sau chỉnh sửa cuối: `pnpm lint` (64 tệp, 0 lỗi), `pnpm typecheck`, `pnpm test:coverage` (**85/85** Vitest trên 7 tệp, coverage dòng `apps/api/src` + `packages/contracts/src` đạt **93,66%**), `pnpm build`, `pnpm test:e2e` (**22/22** Playwright trên Chrome local), `pnpm exec wrangler deploy --env production --dry-run` (1052,66 KiB / gzip 190,10 KiB) và `git diff --check` đều đạt.
+- Lưu ý: plugin Google Sheets chưa đăng nhập trong phiên nên chưa cập nhật trực tiếp lên Google Sheet tiến độ; chưa chạy `schema:upgrade --apply` trên Sheets thật hay kiểm thử Firebase/FCM/Drive/Cloudflare production thật (T23).
+
+## T26 — Codex bàn giao Antigravity, 05/12/2026
+
+- Trạng thái **đang thực hiện**; tài liệu chi tiết, quyết định người dùng, kiểm thử, rủi ro và việc tiếp theo: [T26-HANDOFF.md](T26-HANDOFF.md). Mã ở nhánh `codex/t26-spec-completion`, worktree `C:/Users/HUNG VO/.codex/worktrees/t26-spec-completion/cungteamanager`, commit `85374ab`, chưa push. Checkout gốc không bị sửa.
+- 80/80 Vitest, 19/19 Playwright, lint, typecheck và build local đạt. Chưa thử migration Sheets, Firebase/FCM/Drive/Cloudflare production hoặc thiết bị tại quán. Chưa hoàn tất các module trong đặc tả. Hủy ca trong 2 giờ cần duyệt; lương vẫn cấu hình thủ công, chưa tính tăng ca/ngày lễ.
+
+## T14 / T16 / T17 / T18 / T19 / T21 / T23 / T24 — hoàn thiện sẵn sàng triển khai (TDD + Review), 05/12/2026
+
+- Phụ trách Antigravity (kết hợp quy trình Superpowers `test-driven-development`, `requesting-code-review`, `verification-before-completion`). Nhánh `antigravity/hardening-t14-t24` (chưa push), cơ sở `1bc5d4f`, checkout `E:\cungteamanager`. Đã dọn 3 nhánh tạm `swarm-*` cục bộ sau merge.
+- Phần bổ sung hoàn thiện triển khai không phụ thuộc credentials thật:
+  - Preflight & Ops (`T18`, `T21`, `T23`): `scripts/preflight.ts` kiểm tra định dạng `SHEETS_ID` (không URL/khoảng trắng), `GOOGLE_CLIENT_EMAIL`, `GOOGLE_PRIVATE_KEY` PEM, cảnh báo `env:push-partial` khi thiếu 1–2 biến Web Push, hỗ trợ `--bootstrap` kiểm tra `OWNER_UID`/`OWNER_NAME`/`OWNER_EMAIL`; thêm `wrangler deploy --env production --dry-run` vào `.github/workflows/ci.yml`; bổ sung Checklist sẵn sàng go-live trong `docs/DEPLOYMENT.md`.
+  - Auth & Recovery UI (`T16`, `T17`, `T19`): thêm `sendPasswordReset` + nút **Quên mật khẩu?** trên màn hình đăng nhập production; thêm màn hình **Tạm dừng để đối soát** khi `workspace` production trả HTTP 503 để Chủ quán kiểm tra và giải phóng khóa `pending` trực tiếp qua `GET/POST /api/v1/pending`.
+- Kiểm thử cục bộ sau chỉnh sửa cuối (Node 24, pnpm 11.25.0, Chrome `PLAYWRIGHT_CHROMIUM_EXECUTABLE`): `pnpm lint` (60 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck`, `pnpm test:coverage` (**59/59** Vitest trên 7 tệp, coverage dòng `apps/api/src` + `packages/contracts/src` đạt **93,24%**), `pnpm build`, `pnpm test:e2e` (**12/12** Playwright), `wrangler dev --local --port 8791 --test-scheduled` (DO API + `/__scheduled` HTTP 200), `pnpm exec wrangler deploy --env production --dry-run` (1004,84 KiB / gzip 180,53 KiB) và `git diff --check` đều đạt.
+- Phần còn chờ tài khoản/dịch vụ thật để đóng T14/T16/T17/T18/T19/T23/T24: xem mục Checklist sẵn sàng go-live trong `docs/DEPLOYMENT.md` (Firebase Auth/FCM thiết bị thật, Drive Shared Drive, Cloudflare Worker/DO & cron production, GPS/IPv4 tại cửa hàng, hạn mức tải thật và chốt retention dữ liệu nghiệp vụ với chủ quán).
+
+## T14 / T16 / T17 / T18 / T19 / T23 / T24 — củng cố đa agent và xác minh trước bàn giao, 05/12/2026
+
+- Điều phối bởi Antigravity với 3 agent song song (`auth-e2e` · `39c5ae9`, `sheets-do` · `a818e3d`, `preflight-ops` · `188086f`) và Superpowers `requesting-code-review` + `verification-before-completion`. Nhánh `antigravity/hardening-t14-t24` (chưa push), cơ sở `1bc5d4f`, checkout `E:\cungteamanager`.
+- Đã hoàn thiện phần code/công cụ/kiểm thử không phụ thuộc credentials thật:
+  - Client & Auth (`T17`): global `setUnauthorizedHandler` + deduplication bằng `useRef` (bảo vệ khi `logout()` giữa chừng), fallback `randomId()`, guard `navigator.geolocation`, tab **Tài khoản** cho Chủ quán/Quản lý.
+  - Sheets, DO & Quota (`T14`, `T16`, `T24`): cache metadata 15 tab TTL 10 phút, `GET/POST /api/v1/pending` cho Chủ quán giải phóng khóa pending an toàn (tuần tự hóa qua `coordinated.serialize` và mô tả trong OpenAPI), tự tắt thiết bị FCM 404/410, tự dọn `Operations` (30 ngày, giữ marker commit) và `ScheduledJobs` (90 ngày).
+  - Ops & Benchmark (`T18`, `T23`, `T24`): `pnpm preflight` / `pnpm preflight --check-live`, cập nhật `docs/DEPLOYMENT.md`; benchmark 90 ngày (15 nhân viên) đạt 9.799 dòng / 123.470 ô (< 1,24% giới hạn 10 triệu ô), ghi tăng thêm 1.530 bytes trong 1 `batchUpdate`, 30 lượt đọc dồn qua 2 cửa sổ chỉ gọi 1 metadata + 2 `batchGet`.
+- Kiểm thử cục bộ sau chỉnh sửa cuối (Node 24, pnpm 11.25.0, Chrome `PLAYWRIGHT_CHROMIUM_EXECUTABLE`): `pnpm lint` (60 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck`, `pnpm test:coverage` (**55/55** Vitest trên 7 tệp, coverage dòng `apps/api/src` + `packages/contracts/src` đạt **93,24%**), `pnpm build`, `pnpm test:e2e` (**10/10** Playwright), `wrangler dev --local --port 8788/8789 --test-scheduled` (DO API + `/__scheduled` HTTP 200), `pnpm exec wrangler deploy --env production --dry-run` (1004,84 KiB / gzip 180,53 KiB) và `git diff --check` đều đạt.
+- Phần còn chờ tài khoản/dịch vụ thật: Firebase project & UID thật (đăng nhập, refresh token, đổi mật khẩu, khóa nhân viên, FCM trên thiết bị thật), Google Drive Shared Drive, Cloudflare Worker/DO & cron production (chỉ triển khai khi được phép), GPS/IPv4 tại cửa hàng, hạn mức đọc/ghi dưới tải thật và chốt chính sách retention dữ liệu nghiệp vụ với chủ quán.
+
+## T03 / T14 / T16 / T19 / T20 / T23 / T24 — Google Sheets và hợp đồng API, 05/12/2026
+
+- Phụ trách Codex Desktop. Nhánh `codex/t20-t24-minimal-storage`, worktree `E:/cungteamanager-t20-t24`. Schema `e1bad7c`, API `653f40d`. Phạm vi `apps/api/src`, `packages/contracts/src/index.ts`, `scripts/sheets*.ts`, `scripts/bootstrap.ts`, `tests` và tài liệu bàn giao.
+- Spreadsheet pilot riêng có dữ liệu hư cấu. Đã tạo 15 tab có cột riêng theo nghiệp vụ, giảm từ 598 xuống 159 cột lưới tính trên toàn bộ file. Đã chuyển và đối chiếu sau khi đọc lại 1.014 bản ghi nguồn gồm marker kỹ thuật. Schema cũ vẫn được adapter hỗ trợ. Bản thử 5 tab đã được thay thế. [Google Sheets pilot 15 tab](https://docs.google.com/spreadsheets/d/1I2qDVESIVT9azItaedb6zUjleOcLMmMdm0HIPjwfB_g/edit)
+- API Google Sheets thật dùng định danh pilot giả. Đạt ghi sau 429 giả lập, mất phản hồi sau khi batch đã commit, đọc đối soát marker, gọi lặp không nhân bản và đọc lại bằng store mới. Worker/Durable Object demo trên Wrangler local đọc/ghi được và chạy thử scheduled event HTTP 200.
+- OpenAPI có schema request và response cho các tuyến chính, bản sao, Excel và các thao tác. API lịch sử hỗ trợ from/to, tối đa 90 ngày mỗi truy vấn, phân trang sau khi lọc và áp dụng quyền hiện có. Chỉ lưu một marker commit đang dùng. Thời hạn giữ dữ liệu nghiệp vụ và idempotency chờ chốt theo nhu cầu cửa hàng.
+- Kiểm thử cục bộ đạt lint, typecheck, build, 21 Vitest và 8 Playwright. Coverage dòng API/contracts 71,2%. Còn xác minh Firebase Auth, Worker/DO và cron production, FCM trên thiết bị thật, Drive Shared Drive, GPS/mạng tại cửa hàng và hạn mức dưới tải. Bước tiếp theo là chạy T23 với tài khoản thử chính thức rồi chốt chính sách retention T24.
+
+## T18 / T23 — bảo vệ khôi phục, 05/12/2026
+
+- Phụ trách Codex; nhánh `codex/production-readiness`, checkout `E:\cungteamanager`. Cơ sở `54ffcb6`. Phạm vi: xác thực bản sao lưu trong `apps/api/src/services.ts`, kiểm thử `tests/business.test.ts` và quy ước LF trong `.gitattributes`.
+- Production từ chối bản sao thay UID chủ quán đang đăng nhập hoặc có UID Firebase trùng. Kiểm thử API dùng định danh giả: trước sửa chấp nhận UID khác, sau sửa trả 409 và chấp nhận bản sao hợp lệ. Chưa kiểm thử Firebase thật.
+- Chưa được coi là sẵn sàng vận hành: cần xác định yêu cầu cửa hàng, cấu hình và xác minh Firebase Auth/Cloudflare Durable Object, Drive, FCM, cron, phục hồi, quota và vận hành với dữ liệu thật. Spreadsheet pilot có dữ liệu giả; không dùng làm dữ liệu vận hành hoặc xóa tùy tiện. Chưa triển khai công khai.
+- Chạy tại Windows với Node 24 và pnpm 11.25.0: lint, typecheck, 18 kiểm thử, build và 8 E2E (Chrome) đạt; coverage chưa đo. Gọi `pnpm test:e2e` trực tiếp để tránh Corepack truyền phiên bản pnpm khác cho webServer. Các commit trên nhánh này chưa được đẩy lên GitHub.
+
+## Trạng thái hiện tại — 05/12/2026
+
+- Repository: https://github.com/HungVo03/cung-tea-manager. Checkout Windows: `C:\Users\HUNG VO\Documents\Codex\2026-12-04\ti-p-t-c-ph-t\work\cung-tea-manager-v2`. Đọc `AGENTS.md`, `README.md`, `docs/DEPLOYMENT.md`, `docs/TASKS.md` và code thực tế trước khi sửa. Mỗi nhiệm vụ cần Task ID, người phụ trách và phạm vi file.
+- Nhánh `codex/sheets-test-pilot` dựa trên `codex/cung-tea-v2` tại `c7cd165`; kết quả thử và sửa lệnh Node 24 ở `8396433`, tiếp theo là các commit bàn giao. Kiểm tra `git status -sb`, `git log` và remote trước khi tiếp tục; so sánh HEAD cục bộ với nhánh GitHub để xác định các thay đổi đã được chia sẻ.
+- Các mục dưới đây là lịch sử theo từng giai đoạn. Khi có khác biệt, dùng mục cập nhật T16/T23 cuối tài liệu và xác minh lại tài nguyên thực tế. Sheet tiến độ riêng: https://docs.google.com/spreadsheets/d/1KuXOHI_IKefyN5k9SwI_XuYphohI4bbjQ0FohKZ3Veo/edit ; không dùng làm database.
+- Chạy demo: Node 24, pnpm 11.25.0, `corepack pnpm install --frozen-lockfile`, `corepack pnpm dev`, mở `http://localhost:3000`. Demo độc lập Google/Firebase và lưu `.data/demo.json`; biến và secrets xem `.env.example`. Không ghi khóa, token, mật khẩu vào Git, chat, log hay sheet.
+- Database thử nghiệm: https://docs.google.com/spreadsheets/d/1ZSz-nFXmxFrAgfiL7eHHhYZaugFIxNiUE9KnPQ_5tTQ/edit ; project `cung-tea-manager-test`, 23 bảng, hiện có dữ liệu và UID hư cấu từ pilot. Không xóa hay ghi đè dữ liệu khi chưa kiểm tra; bootstrap sẽ dừng nếu bảng cấu hình đã có dữ liệu. Khóa nằm ngoài Git trong `work\private-cung-tea` cùng cấp checkout, quyền Windows giới hạn; môi trường khác cần cấu hình secrets an toàn riêng.
+- Điểm vào: `packages/contracts/src` (schema/API contracts), `apps/api/src/api.ts` và `services.ts` (API/nghiệp vụ), `infrastructure/google.ts` (Sheets), `repository.ts` (coordinator), `worker.ts` (Cloudflare Worker/Durable Object), `scripts/sheets.ts` và `scripts/bootstrap.ts`. Không thay đổi hợp đồng API hoặc làm demo phụ thuộc dịch vụ thật khi không cần thiết.
+- Sheets thật đã được API Hono đọc/ghi với định danh giả và coordinator cục bộ: idempotency, xung đột version, tranh suất cuối và tạo lại coordinator đạt. Không suy diễn thành kiểm thử Firebase hoặc Durable Object thật. Firebase Auth, Cloudflare DO thật, FCM, Drive backup, Cron, pending và quota còn phải xác minh. Không triển khai công khai hoặc bật dịch vụ trả phí.
+- Tại `8396433`: lint, typecheck, build, 17/17 test và 8/8 E2E đạt. Trước đó một E2E lỗi chờ toast nhưng đạt ở lần chạy lại. Harness `.data/sheets-pilot.ts` chỉ có cục bộ, bị Git bỏ qua và yêu cầu database trống; không chạy lại trên sheet đang có dữ liệu. Trên Windows, checkout CRLF từng khiến lint thất bại: giữ LF.
+- Bước kế: T17/T23 thiết lập Firebase thử và UID thật; kiểm thử Worker/DO, xác thực vai trò và nhân viên bị khóa; tiếp tục FCM/Drive/Cron nếu có cấu hình. T16 theo dõi pending/quota; T22/T24 cập nhật bàn giao, tiến độ và hợp đồng. Agent khác lấy nhánh `codex/sheets-test-pilot` từ GitHub và kiểm tra commit trước khi làm.
+
+## Lịch sử bàn giao ban đầu
+
+- Task ID T01–T22. AI phụ trách Codex Cloud. Xem trạng thái từng mục trong TASKS.md.
+- Nhánh `codex/cung-tea-v2`. Commit triển khai và kiểm thử `efb4179`. Bản bàn giao gồm thêm commit cập nhật tài liệu này.
+- Phạm vi gồm toàn bộ monorepo, API và demo, giao diện, contract 23 bảng, công cụ tích hợp và CI.
+- File chính nằm trong apps/web, apps/api, packages/contracts, tests, scripts, docs, .github và wrangler.jsonc.
+- Kết quả kiểm thử nằm trong PROGRESS.md.
+- T23 là nhiệm vụ tiếp theo. Khi có credentials, chạy với tài khoản thử riêng để xác minh Sheets, Drive, Firebase, FCM và Cron. T24 xử lý phần tài liệu API, dữ liệu và theo dõi quy mô.
+
+## T16, T22, T23 — thử nghiệm trên Windows 05/12/2026
+
+- Phụ trách: Codex Desktop. Nhánh `codex/sheets-test-pilot`, cơ sở `c7cd165`; commit bàn giao là commit chứa mục này.
+- Đã tạo spreadsheet riêng tư [Cưng Tea Manager — DB thử nghiệm](https://docs.google.com/spreadsheets/d/1ZSz-nFXmxFrAgfiL7eHHhYZaugFIxNiUE9KnPQ_5tTQ/edit). Hiện chỉ có tab trống `ChuaKhoiTao`, chưa có schema và chưa cấp quyền cho service account. Bảng tiến độ là file riêng.
+- Demo Windows: website và API hoạt động, ghi và đọc lại nguyên liệu giả, E2E kiểm tra dữ liệu sau tải lại. Truy cập IP Wi-Fi từ máy chủ đã trả HTTP 200; chưa thử trên iPhone thật. HTTP qua Wi-Fi có thể không hỗ trợ `crypto.randomUUID` trên điện thoại.
+- Cục bộ: `pnpm lint`, `pnpm typecheck`, `pnpm test` (17/17), `pnpm build`, `pnpm test:e2e` (8/8) đạt. Lần E2E đầu lỗi chờ thông báo, chạy riêng và chạy lại toàn bộ đều đạt. Dùng Chrome đã cài và pnpm 11.25.0. Lint trên Windows cần checkout LF; lần đầu checkout CRLF gây lỗi định dạng, sau chuẩn hóa checkout lint đạt.
+- Worker production cục bộ thiếu cấu hình trả HTTP 503 `CONFIG`, không dùng demo. Chưa thử Sheets, Firebase Auth, FCM, Drive hay cạnh tranh qua dịch vụ thật.
+- Bước tiếp: tạo Google Cloud project thử nghiệm, bật Sheets API, tạo service account, cấp Editor chỉ cho spreadsheet trên; cung cấp `SHEETS_ID`, `GOOGLE_CLIENT_EMAIL`, `GOOGLE_PRIVATE_KEY` qua shell riêng hoặc secret backend, không commit. Tạo Firebase test project, cấu hình Auth và các biến trong `.env.example`. Chạy `pnpm schema`, `pnpm schema --apply`, kiểm tra lại và chạy lại `--apply`; sau khi 23 tab hợp lệ, xóa tab trống `ChuaKhoiTao` nếu vẫn trống. Sau bootstrap thử API production, khởi động lại coordinator, tranh suất, idempotency và version, rồi cập nhật bằng chứng.
+
+## T16 / T23 — cập nhật thử nghiệm Google Sheets, 05/12/2026
+
+- Project `cung-tea-manager-test`, service account riêng được cấp Editor cho spreadsheet thử nghiệm. Đã chạy `schema --apply` hai lần: tạo 23 bảng, lần sau kiểm tra hợp lệ. Tab tạm trống đã xóa. Các bảng chứa dữ liệu hư cấu dùng để thử, không phải dữ liệu vận hành; không chạy bootstrap trước khi xử lý dữ liệu thử có kiểm soát.
+- Dùng API Hono cùng `SheetsStore` và `coordinated` cục bộ với định danh giả: API đã ghi và đọc Google Sheets thật; ghi lặp idempotency không nhân bản, phiên bản cũ trả 409, hai yêu cầu tranh một suất tạo một xác nhận và một chờ, dữ liệu còn sau tạo lại store và coordinator. Schema và ID được kiểm tra khi đọc store.
+- Đây không phải kiểm thử Firebase Auth thật hay Cloudflare Durable Object thật. Firebase, FCM, Drive backup, Cron, phục hồi pending và quota vẫn chưa xác minh; production Worker thiếu cấu hình trước đó trả 503. Không có triển khai công khai.
+- `pnpm schema` và `pnpm bootstrap` cần Node 24 bật `--experimental-transform-types`; đã cập nhật lệnh để tránh lỗi Node strip-only. Khóa JSON để ngoài Git, không ghi khóa hoặc token vào tài liệu.
+- Tiếp theo: thiết lập Firebase project thử, dùng UID thật và bootstrap trong spreadsheet sạch hoặc cô lập dữ liệu thử, kiểm thử Worker/Durable Object và các dịch vụ còn lại, cập nhật bảng tiến độ theo bằng chứng.
+
+## T32 — tích hợp xem thử, 05/12/2026
+
+- Codex đã áp dụng thay đổi giao diện từ nhánh `codex/t32-work-navigation` (mã `a6d0259`, `97ba6fc`) vào checkout `E:\cungteamanager`, nhánh `codex/t28-integrate-agents`; thay đổi tích hợp chưa commit hoặc push. Giữ nguyên thay đổi ca làm đang dở. Phạm vi: `apps/web/src/features/admin.tsx`, `operations.tsx`, `style.css`, `tests/website.spec.ts`, `tests/work-navigation.spec.ts`.
+- Server demo checkout chính `http://127.0.0.1:3000/#work/stock` đã hiển thị ba mục và bộ lọc Hôm nay/Tùy chỉnh. Typecheck, Biome các tệp liên quan và Playwright điều hướng/bộ lọc đạt. Cổng 3104 thuộc worktree T31 riêng; chưa thay đổi server đó. Chưa kiểm tra điện thoại thật; bước tiếp theo rà soát, tích hợp cùng phần ca làm và commit theo phạm vi.
+- T32 tiếp tục: căn ô chọn báo cáo/ngày cùng hàng tiêu đề trên mobile; Biome đạt, kiểm tra trình duyệt 360/390 px cùng hàng và không tràn ngang. Đã áp dụng vào demo cổng 3000, thay đổi chưa commit/push.
+- T32 tiếp tục: bốn ô trạng thái lọc danh sách, bấm lại bỏ lọc; bộ lọc tình trạng đồng bộ với Tùy chỉnh và báo khi không có kết quả. Playwright và Biome đạt; xác minh trực tiếp cổng 3000. Thay đổi chưa commit/push.
+
+## T33 — Phân màu thông báo, 05/12/2026
+
+- Phụ trách Codex; đã chạy demo, cần rà soát và commit. Checkout `E:\cungteamanager`, nhánh `codex/t28-integrate-agents`; chưa commit/push. Phạm vi `apps/web/src/main.tsx`, `apps/web/src/lib/notifications.ts`, `apps/web/src/style.css`, `tests/notifications.test.ts`; giữ thay đổi đang có.
+- Phân loại theo tiêu đề/trang vì dữ liệu chưa có trường loại; gắn màu và nhãn Nguyên liệu, Checklist, Ca làm, Chấm công, Tiền lương, Khác, tách trạng thái chưa đọc. Nội dung tùy ý có thể phân loại chưa chính xác khi trùng từ khóa.
+- 8 Vitest, typecheck, build, Biome đạt; đã xem popup demo với 3 loại. Cần kiểm tra điện thoại thật và rà soát thay đổi trước khi commit.
+
+## T35 — Tích hợp giao diện lịch tuần Ca làm, 05/12/2026
+
+- Phụ trách: Codex; trạng thái: đã tích hợp để xem demo, còn kiểm tra điện thoại thật và rà soát trước commit. Checkout `E:\cungteamanager`, nhánh `codex/t28-integrate-agents`, HEAD `c65994d`; thay đổi chưa commit/push. Nguồn worktree `E:\cungteamanager-t34`, nhánh `codex/t34-shift-ui`.
+- Phạm vi: `apps/web/src/features/operations.tsx`, `apps/web/src/style.css`, `tests/website.spec.ts`, `tests/shift-week.spec.ts`; đã giữ các thay đổi khác đang có. Giao diện nhân viên hiển thị lịch dọc, dải ngày, hai chế độ ngày/tuần và xác nhận hủy, giữ nguyên nghiệp vụ.
+- Demo `http://127.0.0.1:3000/#shifts`: đăng nhập vai trò Nhân viên, xem tại 390×844 có 7 ngày, 7 ca, không tràn ngang. Typecheck và lint đạt; 5 Playwright liên quan đạt trên server 3116 với dữ liệu thử riêng. Chưa kiểm tra điện thoại thật, chưa commit hoặc push. Tiếp theo: thử điện thoại, rà soát thay đổi và commit theo phạm vi.
+
+## T41 — Đồng bộ Admin Mobile theo Figma, 07/12/2026
+
+- Codex đã triển khai bốn màn trong node `49:4812`, khu vực «V6 · 01 · Vận hành mỗi ngày» của file Admin Mobile V5. Worktree `E:/cungteamanager-t41`, nhánh `codex/t41-admin-mobile-v5`, commit giao diện `c4d068e` dựa trên `f3f9b0f`. Nhánh nguồn cục bộ, chưa push. Kết quả tích hợp ghi bên dưới.
+- Tổng quan có chỉ số và thao tác nhanh. Ca làm chọn ngày trong tuần và thu gọn thao tác phụ trên thẻ ca. Yêu cầu lọc theo loại và phân biệt mục chờ duyệt với lịch sử. Cấu hình có thanh lưu cố định và lưu qua API hiện có. Phạm vi gồm `apps/web/src/{main.tsx,admin-mobile.css,features/{dashboard,operations,admin}.tsx}` và `tests/{admin-mobile-v3,admin-mobile-v5,website}.spec.ts`.
+- Build, lint, typecheck, 103 Vitest và 42 Playwright đạt. Chromium đã kiểm tra cả bốn màn tại 360, 390 và 430 px, gồm vị trí thanh Lưu và tràn ngang. Demo dữ liệu hư cấu tại `http://127.0.0.1:3041/#overview`. Bảng theo dõi đã ghi T41 ở «Danh sách việc» và «Ghi chú».
+- Lịch Admin mobile bắt đầu vào thứ Hai.
+
+### T41 — Tích hợp vào checkout chính, 07/12/2026
+
+- Codex đã tích hợp T41 vào `E:/cungteamanager` trên `codex/t28-integrate-agents` tại `c65994d`. Tám tệp mã và kiểm thử khớp commit nguồn `c4d068e`. Đã đối chiếu nội dung 31 tệp có thay đổi ngoài phạm vi tích hợp. Phần tích hợp đang ở working tree, chưa commit hoặc push.
+- Demo chính `http://127.0.0.1:3000/#overview` đã phục vụ bản T41. Chromium kiểm tra cả bốn màn ở 360, 390 và 430 px. Build, lint, typecheck, 103 Vitest và 42 Playwright đạt trên checkout chính. Playwright dùng cổng 3100 và tệp dữ liệu riêng.
+- Tiếp theo là thử trên điện thoại thật. Ba trường cấu hình giờ mở cửa, giờ đóng cửa và ngày bắt đầu tuần cần hỗ trợ từ hợp đồng dữ liệu.

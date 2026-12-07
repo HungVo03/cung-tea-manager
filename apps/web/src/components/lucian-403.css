@@ -1,0 +1,290 @@
+/* Lucian UX/UI Prompt #403 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#403 */
+.u403 {
+  position: relative;
+  width: 100%;
+  height: auto;
+  display: grid;
+  place-items: center;
+}
+.u403-form {
+  width: 100%;
+  margin: 0;
+}
+.u403-f {
+  position: relative;
+  height: 52px;
+  border-radius: 12px;
+  background: var(--ux-surface);
+  box-shadow: inset 0 0 0 1px var(--ux-line-2);
+  transition: box-shadow 0.2s;
+}
+.u403-f + .u403-f {
+  margin-top: 10px;
+}
+.u403-f:hover {
+  box-shadow: inset 0 0 0 1px var(--ux-ink-3);
+}
+.u403-f.is-f {
+  box-shadow:
+    inset 0 0 0 1.5px var(--ux-accent),
+    0 0 0 4px var(--ux-accent-soft);
+}
+.u403-f.is-err {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ux-danger) 55%, transparent);
+}
+.u403-f::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ux-danger);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.5s var(--ux-ease);
+}
+.u403-f.is-err::after {
+  transform: scaleX(1);
+}
+.u403-f.is-shake {
+  animation: u403-shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+@keyframes u403-shake {
+  15% {
+    transform: translateX(-7px);
+  }
+  35% {
+    transform: translateX(6px);
+  }
+  55% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(2px);
+  }
+}
+.u403-f label {
+  position: absolute;
+  left: 15px;
+  top: 17px;
+  font-size: 14px;
+  color: var(--ux-ink-3);
+  transform-origin: left top;
+  transition:
+    transform 0.4s var(--ux-spring),
+    color 0.2s;
+  pointer-events: none;
+}
+.u403-f.is-up label {
+  transform: translateY(-10px) scale(0.76);
+  color: var(--ux-ink-2);
+}
+.u403-f.is-f label {
+  color: var(--ux-accent);
+}
+.u403-f.is-err label {
+  color: var(--ux-danger);
+}
+.u403-in {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 21px 15px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  outline: none;
+  font-size: 14px;
+  color: var(--ux-ink);
+}
+.u403 .u403-in:focus-visible {
+  outline: none;
+}
+.u403-in[type="password"] {
+  letter-spacing: 0.14em;
+}
+.u403-pw .u403-in {
+  padding-right: 48px;
+}
+.u403-eye {
+  position: absolute;
+  right: 8px;
+  top: 9px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ux-ink-3);
+  transition:
+    color 0.2s,
+    background 0.2s;
+}
+.u403-eye:hover {
+  color: var(--ux-ink);
+  background: var(--ux-surface-2);
+}
+.u403 .u403-eye:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: -2px;
+}
+.u403-eye svg {
+  width: 20px;
+  height: 20px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.u403-eye .lid {
+  transform-origin: 10px 10px;
+  transform: scaleY(0.1);
+  transition: transform 0.45s var(--ux-spring);
+}
+.u403-eye .lash {
+  opacity: 1;
+  transition:
+    opacity 0.2s,
+    transform 0.4s var(--ux-spring);
+  transform-origin: 10px 10px;
+}
+.u403-eye[aria-pressed="true"] .lid {
+  transform: none;
+}
+.u403-eye[aria-pressed="true"] .lash {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+.u403-msg {
+  min-height: 24px;
+  margin: 0;
+  padding: 6px 4px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ux-danger);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 0.2s,
+    transform 0.35s var(--ux-spring);
+}
+.u403-msg.is-on {
+  opacity: 1;
+  transform: none;
+}
+.u403-go {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 48px;
+  margin: 6px auto 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: var(--ux-accent);
+  color: var(--ux-accent-ink);
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow: hidden;
+  transition:
+    width 0.55s var(--ux-spring),
+    border-radius 0.45s var(--ux-ease),
+    background 0.35s,
+    color 0.35s,
+    transform 0.4s var(--ux-spring);
+}
+.u403-go:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: var(--green-hover, var(--ux-accent));
+}
+.u403-go:active:not(:disabled) {
+  transform: scale(0.97, 0.94);
+  transition-duration: 0.55s, 0.45s, 0.35s, 0.35s, 0.1s;
+}
+.u403 .u403-go:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 3px;
+}
+.u403-go > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 0.2s,
+    transform 0.4s var(--ux-spring);
+}
+.u403-go i {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  opacity: 0;
+  transform: scale(0.5);
+  animation: u403-spin 0.7s linear infinite;
+}
+.u403-go svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transform: scale(0.5);
+}
+.u403-go svg path {
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  transition: stroke-dashoffset 0.4s var(--ux-ease) 0.1s;
+}
+@keyframes u403-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+.u403-go.is-busy,
+.u403-go.is-ok {
+  width: 48px;
+  border-radius: 24px;
+  cursor: default;
+}
+.u403-go.is-busy span,
+.u403-go.is-ok span {
+  opacity: 0;
+  transform: scale(0.8);
+}
+.u403-go.is-busy i {
+  opacity: 1;
+  transform: none;
+}
+.u403-go.is-ok {
+  background: var(--ux-mint);
+  color: #ffffff;
+}
+.u403-go.is-ok svg {
+  opacity: 1;
+  transform: none;
+}
+.u403-go.is-ok svg path {
+  stroke-dashoffset: 0;
+}
+.u403-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+@media (max-width: 639px) {
+  .u403-in {
+    font-size: 16px;
+  }
+}
