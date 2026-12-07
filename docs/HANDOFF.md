@@ -5,7 +5,7 @@
 - Codex, `codex/t46-production`, mã triển khai `706df1a`, chưa push. Worker production chạy 100% phiên bản `72b239bd-f0ad-41dd-8ff1-a6ea624d18e3`. Bản trước để khôi phục là `102bfd72-c113-4b98-aa50-67c40b66272f`.
 - Gộp T44 và T45 với phần Antigravity bàn giao ở T42 về GPS và lọc Wi-Fi theo IPv4/IPv6/CIDR. Giữ địa chỉ HTTPS và schema Google Sheets production đang dùng. Phạm vi gồm API, `packages/contracts`, các màn Đăng nhập, Nhân viên, Thêm, Cấu hình, Hôm nay và kiểm thử liên quan.
 - Cấp vai trò tùy chỉnh `TeaEmployeeProvisioning` cho tài khoản dịch vụ Worker với đúng hai quyền `firebaseauth.users.create` và `firebaseauth.users.get`.
-- Đạt lint, typecheck, build, 111 Vitest và 48 Playwright qua hai lượt. Một tiến trình Playwright thoát bất ngờ ở lượt đầu và bài đó đạt khi chạy lại. Đã cập nhật mock bài khôi phục phiên sang API đăng nhập bằng email.
+- Đạt lint, typecheck, build, 111 Vitest và 48/48 Playwright trong lần chạy lại toàn bộ. Đã cập nhật mock bài khôi phục phiên sang API đăng nhập bằng email.
 - Production đã xác minh giao diện đăng ký, từ chối yêu cầu thiếu dữ liệu, từ chối truy cập chưa đăng nhập, cấu hình Web Push và service worker. Đang chờ phối hợp với người dùng để tạo một đăng ký thử, xác nhận push khi app đóng và duyệt trên điện thoại thật.
 
 ## T45 — Cấp tài khoản và duyệt tự đăng ký, 07/12/2026
