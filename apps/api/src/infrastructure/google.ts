@@ -258,7 +258,7 @@ export class GoogleClient {
     const key = await importPKCS8(this.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n'), 'RS256')
     const assertion = await new SignJWT({
       scope:
-        'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/firebase.messaging',
+        'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/identitytoolkit',
     })
       .setProtectedHeader({ alg: 'RS256' })
       .setIssuer(this.env.GOOGLE_CLIENT_EMAIL)
@@ -297,6 +297,42 @@ export class GoogleClient {
       if (attempt < 2) await backoff(attempt)
     }
     throw unavailable('Google đang quá tải hoặc mất kết nối.')
+  }
+  async provisionEmployee(project: string, apiKey: string, email: string, name: string) {
+    const normalizedEmail = email.toLowerCase()
+    // A retry after a failed Sheets write must recover the same account.
+    const emailHash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalizedEmail))
+    const localId = `crew-${Array.from(new Uint8Array(emailHash), (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+    const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(project)}/accounts`
+    const post = (url: string, body: object) =>
+      this.request(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const response = await post(`${url}?key=${encodeURIComponent(apiKey)}`, {
+      localId,
+      email: normalizedEmail,
+      displayName: name,
+      password: crypto.randomUUID() + crypto.randomUUID(),
+    })
+    if (response.ok && ((await response.json()) as { localId?: string }).localId === localId) return localId
+    if (response.status === 400 || response.status === 409) {
+      const lookup = await post(`${url}:lookup`, { localId: [localId] })
+      if (lookup.ok) {
+        const { users } = (await lookup.json()) as {
+          users?: { localId: string; email: string; disabled?: boolean }[]
+        }
+        if (
+          users?.some((user) => user.localId === localId && user.email === normalizedEmail && !user.disabled)
+        )
+          return localId
+      }
+      const detail = (await response.json().catch(() => null)) as { error?: { message?: string } } | null
+      if (detail?.error?.message === 'EMAIL_EXISTS')
+        throw new Problem(409, 'CONFLICT', 'Email đã có tài khoản Firebase. Hãy liên hệ quản trị viên.')
+    }
+    throw unavailable('Không thể tạo tài khoản đăng nhập Firebase. Hãy thử lại.')
   }
   async batch(requests: unknown[]) {
     return this.request(this.url(':batchUpdate'), {

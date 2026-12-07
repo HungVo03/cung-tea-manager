@@ -84,7 +84,15 @@ export function Dialog({
   const titleId = useId()
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
-    ref.current?.showModal()
+    const dialog = ref.current
+    const trigger = document.activeElement
+    dialog?.showModal()
+    return () => {
+      dialog?.close()
+      queueMicrotask(() => {
+        if (!dialog?.open && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
+      })
+    }
   }, [])
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Native dialog handles Escape via onCancel; backdrop click closes sheet.
@@ -100,10 +108,9 @@ export function Dialog({
         if (e.target === ref.current) onClose()
       }}
     >
-      <div className="dialog-handle" aria-hidden="true" />
       <div className="dialog-heading">
         <h2 id={titleId}>{title}</h2>
-        <button type="button" className="icon-button" aria-label="Đóng" onClick={onClose}>
+        <button type="button" className="icon-button dialog-close" aria-label="Đóng" onClick={onClose}>
           <X size={18} strokeWidth={1.75} />
         </button>
       </div>

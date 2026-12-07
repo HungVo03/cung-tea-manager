@@ -34,11 +34,11 @@ Cloudflare có Durable Objects SQLite ở gói Free. Google Sheets có hạn m�
 
 ## Firebase
 
-1. Bật Email/Password Authentication, tạo tài khoản chủ quán rồi gắn UID vào hồ sơ bằng script bootstrap. Sau đó tạo tài khoản Firebase và gắn UID đúng cho từng nhân viên ở màn hình Nhân viên.
-2. Cấu hình FIREBASE_PROJECT_ID và FIREBASE_API_KEY. Backend xác minh chữ ký, issuer, audience và token expiry, sau đó lấy quyền từ hồ sơ đang hoạt động trong Sheets.
-3. Với thông báo đẩy, bật FCM HTTP v1 và cấp quyền gửi thông báo cho service account. Cấu hình Firebase web app và VAPID public key, dùng giao diện Cá nhân trên HTTPS để đăng ký trình duyệt. Cấu hình FIREBASE_APP_ID, FIREBASE_MESSAGING_SENDER_ID và FIREBASE_VAPID_KEY để bật tùy chọn cho web. Lời nhắc bên trong ứng dụng vẫn dùng bảng Notifications.
+1. Bật Email/Password Authentication, tạo tài khoản chủ quán rồi gắn UID vào hồ sơ bằng script bootstrap. Giữ đăng ký công khai ở trạng thái tắt. Worker tạo tài khoản Firebase theo email khi thêm nhân viên và tự gắn UID. Nhân viên chọn **Quên mật khẩu?** để tự đặt mật khẩu.
+2. Cấu hình FIREBASE_PROJECT_ID và FIREBASE_API_KEY. Cấp tài khoản dịch vụ Worker quyền `firebaseauth.users.create` và `firebaseauth.users.get` trong dự án Firebase để tạo tài khoản và đối soát khi thử lại. Backend xác minh chữ ký, issuer, audience và token expiry, sau đó lấy quyền từ hồ sơ đang hoạt động trong Sheets.
+3. Với thông báo đẩy, bật FCM HTTP v1 và cấp quyền gửi thông báo cho service account. Cấu hình Firebase web app và VAPID public key, dùng **Thêm → Bật thông báo** hoặc **Cá nhân** trên HTTPS để đăng ký trình duyệt. Cấu hình FIREBASE_APP_ID, FIREBASE_MESSAGING_SENDER_ID và FIREBASE_VAPID_KEY để bật tùy chọn cho web. Lời nhắc bên trong ứng dụng vẫn dùng bảng Notifications.
 4. Trong Firebase Console, mở **Project settings → Cloud Messaging → Web Push certificates** để lấy khóa công khai VAPID. Với dự án mới, tạo cặp khóa một lần. Lấy App ID và Messaging Sender ID từ cấu hình ứng dụng Web ở tab General.
-5. Sau khi nạp đủ cấu hình vào Worker, kiểm tra `GET /api/v1/config` có `data.identity.push`. Trên điện thoại, mở **Cá nhân** hoặc **Thêm → Tài khoản**, bật thông báo và chọn **Cho phép**. Với iPhone hoặc iPad từ 16.4, thêm ứng dụng vào màn hình chính rồi mở từ biểu tượng.
+5. Sau khi nạp đủ cấu hình vào Worker, kiểm tra `GET /api/v1/config` có `data.identity.push`. Trên điện thoại, chọn **Thêm → Bật thông báo** hoặc bật trong **Cá nhân** và chọn **Cho phép**. Với iPhone hoặc iPad từ 16.4, thêm ứng dụng vào màn hình chính rồi mở từ biểu tượng.
 6. Thử bằng tài khoản và thông báo riêng trong môi trường thử. Kiểm tra khi đã đóng ứng dụng, lúc khóa màn hình, khi chạm vào tin và sau khi tắt thông báo trên thiết bị. Cron và Google Drive cũng cần kiểm thử với cấu hình thật riêng.
 
 - [Xác minh Firebase ID token](https://firebase.google.com/docs/auth/admin/verify-id-tokens)

@@ -870,6 +870,7 @@ export function More(
   },
 ) {
   const { data, save, token, flash, identity, onLogout, initialTab, go } = props
+  const pushDevice = usePushDevice(token, identity?.push, flash)
   const canReports = can(data, 'reports')
   const canPayroll = can(data, 'payroll')
   const canBackup = can(data, 'settings.backup')
@@ -1026,6 +1027,36 @@ export function More(
         </div>
       ) : (
         <div className="admin-more-hub">
+          <button
+            type="button"
+            className="admin-hub-link admin-push-link"
+            disabled={
+              !identity?.push ||
+              pushDevice.pushBusy ||
+              pushDevice.devices.isPending ||
+              Boolean(pushDevice.currentDevice)
+            }
+            onClick={() => void pushDevice.togglePush()}
+          >
+            <span className="admin-push-icon" aria-hidden="true">
+              <Bell size={20} />
+            </span>
+            <span className="admin-push-copy">
+              <strong>{pushDevice.currentDevice ? 'Đã bật thông báo' : 'Bật thông báo'}</strong>
+              <small>
+                {!identity?.push
+                  ? 'Thông báo đẩy chưa khả dụng'
+                  : pushDevice.pushBusy
+                    ? 'Đang bật trên thiết bị này…'
+                    : pushDevice.currentDevice
+                      ? 'Thiết bị này đang nhận thông báo'
+                      : pushDevice.needsHomeScreen
+                        ? 'Thêm ứng dụng vào màn hình chính để nhận tin'
+                        : 'Nhận tin trên thiết bị này khi đóng ứng dụng'}
+              </small>
+            </span>
+            {!pushDevice.currentDevice && identity?.push && <span aria-hidden="true">›</span>}
+          </button>
           {canReports && (
             <button type="button" className="admin-report-preview" onClick={() => setTab('Báo cáo')}>
               <strong>Báo cáo</strong>
@@ -1682,29 +1713,18 @@ export function More(
     </div>
   )
 }
-export function Profile({
-  data,
-  token,
-  identity,
-  flash,
-  onLogout,
-}: {
-  data: Workspace
-  token: string
-  identity?: { apiKey: string; push?: PushConfig }
-  flash: PageProps['flash']
-  onLogout: () => void
-}) {
+function usePushDevice(
+  token: string,
+  push: PushConfig | undefined,
+  flash: PageProps['flash'],
+  enabled = false,
+) {
   const devices = useQuery({
     queryKey: ['devices', token],
     queryFn: () => api<{ id: string; label: string; active: boolean }[]>('devices', token),
+    enabled: enabled || Boolean(push),
   })
-  const staff = isStaff(data)
-  const [logoutChoice, setLogoutChoice] = useState<'current' | 'all'>()
-  const [logoutBusy, setLogoutBusy] = useState(false)
-  const [password, setPassword] = useState(false)
   const [pushBusy, setPushBusy] = useState(false)
-  const push = identity?.push
   const needsHomeScreen =
     (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) &&
@@ -1745,6 +1765,31 @@ export function Profile({
       setPushBusy(false)
     }
   }
+  const currentDevice = devices.data?.find(
+    (device) => device.active && device.id === localStorage.getItem('cung-tea-push-device'),
+  )
+  return { devices, currentDevice, needsHomeScreen, pushBusy, pushHelp, togglePush }
+}
+
+export function Profile({
+  data,
+  token,
+  identity,
+  flash,
+  onLogout,
+}: {
+  data: Workspace
+  token: string
+  identity?: { apiKey: string; push?: PushConfig }
+  flash: PageProps['flash']
+  onLogout: () => void
+}) {
+  const staff = isStaff(data)
+  const [logoutChoice, setLogoutChoice] = useState<'current' | 'all'>()
+  const [logoutBusy, setLogoutBusy] = useState(false)
+  const [password, setPassword] = useState(false)
+  const push = identity?.push
+  const { devices, currentDevice, pushBusy, pushHelp, togglePush } = usePushDevice(token, push, flash, true)
   const revokeSessions = async () => {
     setLogoutBusy(true)
     try {
@@ -1757,9 +1802,6 @@ export function Profile({
       setLogoutBusy(false)
     }
   }
-  const currentDevice = devices.data?.find(
-    (device) => device.active && device.id === localStorage.getItem('cung-tea-push-device'),
-  )
   const employee = data.employees.find((e) => e.id === data.me.id)
   return (
     <div className={staff ? 'stack staff-profile' : 'stack'}>

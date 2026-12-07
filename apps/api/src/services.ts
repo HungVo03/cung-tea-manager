@@ -359,6 +359,14 @@ export function mutate(db: Tables, input: Mutation): unknown {
     right(method === 'POST' ? 'employees.create' : 'employees.edit')
     const item = employeeInput.parse(body)
     const existing = method === 'PATCH' ? byId(db.Employees, id) : undefined
+    if (mode === 'production') {
+      requireThat(
+        !existing?.uid || item.email.toLowerCase() === existing.email.toLowerCase(),
+        'Email của tài khoản đã liên kết không thể sửa trong hồ sơ này.',
+        409,
+      )
+      item.uid = existing?.uid
+    }
     requireThat(
       !item.employmentStatus || item.active === (item.employmentStatus === 'ACTIVE'),
       'Trạng thái tài khoản không hợp lệ.',

@@ -306,14 +306,13 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                 {
                   name: v.name,
                   email: v.email,
-                  phone: v.phone,
+                  phone: v.phone ?? '',
                   role: v.role ?? employee?.role ?? 'EMPLOYEE',
                   active: employmentStatus === 'ACTIVE',
                   employmentStatus,
                   startedOn: v.startedOn || undefined,
                   avatarUrl: avatarUrl || undefined,
                   notes: v.notes || undefined,
-                  uid: v.uid || undefined,
                   version: employee?.version,
                 },
                 employee ? 'PATCH' : 'POST',
@@ -321,13 +320,17 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
             }}
           >
             <Field label="Họ và tên">
-              <input name="name" required maxLength={150} defaultValue={employee?.name} />
+              <input name="name" autoComplete="name" required maxLength={150} defaultValue={employee?.name} />
             </Field>
-            <Field label="Email">
-              <input name="email" type="email" required defaultValue={employee?.email} />
-            </Field>
-            <Field label="Điện thoại">
-              <input name="phone" type="tel" defaultValue={employee?.phone} />
+            <Field label="Email đăng nhập">
+              <input
+                name="email"
+                type="email"
+                autoComplete="email"
+                required
+                readOnly={data.mode === 'production' && Boolean(employee?.uid)}
+                defaultValue={employee?.email}
+              />
             </Field>
             <Field label="Chức vụ">
               <select
@@ -339,7 +342,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                   .filter(
                     (role) =>
                       data.me.role === 'OWNER' ||
-                      can(data, 'settings.roles') ||
+                      (can(data, 'settings.roles') && role.code !== 'OWNER') ||
                       role.code === 'EMPLOYEE' ||
                       role.code === employee?.role,
                   )
@@ -350,59 +353,68 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                   ))}
               </select>
             </Field>
-            {data.mode === 'production' && (
-              <Field label="UID Firebase">
-                <input name="uid" defaultValue={employee?.uid} />
-              </Field>
+            {!employee && data.mode === 'production' && (
+              <p className="dialog-hint">
+                Nhân viên dùng email này và chọn Quên mật khẩu? để đặt mật khẩu lần đầu.
+              </p>
             )}
-            <Field label="Ngày bắt đầu">
-              <input name="startedOn" type="date" defaultValue={employee?.startedOn} />
-            </Field>
-            <Field label="Ảnh đại diện">
-              <div className="actions">
-                <input
-                  name="avatarUrl"
-                  type="url"
-                  value={avatarUrl}
-                  onChange={(e) => setAvatarUrl(e.target.value)}
-                  placeholder="https://... hoặc tải ảnh"
-                />
-                <label className="btn btn-secondary">
-                  {avatarBusy ? 'Đang tải…' : 'Tải ảnh'}
+            {employee && (
+              <>
+                <Field label="Điện thoại">
+                  <input
+                    name="phone"
+                    type="tel"
+                    autoComplete="tel"
+                    maxLength={30}
+                    defaultValue={employee.phone}
+                  />
+                </Field>
+                <Field label="Ngày bắt đầu">
+                  <input name="startedOn" type="date" defaultValue={employee.startedOn} />
+                </Field>
+                <Field label="Ảnh đại diện">
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
-                    hidden
                     onChange={(e) => {
-                      const f = e.target.files?.[0]
-                      if (!f) return
+                      const file = e.target.files?.[0]
+                      if (!file) return
                       setAvatarBusy(true)
-                      void uploadImage(f, token)
-                        .then((url) => setAvatarUrl(url))
+                      void uploadImage(file, token)
+                        .then(setAvatarUrl)
                         .catch((err) => flash((err as Error).message, true))
                         .finally(() => setAvatarBusy(false))
                     }}
                   />
-                </label>
-              </div>
-            </Field>
-            <Field label="Ghi chú">
-              <textarea name="notes" defaultValue={employee?.notes} maxLength={1000} />
-            </Field>
-            <Field label="Trạng thái">
-              <select
-                name="employmentStatus"
-                disabled={!!employee && (!canLock || employee.id === data.me.id)}
-                defaultValue={
-                  employee?.employmentStatus ?? (employee?.active === false ? 'LOCKED' : 'ACTIVE')
-                }
-              >
-                <option value="ACTIVE">Đang hoạt động</option>
-                <option value="LOCKED">Tạm khóa</option>
-                <option value="LEFT">Đã nghỉ</option>
-              </select>
-            </Field>
-            <FormActions busy={busy} close={close} />
+                </Field>
+                {avatarBusy && (
+                  <p className="dialog-hint" role="status">
+                    Đang tải ảnh…
+                  </p>
+                )}
+                <Field label="Ghi chú">
+                  <textarea name="notes" defaultValue={employee.notes} maxLength={1000} />
+                </Field>
+                <Field label="Trạng thái">
+                  <select
+                    name="employmentStatus"
+                    disabled={!!employee && (!canLock || employee.id === data.me.id)}
+                    defaultValue={
+                      employee?.employmentStatus ?? (employee?.active === false ? 'LOCKED' : 'ACTIVE')
+                    }
+                  >
+                    <option value="ACTIVE">Đang hoạt động</option>
+                    <option value="LOCKED">Tạm khóa</option>
+                    <option value="LEFT">Đã nghỉ</option>
+                  </select>
+                </Field>
+              </>
+            )}
+            <FormActions
+              busy={busy || avatarBusy}
+              close={close}
+              label={employee ? 'Lưu thay đổi' : 'Thêm nhân viên'}
+            />
           </form>
         </Dialog>
       )}

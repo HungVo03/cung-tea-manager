@@ -27,6 +27,7 @@ type Options = {
     apiKey: string
     push?: { apiKey: string; projectId: string; appId: string; messagingSenderId: string; vapidKey: string }
   }
+  provisionEmployee?: (email: string, name: string) => Promise<string>
   afterWrite?: () => void
   needLocation?: () => boolean
   pending?: {
@@ -249,6 +250,19 @@ export function createApi(options: Options) {
           404,
         )
         const result = mutate(db, { method, resource, id, body, me, clock: now, ip, mode })
+        if (mode === 'production' && resource === 'employees') {
+          const employee = result as Tables['Employees'][number]
+          if (employee.active && !employee.uid) {
+            requireThat(options.provisionEmployee, 'Chưa cấu hình tạo tài khoản Firebase.', 503)
+            const employeeUid = await options.provisionEmployee(employee.email, employee.name)
+            requireThat(
+              employeeUid && !db.Employees.some((other) => other.uid === employeeUid),
+              'Tài khoản đăng nhập đã được sử dụng.',
+              409,
+            )
+            employee.uid = employeeUid
+          }
+        }
         if (operationId && resource !== 'demo-reset' && resource !== 'restore')
           db.Operations.push({
             id: operationId,
