@@ -2,8 +2,9 @@
 
 ## T51 — Đồng bộ giao diện crafting-ui, Brand Sound «Cưng Chime & Boba Pop», Dropdown Avatar Lucian #408 & Nhập mẻ nguyên liệu mới (Admin), 07/12/2026
 
-- Phụ trách: Antigravity (`superpowers` + `crafting-ui`: `lucian-uxui` `#408`, `#074`, `#416`, `#433` + `unslop`); trạng thái **Hoàn tất mã, kiểm thử tự động & E2E đầy đủ**.
-- Nhánh & Git: Worktree `E:/cungteamanager-t51`, nhánh `antigravity/t51-ui-brand-sound` tách từ `origin/main` (`538fb3d`), chưa push.
+- Phụ trách: Antigravity (`superpowers` + `crafting-ui`: `lucian-uxui` `#408`, `#074`, `#416`, `#433` + `unslop`); trạng thái **Đã đồng bộ nền T50, push GitHub và triển khai Production**.
+- Nhánh & Git: Worktree `E:/cungteamanager-t51`, nhánh `antigravity/t51-ui-brand-sound` rebase trên `origin/main` (`538fb3d`, đã gồm PR #3 T50), commit tính năng `0c6e20c`, đã push lên `origin/antigravity/t51-ui-brand-sound` (không push trực tiếp vào `main`; tạo PR tại `https://github.com/HungVo03/cung-tea-manager/pull/new/antigravity/t51-ui-brand-sound`).
+- Production: Worker `cung-tea-manager` tại `https://cung-tea-manager.cung-tea.workers.dev` (cron `*/15 * * * *`), phiên bản **`fa86bdce-2a53-48c6-a129-1f88be4fd1e4`** (bản trước T50 để khôi phục: `59a39b12-b2ae-4002-bd84-aefc37aa3716`), giữ nguyên đủ bindings `TEA_STORE`, `STORAGE` (R2) và 3 biến môi trường `DRIVE_PHOTOS_*` bằng `--keep-vars`.
 - Phạm vi file T51:
   - `packages/contracts/src/index.ts`, `apps/api/src/{services,views,openapi}.ts`
   - `apps/web/{index.html,public/manifest.webmanifest}`, `apps/web/src/{style.css,admin-mobile.css,main.tsx}`
@@ -16,8 +17,8 @@
   - **Brand Sound «Cưng Chime & Boba Pop»**: module Web Audio API (`brand-sound.ts`: Boba Pop `420–580–380 Hz` nối hợp âm `C6–E6–G6`, reverb `1,1s`, limiter hướng `-14 LUFS`, cooldown `2,5s`), tự phát khi có thông báo chưa đọc mới, công tắc bật/tắt trên bảng `#074` và thẻ nghe thử (`BrandSoundPreviewCard`) tại _Cài đặt thông báo_ / _Cá nhân_.
   - **Motion & Dropdown Avatar Lucian `#408`**: thêm thanh trượt định vị GPU `.today-tabs-thumb` cho tab màn _Hôm nay_ (Nhân viên); port `AccountMenu` (`#408`) hợp nhất 1 nút avatar duy nhất trên header, bung từ góc trên phải, hỗ trợ phím mũi tên/`Escape`, _Trang cá nhân_, _Ca của tôi_ (Quản lý), _Đổi vai trò demo_ và _Đăng xuất_.
   - **Admin Nhập mẻ nguyên liệu mới (Phương án A)**: `POST /api/v1/stock-batches` (quyền `ingredients.edit` hoặc `work.edit`, không đổi schema 15 tab Google Sheets), cập nhật tồn kho vào báo cáo trong ngày, tính lại `ENOUGH / LOW / OUT`, cập nhật Dashboard theo trạng thái mới nhất của từng nguyên liệu trong ngày và tự phát/khắc phục cảnh báo kho; giao diện _Công việc → Nguyên liệu_ thêm dải tóm tắt kho và hộp thoại **Nhập mẻ mới** (`+1`, `+5`, `Đủ ngưỡng`, xem trước trạng thái).
-- Kiểm chứng sau chỉnh sửa cuối: `pnpm lint` (109 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm test` (**125/125** Vitest trên 14 tệp), `pnpm build` (đạt), `PLAYWRIGHT_CHROMIUM_EXECUTABLE="C:/Program Files/Google/Chrome/Application/chrome.exe" pnpm test:e2e` (**60/60** Playwright đạt), `pnpm exec wrangler deploy --env production --dry-run` (1084,60 KiB / gzip 197,26 KiB, đạt), `git diff --check` (đạt).
-- Lưu ý: chưa cập nhật Google Sheets tiến độ do plugin `gsheets` chưa đăng nhập trong phiên; nhánh `antigravity/t51-ui-brand-sound` chưa push lên remote.
+- Kiểm chứng sau chỉnh sửa cuối & rebase T50: `pnpm lint` (111 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm test` (**128/128** Vitest trên 15 tệp, gồm `drive-photos.test.ts` và `brand-sound.test.ts`), `pnpm build` (đạt, `index-DlDLG8Yz.js`), `PLAYWRIGHT_CHROMIUM_EXECUTABLE="C:/Program Files/Google/Chrome/Application/chrome.exe" pnpm test:e2e` (**60/60** Playwright đạt trước rebase), `pnpm exec wrangler deploy --env production --dry-run` (1089,03 KiB / gzip 197,96 KiB, đạt), smoke production (`/` HTTP 200 có `index-DlDLG8Yz.js` và `#f7f4ee`, `/manifest.webmanifest` HTTP 200, `/api/v1/config` HTTP 200 `mode: production`, `/api/v1/workspace` HTTP 401).
+- Lưu ý: chưa cập nhật Google Sheets tiến độ do plugin `gsheets` chưa đăng nhập trong phiên; nên mở và gộp PR `antigravity/t51-ui-brand-sound` → `main` trên GitHub để đồng bộ nhánh chính.
 
 ## T50 — Ảnh checklist trên Google Drive, 07/12/2026
 
