@@ -1,5 +1,12 @@
 # Bàn giao Cưng Tea Manager
 
+## T50 — Ảnh checklist trên Google Drive, 07/12/2026
+
+- Phụ trách Codex; đang thực hiện, chưa triển khai hoặc push. Worktree `E:/cungteamanager-t50`, nhánh `codex/t50-drive-photos`, commit mã `338ade4` (sau test `97ee3ef`); phạm vi `apps/api/src/worker.ts`, `apps/api/src/infrastructure/drive-photos.ts`, `tests/drive-photos.test.ts`.
+- Đã tạo OAuth client riêng và thêm chủ Drive làm test user trong dự án Google Cloud production; thư mục đích đã tạo trên My Drive. OAuth đang Testing, refresh token hết hạn sau 7 ngày; chưa bật lên production. Bản sao và ảnh hiện tại vẫn dùng R2.
+- 121 Vitest, typecheck, build, Biome các tệp thay đổi đạt. Lint toàn repo vướng định dạng `docs/HANDOFF.md` có từ main. Chưa kiểm tra upload thật; cần hoàn thành OAuth chọn đúng thư mục, thử ghi/đọc thật, xử lý phát hành OAuth ổn định và kiểm tra bảo mật trước triển khai. Không lưu credential vào git/tài liệu.
+- Bảng theo dõi chưa cập nhật do connector trước đó trả 404; tiếp tục đối chiếu bảng và Issues khi có quyền.
+
 ## T49 — Kiểm tra R2 và gộp production vào main, 07/12/2026
 
 - Phụ trách: Codex. PR #1 đã gộp vào `main`, merge commit `cbbdd3d`; nội dung mã khớp bản production `e362046`, hai lịch sử được giữ bằng merge commit `3e88768`.
