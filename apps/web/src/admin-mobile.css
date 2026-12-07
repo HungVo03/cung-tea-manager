@@ -84,6 +84,8 @@
 }
 
 .admin-v5-unit input {
+  width: 100%;
+  min-width: 0;
   padding-inline-end: 60px;
 }
 

@@ -29,7 +29,7 @@ import {
   vietnamDay,
 } from './domain.ts'
 import { seed } from './seed.ts'
-import { allowed, rolePermissions, type Right } from './views.ts'
+import { allowed, canReceiveNotification, rolePermissions, type Right } from './views.ts'
 
 export class Problem extends Error {
   constructor(
@@ -169,7 +169,10 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
   }
   for (const s of db.Shifts.filter((shift) => (manual || now >= shift.opensAt) && now < shift.closesAt)) {
     job('registration', s.id, () => {
-      for (const e of db.Employees.filter((x) => x.active))
+      const tpl = db.ShiftTemplates.find((t) => t.id === s.templateId)
+      for (const e of db.Employees.filter(
+        (x) => x.active && (!tpl?.allowedRoles?.length || tpl.allowedRoles.includes(x.role)),
+      ))
         notify(db, e.id, 'Đã mở đăng ký ca', `${s.name} · ${s.date}`, 'shifts', now)
     })
   }
@@ -683,7 +686,9 @@ export function mutate(db: Tables, input: Mutation): unknown {
       ) {
         if (row.cancelStatus === 'PENDING') return row
         update(row, { cancelStatus: 'PENDING', cancelReviewedBy: undefined }, false)
-        for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'shifts.assign')))
+        for (const person of db.Employees.filter(
+          (e) => e.active && e.id !== me.id && allowed(db, e, 'shifts.assign'),
+        ))
           notify(db, person.id, 'Yêu cầu hủy ca sát giờ', `${shift.name} · ${me.name}`, 'shifts', now)
         return row
       }
@@ -703,6 +708,19 @@ export function mutate(db: Tables, input: Mutation): unknown {
       'shifts',
       now,
     )
+    if (employeeId === me.id) {
+      for (const manager of db.Employees.filter(
+        (e) => e.active && e.id !== me.id && allowed(db, e, 'shifts'),
+      ))
+        notify(
+          db,
+          manager.id,
+          status === 'WAITING' ? 'Nhân viên vào danh sách chờ' : 'Nhân viên đăng ký ca',
+          `${targetEmployee.name} · ${shift.name} · ${shift.date}`,
+          'shifts',
+          now,
+        )
+    }
     return row
   }
   if (resource === 'attendance-events') {
@@ -760,7 +778,9 @@ export function mutate(db: Tables, input: Mutation): unknown {
       })
       if (created.late > 0) {
         notify(db, me.id, 'Chấm công muộn', `${shift.name} · Đi muộn ${created.late} phút`, 'history', now)
-        for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance')))
+        for (const manager of db.Employees.filter(
+          (e) => e.active && e.id !== me.id && allowed(db, e, 'attendance'),
+        ))
           notify(
             db,
             manager.id,
@@ -786,7 +806,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
     )
     if (outstanding.length && !othersWorking) {
       requireThat(req.outstandingReason?.trim(), 'Cần ghi lý do công việc tồn đọng trước khi chấm công ra.')
-      for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'work')))
+      for (const person of db.Employees.filter((e) => e.active && e.id !== me.id && allowed(db, e, 'work')))
         notify(
           db,
           person.id,
@@ -812,7 +832,9 @@ export function mutate(db: Tables, input: Mutation): unknown {
     )
     if (updated.early > 0) {
       notify(db, me.id, 'Chấm công về sớm', `${shift.name} · Về sớm ${updated.early} phút`, 'history', now)
-      for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance')))
+      for (const manager of db.Employees.filter(
+        (e) => e.active && e.id !== me.id && allowed(db, e, 'attendance'),
+      ))
         notify(
           db,
           manager.id,
@@ -848,7 +870,9 @@ export function mutate(db: Tables, input: Mutation): unknown {
         ),
         'Đã có yêu cầu đang chờ xét duyệt.',
       )
-      for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance.approve')))
+      for (const person of db.Employees.filter(
+        (e) => e.active && e.id !== me.id && allowed(db, e, 'attendance.approve'),
+      ))
         notify(db, person.id, 'Yêu cầu điều chỉnh chấm công', `${shift.name} · ${me.name}`, 'shifts', now)
       return insert(db.AttendanceRequests, {
         ...req,
@@ -978,7 +1002,9 @@ export function mutate(db: Tables, input: Mutation): unknown {
       'Trạng thái kỳ lương không hợp lệ.',
     )
     if (patch.status === 'PENDING')
-      for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'payroll.confirm')))
+      for (const person of db.Employees.filter(
+        (e) => e.active && e.id !== me.id && allowed(db, e, 'payroll.confirm'),
+      ))
         notify(db, person.id, 'Kỳ lương cần xác nhận', period.name, 'shifts', now)
     if (patch.status === 'CONFIRMED') {
       const shifts = new Set(
@@ -1167,7 +1193,9 @@ export function mutate(db: Tables, input: Mutation): unknown {
       ? update(previous, { ...req, status: review ? 'REVIEW' : req.status, employeeId: me.id }, false)
       : insert(db.ChecklistResults, { ...req, status: review ? 'REVIEW' : req.status, employeeId: me.id })
     if (review)
-      for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'work.review')))
+      for (const person of db.Employees.filter(
+        (e) => e.active && e.id !== me.id && allowed(db, e, 'work.review'),
+      ))
         notify(db, person.id, 'Checklist chờ kiểm tra', `${shift.name} · ${item.name}`, 'work', now)
     return result
   }
@@ -1201,7 +1229,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
       }),
     )
     const alerts = details.filter((x) => x.status !== 'ENOUGH').length
-    for (const person of db.Employees.filter((e) => e.active && allowed(db, e, 'work')))
+    for (const person of db.Employees.filter((e) => e.active && e.id !== me.id && allowed(db, e, 'work')))
       notify(
         db,
         person.id,
@@ -1220,7 +1248,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         notify(db, e.id, req.title, req.body, 'today', now)
       return { sent: true }
     }
-    const own = db.Notifications.filter((n) => n.employeeId === me.id)
+    const own = db.Notifications.filter((n) => canReceiveNotification(db, me, n))
     if (id === 'all') {
       for (const n of own.filter((x) => !x.read)) update(n, { read: true }, false)
       return { read: true }

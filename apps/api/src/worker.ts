@@ -7,6 +7,7 @@ import { GoogleClient, SheetsStore, type GoogleConfig } from './infrastructure/g
 import { coordinated, type Repository } from './repository.ts'
 import { seed } from './seed.ts'
 import { runJobs } from './services.ts'
+import { canReceiveNotification } from './views.ts'
 import type { Tables } from '../../../packages/contracts/src/index.ts'
 
 type Env = Partial<GoogleConfig> & {
@@ -171,13 +172,14 @@ export class TeaStore extends DurableObject<Env> {
       .then(async () => {
         const jobs = await repo.run(false, (db) =>
           db.Notifications.filter((x) => !x.read && Date.now() - Date.parse(x.createdAt) < 86400000).flatMap(
-            (item) =>
-              db.Devices.filter(
-                (d) =>
-                  d.employeeId === item.employeeId &&
-                  d.active &&
-                  db.Employees.some((e) => e.id === d.employeeId && e.active),
-              ).map((device) => ({ item, device })),
+            (item) => {
+              const employee = db.Employees.find((e) => e.id === item.employeeId && e.active)
+              if (!employee || !canReceiveNotification(db, employee, item)) return []
+              return db.Devices.filter((d) => d.employeeId === employee.id && d.active).map((device) => ({
+                item,
+                device,
+              }))
+            },
           ),
         )
         const checked = (await this.state.storage.get<Record<string, number>>('push-markers')) ?? {}

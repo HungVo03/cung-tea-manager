@@ -3,8 +3,8 @@ import { can, isStaff } from './client'
 
 export type NavId = 'overview' | 'employees' | 'shifts' | 'work' | 'more' | 'today' | 'history' | 'profile'
 
-export const adminNavIds: NavId[] = ['overview', 'employees', 'shifts', 'work', 'more']
-export const staffNavIds: NavId[] = ['today', 'shifts', 'history', 'profile']
+const adminNavIds: NavId[] = ['overview', 'employees', 'shifts', 'work', 'more']
+const staffNavIds: NavId[] = ['today', 'shifts', 'history', 'profile']
 
 export function visibleNavIds(data: Workspace): NavId[] {
   if (isStaff(data)) return staffNavIds

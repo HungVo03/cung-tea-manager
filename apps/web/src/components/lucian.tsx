@@ -1,4 +1,4 @@
-// Lucian UX/UI Prompt #416, #433, #435, #014, #403 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
+// Lucian UX/UI Prompt #074, #416, #433, #435, #014, #403 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
 import {
   useEffect,
   useId,
@@ -7,8 +7,9 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
-import { X } from 'lucide-react'
+import { Bell, Settings2, X } from 'lucide-react'
 import { clsx } from 'clsx'
 
 export function SegmentedTabs({
@@ -493,6 +494,211 @@ export function LucianSignInForm({
       <p className="u403-live" aria-live="polite">
         {busy ? 'Đang đăng nhập…' : ''}
       </p>
+    </div>
+  )
+}
+
+export function NotificationBellButton({
+  unread,
+  open,
+  onToggle,
+  buttonRef,
+}: {
+  unread: number
+  open: boolean
+  onToggle: () => void
+  buttonRef?: RefObject<HTMLButtonElement | null>
+}) {
+  const [ringing, setRinging] = useState(false)
+  const [badgePop, setBadgePop] = useState(false)
+  const prevUnread = useRef(unread)
+  const ringTimer = useRef<number | undefined>(undefined)
+  const popTimer = useRef<number | undefined>(undefined)
+
+  const triggerRing = () => {
+    window.clearTimeout(ringTimer.current)
+    setRinging(false)
+    window.requestAnimationFrame(() => {
+      setRinging(true)
+      ringTimer.current = window.setTimeout(() => setRinging(false), 920)
+    })
+  }
+
+  useEffect(() => {
+    if (unread > prevUnread.current) {
+      triggerRing()
+      window.clearTimeout(popTimer.current)
+      setBadgePop(false)
+      window.requestAnimationFrame(() => {
+        setBadgePop(true)
+        popTimer.current = window.setTimeout(() => setBadgePop(false), 480)
+      })
+    }
+    prevUnread.current = unread
+  }, [unread])
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(ringTimer.current)
+      window.clearTimeout(popTimer.current)
+    },
+    [],
+  )
+
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      className={clsx('ux icon-button notify-button u074-bell', ringing && 'ring')}
+      aria-label={`Thông báo${unread ? ` (${unread} chưa đọc)` : ''}`}
+      aria-expanded={open}
+      aria-controls="notification-panel"
+      onClick={() => {
+        triggerRing()
+        onToggle()
+      }}
+      onAnimationEnd={(e) => {
+        if (e.animationName === 'u074-ring') setRinging(false)
+      }}
+    >
+      <Bell size={18} strokeWidth={1.75} aria-hidden="true" />
+      <span
+        className={clsx('notify-badge u074-badge', unread === 0 && 'zero', badgePop && 'is-pop')}
+        aria-hidden="true"
+      >
+        {unread > 9 ? '9+' : unread}
+      </span>
+    </button>
+  )
+}
+
+export function NotificationCenter({
+  open,
+  unread,
+  showSettings,
+  onOpenSettings,
+  onClose,
+  onMarkAllRead,
+  bellRef,
+  children,
+}: {
+  open: boolean
+  unread: number
+  showSettings: boolean
+  onOpenSettings: () => void
+  onClose: () => void
+  onMarkAllRead: () => void
+  bellRef?: RefObject<HTMLButtonElement | null>
+  children: (filter: 'all' | 'unread') => ReactNode
+}) {
+  const [mounted, setMounted] = useState(open)
+  const [closing, setClosing] = useState(false)
+  const [filter, setFilter] = useState<'all' | 'unread'>('all')
+  const closeTimer = useRef<number | undefined>(undefined)
+
+  useEffect(() => {
+    window.clearTimeout(closeTimer.current)
+    if (open) {
+      setMounted(true)
+      setClosing(false)
+      return
+    }
+    if (!mounted) return
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced) {
+      setMounted(false)
+      setClosing(false)
+      return
+    }
+    setClosing(true)
+    closeTimer.current = window.setTimeout(() => {
+      setMounted(false)
+      setClosing(false)
+    }, 180)
+  }, [open, mounted])
+
+  useEffect(() => () => window.clearTimeout(closeTimer.current), [])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose()
+        bellRef?.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, onClose, bellRef])
+
+  if (!mounted) return null
+
+  return (
+    <div className="ux u074-overlay notification-overlay">
+      <button
+        type="button"
+        className="u074-backdrop notification-backdrop"
+        aria-label="Đóng bảng thông báo"
+        onClick={onClose}
+      />
+      <section
+        id="notification-panel"
+        className={clsx('u074-pan notification-panel', closing && 'is-closed')}
+        role="dialog"
+        aria-label="Thông báo"
+      >
+        <div className="u074-handle" aria-hidden="true" />
+        <div className="u074-head notification-header">
+          <div>
+            <h2>Thông báo</h2>
+            <p>{unread ? `${unread} thông báo chưa đọc` : 'Bạn đã xem hết thông báo'}</p>
+          </div>
+          <div className="u074-head-actions">
+            {showSettings && (
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Cài đặt thông báo"
+                onClick={onOpenSettings}
+              >
+                <Settings2 size={18} strokeWidth={1.75} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-button notification-close"
+              aria-label="Đóng thông báo"
+              onClick={onClose}
+            >
+              <X size={18} strokeWidth={1.75} />
+            </button>
+          </div>
+        </div>
+        <div className="u074-ph" role="tablist" aria-label="Lọc thông báo">
+          <button
+            type="button"
+            role="tab"
+            className="u074-tab"
+            aria-selected={filter === 'all'}
+            onClick={() => setFilter('all')}
+          >
+            Tất cả
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="u074-tab"
+            aria-selected={filter === 'unread'}
+            onClick={() => setFilter('unread')}
+          >
+            Chưa đọc{unread > 0 ? ` (${unread})` : ''}
+          </button>
+          <button type="button" className="u074-all" disabled={unread === 0} onClick={onMarkAllRead}>
+            Đánh dấu tất cả đã đọc
+          </button>
+        </div>
+        {children(filter)}
+      </section>
     </div>
   )
 }

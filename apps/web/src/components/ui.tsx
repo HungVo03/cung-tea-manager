@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from 'react'
-import { Slot } from '@radix-ui/react-slot'
 import { Inbox, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { statusLabels } from '../lib/client'
@@ -9,18 +8,15 @@ export function Button({
   variant = 'primary',
   size = 'md',
   block = false,
-  asChild = false,
   type = 'button',
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger'
   size?: 'sm' | 'md' | 'lg'
   block?: boolean
-  asChild?: boolean
 }) {
-  const Component = asChild ? Slot : 'button'
   return (
-    <Component
+    <button
       className={clsx(
         'btn',
         `btn-${variant}`,
@@ -108,6 +104,7 @@ export function Dialog({
         if (e.target === ref.current) onClose()
       }}
     >
+      <div className="dialog-handle" aria-hidden="true" />
       <div className="dialog-heading">
         <h2 id={titleId}>{title}</h2>
         <button type="button" className="icon-button dialog-close" aria-label="Đóng" onClick={onClose}>
@@ -139,7 +136,4 @@ export function Tabs({
   onChange: (value: string) => void
 }) {
   return <SegmentedTabs tabs={tabs} current={current} onChange={onChange} />
-}
-export function Meter({ value }: { value: number }) {
-  return <progress className="meter" value={value} max={100} aria-label="Tiến độ" />
 }

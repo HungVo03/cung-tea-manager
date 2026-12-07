@@ -25,6 +25,42 @@ export const rolePermissions = (db: Tables, role: Role): Set<Right> => {
   if (role === 'EMPLOYEE') return new Set()
   return new Set(permissions.filter((key) => allowed(db, { role }, key)))
 }
+export function canReceiveNotification(
+  db: Tables,
+  actor: Pick<Actor, 'id' | 'role'>,
+  item: Pick<Tables['Notifications'][number], 'employeeId' | 'title' | 'page'>,
+): boolean {
+  if (item.employeeId !== actor.id) return false
+  if (item.page === 'employees') {
+    if (item.title === 'Tài khoản chờ duyệt')
+      return allowed(db, actor, 'employees.edit') && allowed(db, actor, 'employees.lock')
+    return allowed(db, actor, 'employees')
+  }
+  if (
+    item.title === 'Cảnh báo nguyên liệu' ||
+    item.title === 'Báo cáo nguyên liệu mới' ||
+    item.title === 'Nguyên liệu cần bổ sung' ||
+    item.title === 'Checklist chưa hoàn thành' ||
+    item.title === 'Công việc tồn đọng'
+  ) {
+    return allowed(db, actor, 'work')
+  }
+  if (item.title === 'Checklist chờ kiểm tra') return allowed(db, actor, 'work.review')
+  if (
+    item.title === 'Nhân viên đăng ký ca' ||
+    item.title === 'Nhân viên vào danh sách chờ' ||
+    item.title === 'Ca thiếu nhân viên'
+  ) {
+    return allowed(db, actor, 'shifts')
+  }
+  if (item.title === 'Yêu cầu hủy ca sát giờ') return allowed(db, actor, 'shifts.assign')
+  if (item.title === 'Yêu cầu điều chỉnh chấm công') return allowed(db, actor, 'attendance.approve')
+  if (item.title === 'Chấm công bất thường' || item.title === 'Nhân viên chưa chấm công ra') {
+    return allowed(db, actor, 'attendance')
+  }
+  if (item.title === 'Kỳ lương cần xác nhận') return allowed(db, actor, 'payroll.confirm')
+  return true
+}
 export function dashboard(
   db: Tables,
   today: string,
@@ -308,7 +344,7 @@ export function workspace(
     ingredients: [...db.Ingredients].sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999)),
     reports,
     stock: db.StockReportDetails.filter((x) => reports.some((r) => r.id === x.reportId)),
-    notifications: db.Notifications.filter((x) => x.employeeId === me.id).sort((a, b) =>
+    notifications: db.Notifications.filter((x) => canReceiveNotification(db, me, x)).sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt),
     ),
     settings: allowed(db, me, 'settings') ? db.Settings[0] : undefined,

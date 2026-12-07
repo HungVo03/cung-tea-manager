@@ -36,7 +36,7 @@ export function EmployeeLink({
   const [open, setOpen] = useState(false)
   const person = can(data, 'employees') ? data.employees.find((e) => e.id === id) : undefined
   const name = staffName(data, id)
-  const face = person?.avatarUrl ? <img src={person.avatarUrl} alt="" /> : initials(name)
+  const face = person?.avatarUrl ? <img src={person.avatarUrl} alt="" decoding="async" /> : initials(name)
   if (!person)
     return avatar ? (
       <span className="avatar" title={name}>
@@ -76,7 +76,7 @@ export function EmployeeDetail({
     <Dialog title="Chi tiết nhân viên" onClose={close}>
       <div className="profile-head">
         <span className="avatar">
-          {detail.avatarUrl ? <img src={detail.avatarUrl} alt="" /> : initials(detail.name)}
+          {detail.avatarUrl ? <img src={detail.avatarUrl} alt="" decoding="async" /> : initials(detail.name)}
         </span>
         <div>
           <strong>{detail.name}</strong>

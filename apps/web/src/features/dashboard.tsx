@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import {
   Activity,
   CheckCircle2,
@@ -10,7 +10,6 @@ import {
   PackageOpen,
   Users,
 } from 'lucide-react'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useQuery } from '@tanstack/react-query'
 import type { Dashboard, ShiftView } from '../../../../packages/contracts/src/index'
 import { ProgressRing, SegmentedTabs } from '../components/lucian'
@@ -18,6 +17,10 @@ import { Badge, Button, Dialog, Empty, Panel, SectionTitle } from '../components
 import { api, can, date, money, number, shortDate, time } from '../lib/client'
 import { AttendanceList, CancellationRequests, Requests, ShiftAssignment, type PageProps } from './operations'
 import { attendanceNeedsReview, compactAmount, ShiftTeam } from './admin-mobile-ui'
+
+const DashboardHoursChart = lazy(() =>
+  import('./dashboard-hours-chart').then((x) => ({ default: x.DashboardHoursChart })),
+)
 
 export function DashboardPage({
   data,
@@ -336,7 +339,7 @@ export function DashboardPage({
                       {time(s.startsAt)} – {time(s.endsAt)}
                     </small>
                     <div className={`fill-bar ${understaffed ? 'warn' : ''}`}>
-                      <i style={{ width: `${pct}%` }} />
+                      <i style={{ transform: `scaleX(${pct / 100})` }} />
                     </div>
                   </div>
                   <div className="schedule-row-meta">
@@ -392,49 +395,9 @@ export function DashboardPage({
               <i /> Giờ công
             </span>
           </div>
-          <div className="chart" role="img" aria-label={`Biểu đồ giờ công trong ${days} ngày`}>
-            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <AreaChart data={chart} margin={{ top: 12, right: 12, left: -12, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="cungTeaArea" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#214e3c" stopOpacity={0.22} />
-                    <stop offset="100%" stopColor="#214e3c" stopOpacity={0.01} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid vertical={false} stroke="#e7e2d6" strokeDasharray="4 4" />
-                <XAxis
-                  dataKey="label"
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fontSize: 12, fill: '#6c7a72' }}
-                  minTickGap={16}
-                  tickMargin={8}
-                />
-                <YAxis
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fontSize: 12, fill: '#6c7a72' }}
-                  tickCount={5}
-                />
-                <Tooltip
-                  labelFormatter={(_, payload) =>
-                    payload[0]?.payload?.date ? date(payload[0].payload.date) : ''
-                  }
-                  formatter={(x) => [`${number(Number(x))} giờ`, 'Giờ công']}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="hours"
-                  isAnimationActive={false}
-                  stroke="#214e3c"
-                  strokeWidth={2.2}
-                  fill="url(#cungTeaArea)"
-                  dot={false}
-                  activeDot={{ r: 5, fill: '#214e3c', stroke: '#fdfbf7', strokeWidth: 2 }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          <Suspense fallback={<div className="chart chart-skeleton" aria-hidden="true" />}>
+            <DashboardHoursChart chart={chart} days={days} />
+          </Suspense>
         </Panel>
 
         <Panel className="activity-panel">

@@ -258,7 +258,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                   <td data-label="Nhân viên">
                     <button type="button" className="person-cell" onClick={() => setDetail(e)}>
                       <span className="avatar">
-                        {e.avatarUrl ? <img src={e.avatarUrl} alt="" /> : initials(e.name)}
+                        {e.avatarUrl ? <img src={e.avatarUrl} alt="" decoding="async" /> : initials(e.name)}
                       </span>
                       <span>
                         <strong>
@@ -1112,7 +1112,7 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                           <div className={`fill-bar ${s.registered < s.capacity ? 'warn' : ''}`}>
                             <i
                               style={{
-                                width: `${Math.min(100, Math.round((s.registered / Math.max(1, s.capacity)) * 100))}%`,
+                                transform: `scaleX(${Math.min(100, Math.round((s.registered / Math.max(1, s.capacity)) * 100)) / 100})`,
                               }}
                             />
                           </div>
@@ -3045,7 +3045,7 @@ export function Today({ data, save, token, flash }: PageProps) {
             </strong>
             <span> • Còn {stockRemaining} mục</span>
             <div className={`today-progress ${outCount + lowCount ? 'warning' : ''}`}>
-              <i style={{ width: `${stockPercent}%` }} />
+              <i style={{ transform: `scaleX(${stockPercent / 100})` }} />
             </div>
           </button>
           <Button
@@ -3095,7 +3095,9 @@ export function Today({ data, save, token, flash }: PageProps) {
                 }}
               />
             </Field>
-            {evidenceUrl && <img src={evidenceUrl} alt="Xem trước minh chứng" className="evidence-thumb" />}
+            {evidenceUrl && (
+              <img src={evidenceUrl} alt="Xem trước minh chứng" className="evidence-thumb" decoding="async" />
+            )}
             <FormActions busy={busy || photoBusy} close={close} />
           </form>
         </Dialog>
@@ -3135,7 +3137,9 @@ export function Today({ data, save, token, flash }: PageProps) {
                 }}
               />
             </Field>
-            {evidenceUrl && <img src={evidenceUrl} alt="Xem trước minh chứng" className="evidence-thumb" />}
+            {evidenceUrl && (
+              <img src={evidenceUrl} alt="Xem trước minh chứng" className="evidence-thumb" decoding="async" />
+            )}
             <Field label="Ghi chú (tùy chọn)">
               <input name="note" maxLength={1000} />
             </Field>

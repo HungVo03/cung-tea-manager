@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardList,
+  Clock3,
   Coffee,
   Ellipsis,
   History as HistoryIcon,
@@ -16,10 +17,11 @@ import {
   LayoutDashboard,
   Leaf,
   LogOut,
+  PackageOpen,
   Store,
-  Settings2,
   UserRound,
   Users,
+  Wallet,
 } from 'lucide-react'
 import '@fontsource/be-vietnam-pro/vietnamese-400.css'
 import '@fontsource/be-vietnam-pro/vietnamese-500.css'
@@ -48,10 +50,11 @@ import type { PushConfig } from './lib/push'
 import { notificationCategory } from './lib/notifications'
 import type { Save } from './features/operations'
 import { LoginPage, type DemoAccount, type PendingBoxState } from './features/login'
-import { LucianToast } from './components/lucian'
+import { LucianToast, NotificationBellButton, NotificationCenter } from './components/lucian'
 import { undoDuration } from './components/staff-ui'
 import { ReviewQueueContext, UndoReview, useSwipeReview, type ReviewQueue } from './features/review-swipe'
 import './components/lucian-tokens.css'
+import './components/lucian-074.css'
 import './components/lucian-403.css'
 import './components/lucian-416.css'
 import './components/lucian-433.css'
@@ -67,7 +70,7 @@ const History = lazy(() => import('./features/operations').then((x) => ({ defaul
 const Generate = lazy(() => import('./features/operations').then((x) => ({ default: x.Generate })))
 const Work = lazy(() => import('./features/admin').then((x) => ({ default: x.Work })))
 const More = lazy(() => import('./features/admin').then((x) => ({ default: x.More })))
-const Profile = lazy(() => import('./features/admin').then((x) => ({ default: x.Profile })))
+const Profile = lazy(() => import('./features/profile').then((x) => ({ default: x.Profile })))
 const adminNav = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { id: 'employees', label: 'Nhân viên', icon: Users },
@@ -117,27 +120,42 @@ function Loading() {
     </div>
   )
 }
+const notificationIcons = {
+  stock: PackageOpen,
+  checklist: ClipboardList,
+  shift: CalendarDays,
+  attendance: Clock3,
+  payroll: Wallet,
+  other: Bell,
+} as const
+
 function NotificationItems({
   data,
   save,
   open,
+  filter = 'all',
 }: {
   data: Workspace
   save: Save
   open: (notification: Workspace['notifications'][number]) => void
+  filter?: 'all' | 'unread'
 }) {
   const swipe = useSwipeReview()
+  const items = filter === 'unread' ? data.notifications.filter((n) => !n.read) : data.notifications
   return (
-    <div className="list notification-list">
-      {data.notifications.length ? (
-        data.notifications.map((n) => {
+    <div className="u074-list list notification-list" aria-live="polite">
+      {items.length ? (
+        items.map((n) => {
           const id = `notification-${n.id}`
           const pending = swipe.queue?.contains(id)
+          const unreadItem = !n.read && !pending
+          const cat = notificationCategory(n)
+          const CatIcon = notificationIcons[cat.key as keyof typeof notificationIcons] ?? Bell
           return (
-            <div className="admin-notification-row" key={n.id}>
+            <div className="u074-it admin-notification-row" key={n.id}>
               <button
                 type="button"
-                className={`notification notification-${notificationCategory(n).key} ${!n.read && !pending ? 'unread' : ''}`}
+                className={`u074-row notification notification-${cat.key} ${unreadItem ? 'unread' : ''}`}
                 {...swipe.bind(
                   id,
                   !isStaff(data) && !n.read ? () => save(`notifications/${n.id}`, {}, 'PATCH') : undefined,
@@ -146,23 +164,31 @@ function NotificationItems({
                   if (!swipe.consumeClick()) open(n)
                 }}
               >
-                <span className="notification-meta">
-                  <span className="notification-category">{notificationCategory(n).label}</span>
-                  {!n.read && !pending && <span className="notification-new">Chưa đọc</span>}
+                <span className="u074-av" aria-hidden="true">
+                  <CatIcon size={17} strokeWidth={1.75} />
                 </span>
-                <strong>{n.title}</strong>
-                <span>{n.body}</span>
-                <small>
-                  {date(n.createdAt)} · {time(n.createdAt)}{' '}
-                  <span className="notification-action">Xem chi tiết →</span>
-                </small>
+                <span className="u074-tx">
+                  <span className="notification-meta">
+                    <span className="notification-category">{cat.label}</span>
+                    {unreadItem && <span className="notification-new">Chưa đọc</span>}
+                  </span>
+                  <strong>{n.title}</strong>
+                  <span>{n.body}</span>
+                  <small>
+                    <span>
+                      {date(n.createdAt)} · {time(n.createdAt)}
+                    </span>
+                    <span className="notification-action">Xem chi tiết →</span>
+                  </small>
+                </span>
+                <span className="u074-dot" aria-hidden="true" />
               </button>
               <UndoReview id={id} label="Đánh dấu đã đọc" />
             </div>
           )
         })
       ) : (
-        <Empty>Chưa có thông báo.</Empty>
+        <Empty>{filter === 'unread' ? 'Không có thông báo chưa đọc.' : 'Chưa có thông báo.'}</Empty>
       )}
     </div>
   )
@@ -176,6 +202,7 @@ function App() {
   )
   const [page, setPage] = useState(() => location.hash.slice(1))
   const [popup, setPopup] = useState<'bell' | 'account' | 'generate' | 'profile'>()
+  const bellRef = useRef<HTMLButtonElement>(null)
   const [toast, setToast] = useState<{ message: string; error: boolean; id: number }>()
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
   const [pendingBox, setPendingBox] = useState<PendingBoxState>({
@@ -266,13 +293,14 @@ function App() {
     return () => clearTimeout(id)
   }, [toast])
   useEffect(() => {
-    if (popup !== 'bell') return
-    const close = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPopup(undefined)
+    if (!active) return
+    const route = location.hash.slice(1).split('/')[0]
+    if (route === 'today' || route === 'shifts' || route === 'history' || route === 'employees') {
+      void import('./features/operations')
+    } else if (!route || route === 'overview') {
+      void import('./features/dashboard')
     }
-    window.addEventListener('keydown', close)
-    return () => window.removeEventListener('keydown', close)
-  }, [popup])
+  }, [active])
   const reviewTimers = useRef(new Map<string, number>())
   const [pendingReviews, setPendingReviews] = useState<Set<string>>(() => new Set())
   const clearPendingReview = (id: string) => {
@@ -337,6 +365,13 @@ function App() {
     setPendingBox({ checked: false, pendingId: null, committed: false, busy: false })
   }
   const logout = () => {
+    const pushDeviceId = localStorage.getItem('cung-tea-push-device')
+    if (pushDeviceId && active) {
+      localStorage.removeItem('cung-tea-push-device')
+      void api(`devices/${pushDeviceId}`, active, { method: 'PATCH', body: { active: false } }).catch(
+        () => undefined,
+      )
+    }
     sessionStorage.setItem('cung-tea-session', '')
     sessionStorage.removeItem('cung-tea-refresh')
     localStorage.removeItem('cung-tea-session')
@@ -516,7 +551,7 @@ function App() {
         <div className="store-switch">
           <span className="store-icon">
             {data?.settings?.logoUrl ? (
-              <img src={data.settings.logoUrl} alt="" className="store-logo" />
+              <img src={data.settings.logoUrl} alt="" className="store-logo" decoding="async" />
             ) : (
               <Store size={18} strokeWidth={1.75} />
             )}
@@ -617,17 +652,12 @@ function App() {
                 <i /> Demo <ChevronDown size={13} />
               </button>
             )}
-            <button
-              type="button"
-              className="icon-button notify-button"
-              aria-label={`Thông báo${unread ? ` (${unread} chưa đọc)` : ''}`}
-              aria-expanded={popup === 'bell'}
-              aria-controls="notification-panel"
-              onClick={() => setPopup(popup === 'bell' ? undefined : 'bell')}
-            >
-              <Bell size={18} strokeWidth={1.75} />
-              {unread > 0 && <span className="notify-badge">{unread > 9 ? '9+' : unread}</span>}
-            </button>
+            <NotificationBellButton
+              buttonRef={bellRef}
+              unread={unread}
+              open={popup === 'bell'}
+              onToggle={() => setPopup(popup === 'bell' ? undefined : 'bell')}
+            />
             <button
               type="button"
               className="avatar header-avatar admin-mobile-account"
@@ -847,56 +877,25 @@ function App() {
           </div>
         </Dialog>
       )}
-      {popup === 'bell' && data && (
-        <div className="notification-overlay">
-          <button
-            type="button"
-            className="notification-backdrop"
-            aria-label="Đóng bảng thông báo"
-            onClick={() => setPopup(undefined)}
-          />
-          <section
-            id="notification-panel"
-            className="notification-panel"
-            role="dialog"
-            aria-label="Thông báo"
-          >
-            <div className="notification-header">
-              <div>
-                <h2>Thông báo</h2>
-                <p>{unread ? `${unread} thông báo chưa đọc` : 'Bạn đã xem hết thông báo'}</p>
-              </div>
-              {!staff && data.settings && (
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label="Cài đặt thông báo"
-                  onClick={() => {
-                    go('more/notifications')
-                    setPopup(undefined)
-                  }}
-                >
-                  <Settings2 size={18} />
-                </button>
-              )}
-              <button
-                type="button"
-                className="notification-close"
-                aria-label="Đóng thông báo"
-                onClick={() => setPopup(undefined)}
-              >
-                ×
-              </button>
-            </div>
-            {unread > 0 && (
-              <Button variant="secondary" onClick={() => void save('notifications/all', {}, 'PATCH')}>
-                Đánh dấu tất cả đã đọc
-              </Button>
-            )}
+      {data && (
+        <NotificationCenter
+          open={popup === 'bell'}
+          unread={unread}
+          showSettings={!staff && Boolean(data.settings)}
+          bellRef={bellRef}
+          onOpenSettings={() => {
+            go('more/notifications')
+            setPopup(undefined)
+          }}
+          onClose={() => setPopup(undefined)}
+          onMarkAllRead={() => void save('notifications/all', {}, 'PATCH')}
+        >
+          {(filter) => (
             <ReviewQueueContext.Provider value={reviewQueue}>
               <NotificationItems
                 data={data}
                 save={save}
+                filter={filter}
                 open={(notification) => {
                   if (!notification.read && !reviewQueue.contains(`notification-${notification.id}`))
                     void save(`notifications/${notification.id}`, {}, 'PATCH')
@@ -905,8 +904,8 @@ function App() {
                 }}
               />
             </ReviewQueueContext.Provider>
-          </section>
-        </div>
+          )}
+        </NotificationCenter>
       )}
       {toastView}
     </div>

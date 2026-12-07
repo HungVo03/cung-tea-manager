@@ -61,7 +61,7 @@ export function LoginPage({
   const [loginError, setLoginError] = useState('')
   const [resetMode, setResetMode] = useState(false)
   const [registerMode, setRegisterMode] = useState(false)
-  const [heroSrc, setHeroSrc] = useState('/login-hero.jpg')
+  const [heroSrc, setHeroSrc] = useState('/login-hero.webp')
 
   const heading = showPendingRecovery
     ? 'Tạm dừng để đối soát'
