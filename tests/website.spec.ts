@@ -666,8 +666,7 @@ test('giao diện mobile 375px và 390px không tràn ngang và thao tác mượ
   }
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: 'Tài khoản & Ca của tôi' }).click()
-  await page.getByRole('button', { name: 'Đổi vai trò demo', exact: true }).click()
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Hôm nay', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)

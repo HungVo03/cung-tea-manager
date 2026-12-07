@@ -9,6 +9,7 @@ import {
   Info,
   LocateFixed,
   LogOut,
+  PackagePlus,
   Pencil,
   Plus,
   RotateCcw,
@@ -18,7 +19,8 @@ import {
 } from 'lucide-react'
 import { checklistDue, type Dashboard, type Tables } from '../../../../packages/contracts/src/index'
 import { permissionParent, type permissions } from '../../../../packages/contracts/src/permissions'
-import { SwitchControl } from '../components/lucian'
+import { BrandSoundPreviewCard } from '../components/brand-sound-card'
+import { SegmentedTabs, SwitchControl } from '../components/lucian'
 import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, Tabs, values } from '../components/ui'
 import {
   addDays,
@@ -131,6 +133,45 @@ export function Work(props: PageProps & { initialTab?: string }) {
   const canEditWork = can(data, 'work.edit')
   const canReviewWork = can(data, 'work.review')
   const canEditIngredients = can(data, 'ingredients.edit')
+  const canRestock = canEditIngredients || canEditWork
+
+  const [batchOpen, setBatchOpen] = useState(false)
+  const [batchMode, setBatchMode] = useState<'add' | 'set'>('add')
+  const [batchFilter, setBatchFilter] = useState<'alerts' | 'all'>('alerts')
+  const [batchSearch, setBatchSearch] = useState('')
+  const [batchQuantities, setBatchQuantities] = useState<Record<string, string>>({})
+  const [batchNote, setBatchNote] = useState('')
+  const [batchBusy, setBatchBusy] = useState(false)
+
+  const activeIngredients = data.ingredients.filter((i) => i.active)
+  const latestStockByIngredient = new Map<string, Tables['StockReportDetails'][number]>()
+  for (const detail of [...data.stock].sort(
+    (a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.createdAt.localeCompare(b.createdAt),
+  )) {
+    latestStockByIngredient.set(detail.ingredientId, detail)
+  }
+  const stockSummary = activeIngredients.reduce(
+    (acc, ing) => {
+      const snap = latestStockByIngredient.get(ing.id)
+      const status = snap?.status ?? 'ENOUGH'
+      if (status === 'OUT') acc.out += 1
+      else if (status === 'LOW') acc.low += 1
+      else if (status === 'BAD') acc.bad += 1
+      else acc.enough += 1
+      return acc
+    },
+    { out: 0, low: 0, bad: 0, enough: 0 },
+  )
+  const stockAlertTotal = stockSummary.out + stockSummary.low + stockSummary.bad
+
+  const openBatchDialog = (onlyAlerts = stockAlertTotal > 0) => {
+    setBatchMode('add')
+    setBatchFilter(onlyAlerts && stockAlertTotal > 0 ? 'alerts' : 'all')
+    setBatchSearch('')
+    setBatchQuantities({})
+    setBatchNote('')
+    setBatchOpen(true)
+  }
   const eligible = data.results.filter((r) => {
     if (r.status !== 'REVIEW' || r.note?.trim() || r.evidenceUrl) return false
     const shift = shifts.find((x) => x.id === r.shiftId)
@@ -169,10 +210,19 @@ export function Work(props: PageProps & { initialTab?: string }) {
             Mẫu checklist
           </Button>
         )}
-        {tab === 'Nguyên liệu' && canEditIngredients && (
-          <Button variant="secondary" size="sm" onClick={() => setCatalog('Danh mục nguyên liệu')}>
-            Danh mục
-          </Button>
+        {tab === 'Nguyên liệu' && (canRestock || canEditIngredients) && (
+          <div className="actions">
+            {canRestock && (
+              <Button size="sm" onClick={() => openBatchDialog()}>
+                <PackagePlus size={15} aria-hidden="true" /> Nhập mẻ mới
+              </Button>
+            )}
+            {canEditIngredients && (
+              <Button variant="secondary" size="sm" onClick={() => setCatalog('Danh mục nguyên liệu')}>
+                Danh mục
+              </Button>
+            )}
+          </div>
         )}
       </div>
       {tab === 'Checklist' && (
@@ -554,7 +604,241 @@ export function Work(props: PageProps & { initialTab?: string }) {
           </div>
         </Dialog>
       )}
-      {tab === 'Nguyên liệu' && <StockReports data={data} />}
+      {tab === 'Nguyên liệu' && (
+        <>
+          <div className="stock-health-strip">
+            <div className="stock-health-counts tabular">
+              <span>Kho hiện tại:</span>
+              {stockSummary.out > 0 && <Badge status="OUT">{stockSummary.out} hết</Badge>}
+              {stockSummary.low > 0 && <Badge status="LOW">{stockSummary.low} sắp hết</Badge>}
+              {stockSummary.bad > 0 && <Badge status="BAD">{stockSummary.bad} lỗi</Badge>}
+              <Badge status="ENOUGH">{stockSummary.enough} đủ</Badge>
+            </div>
+            {canRestock && stockAlertTotal > 0 && (
+              <Button size="sm" variant="secondary" onClick={() => openBatchDialog(true)}>
+                Bổ sung ngay ({stockAlertTotal})
+              </Button>
+            )}
+          </div>
+          <StockReports data={data} />
+        </>
+      )}
+      {batchOpen && (
+        <Dialog title="Nhập mẻ nguyên liệu mới" onClose={() => !batchBusy && setBatchOpen(false)}>
+          <form
+            className="stock-batch-form"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const items = activeIngredients
+                .map((ing) => {
+                  const raw = batchQuantities[ing.id]?.trim()
+                  if (!raw) return null
+                  const qty = Number(raw)
+                  if (!Number.isFinite(qty) || qty < 0) return null
+                  if (batchMode === 'add' && qty <= 0) return null
+                  return { ingredientId: ing.id, quantity: qty, note: '' }
+                })
+                .filter((x): x is { ingredientId: string; quantity: number; note: string } => x !== null)
+              if (!items.length) return
+              setBatchBusy(true)
+              try {
+                const ok = await save(
+                  'stock-batches',
+                  { mode: batchMode, items, batchNote: batchNote.trim() },
+                  'POST',
+                )
+                if (ok) setBatchOpen(false)
+              } finally {
+                setBatchBusy(false)
+              }
+            }}
+          >
+            <div className="stock-batch-toolbar">
+              <SegmentedTabs
+                compact
+                ariaLabel="Chế độ cập nhật kho"
+                tabs={['Cộng thêm mẻ mới', 'Đặt lại tồn thực tế']}
+                current={batchMode === 'add' ? 'Cộng thêm mẻ mới' : 'Đặt lại tồn thực tế'}
+                onChange={(label) => setBatchMode(label === 'Cộng thêm mẻ mới' ? 'add' : 'set')}
+              />
+              <div className="stock-group-chips">
+                {stockAlertTotal > 0 && (
+                  <button
+                    type="button"
+                    className={`filter-chip ${batchFilter === 'alerts' ? 'active' : ''}`}
+                    onClick={() => setBatchFilter('alerts')}
+                  >
+                    Cần bổ sung ({stockAlertTotal})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`filter-chip ${batchFilter === 'all' ? 'active' : ''}`}
+                  onClick={() => setBatchFilter('all')}
+                >
+                  Tất cả ({activeIngredients.length})
+                </button>
+              </div>
+              <Field label="Tìm nguyên liệu">
+                <input
+                  type="search"
+                  value={batchSearch}
+                  placeholder="Nhập tên hoặc nhóm nguyên liệu"
+                  onChange={(e) => setBatchSearch(e.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="stock-batch-list">
+              {(() => {
+                const rank = (status?: string) =>
+                  status === 'OUT' ? 0 : status === 'LOW' ? 1 : status === 'BAD' ? 2 : 3
+                const q = batchSearch.trim().toLowerCase()
+                const visible = [...activeIngredients]
+                  .sort((a, b) => {
+                    const sa = latestStockByIngredient.get(a.id)?.status
+                    const sb = latestStockByIngredient.get(b.id)?.status
+                    return rank(sa) - rank(sb)
+                  })
+                  .filter((ing) => {
+                    const status = latestStockByIngredient.get(ing.id)?.status
+                    if (batchFilter === 'alerts' && (!status || status === 'ENOUGH')) return false
+                    if (q && !ing.name.toLowerCase().includes(q) && !ing.group.toLowerCase().includes(q))
+                      return false
+                    return true
+                  })
+                if (!visible.length) return <Empty>Không có nguyên liệu phù hợp.</Empty>
+                return visible.map((ing) => {
+                  const snap = latestStockByIngredient.get(ing.id)
+                  const currentQty = snap?.quantity ?? 0
+                  const currentStatus = snap?.status ?? 'ENOUGH'
+                  const raw = batchQuantities[ing.id] ?? ''
+                  const parsed = raw.trim() === '' ? undefined : Number(raw)
+                  const validQty =
+                    parsed !== undefined &&
+                    Number.isFinite(parsed) &&
+                    parsed >= 0 &&
+                    (batchMode === 'set' || parsed > 0)
+                  const nextQty = validQty
+                    ? batchMode === 'add'
+                      ? Number((currentQty + parsed).toFixed(3))
+                      : parsed
+                    : undefined
+                  const nextStatus =
+                    nextQty !== undefined
+                      ? nextQty <= 0
+                        ? 'OUT'
+                        : nextQty < ing.minimum
+                          ? 'LOW'
+                          : 'ENOUGH'
+                      : undefined
+                  const neededToMin = Math.max(1, Number((ing.minimum - currentQty).toFixed(2)))
+                  return (
+                    <div className="stock-batch-row" key={ing.id}>
+                      <div className="stock-batch-row-head">
+                        <div>
+                          <strong>{ing.name}</strong>
+                          <small className="tabular">
+                            {ing.group} · Tồn: {currentQty} / Tối thiểu: {ing.minimum} {ing.unit}
+                          </small>
+                        </div>
+                        <Badge status={currentStatus} />
+                      </div>
+                      <div className="stock-batch-controls">
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          inputMode="decimal"
+                          aria-label={`Số lượng ${ing.name}`}
+                          placeholder={batchMode === 'add' ? `+ Thêm (${ing.unit})` : `Tồn mới (${ing.unit})`}
+                          value={raw}
+                          onChange={(e) =>
+                            setBatchQuantities((prev) => ({ ...prev, [ing.id]: e.target.value }))
+                          }
+                        />
+                        <div className="stock-batch-quick">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              setBatchQuantities((prev) => ({
+                                ...prev,
+                                [ing.id]: String(Number(((Number(prev[ing.id] || 0) || 0) + 1).toFixed(2))),
+                              }))
+                            }
+                          >
+                            +1
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              setBatchQuantities((prev) => ({
+                                ...prev,
+                                [ing.id]: String(Number(((Number(prev[ing.id] || 0) || 0) + 5).toFixed(2))),
+                              }))
+                            }
+                          >
+                            +5
+                          </Button>
+                          {batchMode === 'add' && currentQty < ing.minimum && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() =>
+                                setBatchQuantities((prev) => ({ ...prev, [ing.id]: String(neededToMin) }))
+                              }
+                            >
+                              Đủ ngưỡng
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      {nextStatus && nextQty !== undefined && (
+                        <div className="stock-batch-preview tabular">
+                          <span>
+                            Sau cập nhật:{' '}
+                            <strong>
+                              {nextQty} {ing.unit}
+                            </strong>
+                          </span>
+                          <Badge status={nextStatus} />
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+              })()}
+            </div>
+            <Field label="Ghi chú mẻ (tùy chọn)">
+              <input
+                value={batchNote}
+                maxLength={200}
+                placeholder="VD: Nấu mẻ trân châu chiều"
+                onChange={(e) => setBatchNote(e.target.value)}
+              />
+            </Field>
+            {(() => {
+              const selectedCount = activeIngredients.filter((ing) => {
+                const raw = batchQuantities[ing.id]?.trim()
+                if (!raw) return false
+                const qty = Number(raw)
+                return Number.isFinite(qty) && qty >= 0 && (batchMode === 'set' || qty > 0)
+              }).length
+              return (
+                <FormActions
+                  busy={batchBusy || selectedCount === 0}
+                  close={() => setBatchOpen(false)}
+                  label={selectedCount > 0 ? `Lưu mẻ mới (${selectedCount})` : 'Lưu mẻ mới'}
+                />
+              )
+            })()}
+          </form>
+        </Dialog>
+      )}
       {edit && (
         <Dialog title={ingredient ? 'Sửa nguyên liệu' : 'Thêm nguyên liệu'} onClose={close}>
           <form
@@ -1625,6 +1909,7 @@ export function More(
       {activeTab === 'Thông báo' && settings && (
         <Panel>
           <SectionTitle title="Gửi thông báo toàn cửa hàng" action={<Bell size={20} />} />
+          <BrandSoundPreviewCard />
           <form
             className="settings-form"
             onSubmit={(e) => {

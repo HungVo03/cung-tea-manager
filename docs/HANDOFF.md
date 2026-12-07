@@ -1,5 +1,24 @@
 # Bàn giao Cưng Tea Manager
 
+## T51 — Đồng bộ giao diện crafting-ui, Brand Sound «Cưng Chime & Boba Pop», Dropdown Avatar Lucian #408 & Nhập mẻ nguyên liệu mới (Admin), 07/12/2026
+
+- Phụ trách: Antigravity (`superpowers` + `crafting-ui`: `lucian-uxui` `#408`, `#074`, `#416`, `#433` + `unslop`); trạng thái **Hoàn tất mã, kiểm thử tự động & E2E đầy đủ**.
+- Nhánh & Git: Worktree `E:/cungteamanager-t51`, nhánh `antigravity/t51-ui-brand-sound` tách từ `origin/main` (`538fb3d`), chưa push.
+- Phạm vi file T51:
+  - `packages/contracts/src/index.ts`, `apps/api/src/{services,views,openapi}.ts`
+  - `apps/web/{index.html,public/manifest.webmanifest}`, `apps/web/src/{style.css,admin-mobile.css,main.tsx}`
+  - `apps/web/src/components/{lucian.tsx,lucian-408.css,brand-sound-card.tsx}`, `apps/web/src/lib/brand-sound.ts`
+  - `apps/web/src/features/{admin,operations,profile}.tsx`
+  - `tests/{business.test.ts,notifications.test.ts,navigation.test.ts,brand-sound.test.ts,ui-brand-sound-batch.spec.ts,shift-week.spec.ts,website.spec.ts}`
+  - `docs/superpowers/{specs/2026-12-07-ui-brand-sound-design.md,plans/2026-12-07-ui-brand-sound.md}`
+- Tóm tắt thay đổi:
+  - **Đồng bộ bảng màu & CSS Tokens**: thống nhất toàn bộ Desktop, Admin Mobile và Nhân viên về bảng màu giấy trà ấm (`#f7f4ee` / `#fdfbf7`) và xanh trà (`#214e3c` / `#163327`), loại bỏ ghi đè xám lạnh trong `admin-mobile.css`, đồng bộ `index.html`, `manifest.webmanifest`, `.staff-shell`, và nâng `.topbar` lên `z-index: 40`.
+  - **Brand Sound «Cưng Chime & Boba Pop»**: module Web Audio API (`brand-sound.ts`: Boba Pop `420–580–380 Hz` nối hợp âm `C6–E6–G6`, reverb `1,1s`, limiter hướng `-14 LUFS`, cooldown `2,5s`), tự phát khi có thông báo chưa đọc mới, công tắc bật/tắt trên bảng `#074` và thẻ nghe thử (`BrandSoundPreviewCard`) tại _Cài đặt thông báo_ / _Cá nhân_.
+  - **Motion & Dropdown Avatar Lucian `#408`**: thêm thanh trượt định vị GPU `.today-tabs-thumb` cho tab màn _Hôm nay_ (Nhân viên); port `AccountMenu` (`#408`) hợp nhất 1 nút avatar duy nhất trên header, bung từ góc trên phải, hỗ trợ phím mũi tên/`Escape`, _Trang cá nhân_, _Ca của tôi_ (Quản lý), _Đổi vai trò demo_ và _Đăng xuất_.
+  - **Admin Nhập mẻ nguyên liệu mới (Phương án A)**: `POST /api/v1/stock-batches` (quyền `ingredients.edit` hoặc `work.edit`, không đổi schema 15 tab Google Sheets), cập nhật tồn kho vào báo cáo trong ngày, tính lại `ENOUGH / LOW / OUT`, cập nhật Dashboard theo trạng thái mới nhất của từng nguyên liệu trong ngày và tự phát/khắc phục cảnh báo kho; giao diện _Công việc → Nguyên liệu_ thêm dải tóm tắt kho và hộp thoại **Nhập mẻ mới** (`+1`, `+5`, `Đủ ngưỡng`, xem trước trạng thái).
+- Kiểm chứng sau chỉnh sửa cuối: `pnpm lint` (109 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm test` (**125/125** Vitest trên 14 tệp), `pnpm build` (đạt), `PLAYWRIGHT_CHROMIUM_EXECUTABLE="C:/Program Files/Google/Chrome/Application/chrome.exe" pnpm test:e2e` (**60/60** Playwright đạt), `pnpm exec wrangler deploy --env production --dry-run` (1084,60 KiB / gzip 197,26 KiB, đạt), `git diff --check` (đạt).
+- Lưu ý: chưa cập nhật Google Sheets tiến độ do plugin `gsheets` chưa đăng nhập trong phiên; nhánh `antigravity/t51-ui-brand-sound` chưa push lên remote.
+
 ## T50 — Ảnh checklist trên Google Drive, 07/12/2026
 
 - Codex phụ trách; worktree `E:/cungteamanager-t50`, nhánh `codex/t50-drive-photos`, đang triển khai; không thay đổi checkout chính. Ảnh checklist mới được định tuyến tới Drive khi bật cấu hình; ảnh khác và sao lưu vẫn dùng R2, ảnh R2 cũ vẫn đọc được. Có thể tắt ghi Drive mà vẫn giữ khả năng đọc ảnh Drive.

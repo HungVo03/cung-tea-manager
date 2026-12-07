@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { LogOut } from 'lucide-react'
 import type { Workspace } from '../../../../packages/contracts/src/index'
+import { BrandSoundPreviewCard } from '../components/brand-sound-card'
 import { SwitchControl } from '../components/lucian'
 import { ConfirmDialog } from '../components/staff-ui'
 import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, values } from '../components/ui'
@@ -162,6 +163,7 @@ export function Profile({
             </small>
           </div>
         )}
+        <BrandSoundPreviewCard />
         {devices.data?.length ? (
           <div className="list">
             {devices.data.map((d) => (

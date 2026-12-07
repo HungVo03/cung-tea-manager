@@ -62,6 +62,7 @@ export const writeRoutes = {
   'checklist-results': ['POST', 'PATCH'],
   ingredients: ['POST', 'PATCH'],
   'stock-reports': ['POST'],
+  'stock-batches': ['POST'],
   notifications: ['POST', 'PATCH'],
   devices: ['POST', 'PATCH'],
   settings: ['PATCH'],
@@ -1239,6 +1240,126 @@ export function mutate(db: Tables, input: Mutation): unknown {
         now,
       )
     return report
+  }
+  if (resource === 'stock-batches') {
+    requireThat(
+      allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work.edit'),
+      'Bạn không có quyền cập nhật kho nguyên liệu.',
+      403,
+    )
+    const req = inputs['stock-batches'].parse(body)
+    const active = db.Ingredients.filter((x) => x.active)
+    requireThat(
+      new Set(req.items.map((x) => x.ingredientId)).size === req.items.length,
+      'Danh sách nguyên liệu nhập mẻ bị trùng.',
+    )
+    for (const item of req.items) byId(active, item.ingredientId)
+
+    const today = vietnamDay(now)
+    const latestSnapshotByIngredient = new Map<string, Tables['StockReportDetails'][number]>()
+    for (const detail of [...db.StockReportDetails].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
+      latestSnapshotByIngredient.set(detail.ingredientId, detail)
+    }
+
+    let targetReport = req.shiftId
+      ? db.StockReports.find((x) => x.shiftId === req.shiftId)
+      : [...db.StockReports]
+          .filter((x) => x.date === today)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+
+    if (!targetReport) {
+      const targetShift = req.shiftId
+        ? byId(db.Shifts, req.shiftId)
+        : (db.Shifts.find((s) => s.date === today && s.startsAt <= now && s.endsAt >= now) ??
+          db.Shifts.find((s) => s.date === today) ??
+          [...db.Shifts].sort((a, b) => b.date.localeCompare(a.date))[0])
+      requireThat(targetShift, 'Chưa có ca làm để gắn mẻ nguyên liệu mới.', 400)
+      targetReport = insert(db.StockReports, {
+        shiftId: targetShift.id,
+        employeeId: me.id,
+        date: targetShift.date,
+      })
+      for (const ing of active) {
+        const snap = latestSnapshotByIngredient.get(ing.id)
+        const qty = snap?.quantity ?? 0
+        const good = snap?.good ?? true
+        insert(db.StockReportDetails, {
+          reportId: targetReport.id,
+          ingredientId: ing.id,
+          quantity: qty,
+          good,
+          note: snap?.note ?? '',
+          status: classify(qty, ing.minimum, good),
+          quantityStatus: classify(qty, ing.minimum, true) as 'ENOUGH' | 'LOW' | 'OUT',
+        })
+      }
+    }
+
+    let resolvedCount = 0
+    const updatedDetails: Tables['StockReportDetails'][number][] = []
+    for (const item of req.items) {
+      const ingredient = byId(active, item.ingredientId)
+      let detail = db.StockReportDetails.find(
+        (d) => d.reportId === targetReport.id && d.ingredientId === item.ingredientId,
+      )
+      if (!detail) {
+        const snap = latestSnapshotByIngredient.get(item.ingredientId)
+        const baseQty = snap?.quantity ?? 0
+        const baseGood = snap?.good ?? true
+        detail = insert(db.StockReportDetails, {
+          reportId: targetReport.id,
+          ingredientId: item.ingredientId,
+          quantity: baseQty,
+          good: baseGood,
+          note: '',
+          status: classify(baseQty, ingredient.minimum, baseGood),
+          quantityStatus: classify(baseQty, ingredient.minimum, true) as 'ENOUGH' | 'LOW' | 'OUT',
+        })
+      }
+      const prevStatus = detail.status
+      const nextQuantity =
+        req.mode === 'add' ? Number((detail.quantity + item.quantity).toFixed(3)) : item.quantity
+      const nextStatus = classify(nextQuantity, ingredient.minimum, true)
+      const nextQtyStatus = nextStatus as 'ENOUGH' | 'LOW' | 'OUT'
+      if (prevStatus !== 'ENOUGH' && nextStatus === 'ENOUGH') resolvedCount += 1
+
+      const actionLabel =
+        req.mode === 'add'
+          ? `Mẻ mới +${item.quantity} ${ingredient.unit}`
+          : `Cập nhật kho: ${nextQuantity} ${ingredient.unit}`
+      const extraNote = [item.note.trim(), req.batchNote.trim()].filter(Boolean).join(' · ')
+      const combinedNote = (extraNote ? `${actionLabel} · ${extraNote}` : actionLabel).slice(0, 500)
+
+      Object.assign(detail, {
+        quantity: nextQuantity,
+        good: true,
+        status: nextStatus,
+        quantityStatus: nextQtyStatus,
+        note: combinedNote,
+        version: detail.version + 1,
+        updatedAt: now,
+      })
+      updatedDetails.push(detail)
+    }
+
+    Object.assign(targetReport, {
+      version: targetReport.version + 1,
+      updatedAt: now,
+    })
+
+    const reportDetails = db.StockReportDetails.filter((d) => d.reportId === targetReport.id)
+    const alerts = reportDetails.filter((d) => d.status !== 'ENOUGH').length
+    const notifTitle = alerts > 0 ? 'Cảnh báo nguyên liệu' : 'Đã bổ sung mẻ nguyên liệu'
+    const notifBody =
+      alerts > 0
+        ? `Mẻ mới · Còn ${alerts} mặt hàng cần bổ sung`
+        : `Đã cập nhật ${req.items.length} nguyên liệu${resolvedCount ? ` · Khắc phục ${resolvedCount} cảnh báo` : ''} · Kho đủ`
+
+    for (const person of db.Employees.filter((e) => e.active && e.id !== me.id && allowed(db, e, 'work'))) {
+      notify(db, person.id, notifTitle, notifBody, 'work', now)
+    }
+    audit(targetReport.id, `Nhập mẻ nguyên liệu (${req.items.length} mặt hàng)`)
+    return { report: targetReport, updated: updatedDetails, alerts, resolvedCount }
   }
   if (resource === 'notifications') {
     if (method === 'POST') {

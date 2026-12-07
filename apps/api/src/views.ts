@@ -39,6 +39,7 @@ export function canReceiveNotification(
   if (
     item.title === 'Cảnh báo nguyên liệu' ||
     item.title === 'Báo cáo nguyên liệu mới' ||
+    item.title === 'Đã bổ sung mẻ nguyên liệu' ||
     item.title === 'Nguyên liệu cần bổ sung' ||
     item.title === 'Checklist chưa hoàn thành' ||
     item.title === 'Công việc tồn đọng'
@@ -83,7 +84,13 @@ export function dashboard(
   )
   const tasks = current.reduce((n, s) => n + tasksFor(db, s).length, 0)
   const reportIds = new Set(db.StockReports.filter((x) => x.date === today).map((x) => x.id))
-  const todayDetails = db.StockReportDetails.filter((x) => reportIds.has(x.reportId))
+  const todayLatestByIngredient = new Map<string, Tables['StockReportDetails'][number]>()
+  for (const detail of db.StockReportDetails.filter((x) => reportIds.has(x.reportId)).sort(
+    (a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.createdAt.localeCompare(b.createdAt),
+  )) {
+    todayLatestByIngredient.set(detail.ingredientId, detail)
+  }
+  const todayDetails = Array.from(todayLatestByIngredient.values())
   const qty = (x: Tables['StockReportDetails'][number]) =>
     x.quantityStatus ?? (x.status === 'BAD' ? undefined : x.status)
   const nowIso = now.toISOString()

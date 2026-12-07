@@ -226,6 +226,17 @@ export function openapi() {
     [`${prefix}/shift-registrations/bulk`]: {
       post: write(extraInputs['shift-registrations/bulk'], z.array(entities.ShiftRegistrations)),
     },
+    [`${prefix}/stock-batches`]: {
+      post: write(
+        inputs['stock-batches'],
+        z.object({
+          report: entities.StockReports,
+          updated: z.array(entities.StockReportDetails),
+          alerts: z.number().int().nonnegative(),
+          resolvedCount: z.number().int().nonnegative(),
+        }),
+      ),
+    },
     [`${prefix}/shifts/generate`]: {
       post: write(extraInputs['shifts/generate'], z.object({ created: z.number().int() })),
     },

@@ -9,8 +9,9 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { Bell, Settings2, X } from 'lucide-react'
+import { Bell, CalendarDays, Check, LogOut, Settings2, UserRound, Volume2, VolumeX, X } from 'lucide-react'
 import { clsx } from 'clsx'
+import { useBrandSoundSetting } from './brand-sound-card'
 
 export function SegmentedTabs({
   tabs,
@@ -594,6 +595,7 @@ export function NotificationCenter({
   const [mounted, setMounted] = useState(open)
   const [closing, setClosing] = useState(false)
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
+  const { enabled: soundEnabled, toggle: toggleSound } = useBrandSoundSetting()
   const closeTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
@@ -654,6 +656,20 @@ export function NotificationCenter({
             <p>{unread ? `${unread} thông báo chưa đọc` : 'Bạn đã xem hết thông báo'}</p>
           </div>
           <div className="u074-head-actions">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={soundEnabled ? 'Tắt âm thanh thông báo' : 'Bật âm thanh thông báo'}
+              aria-pressed={soundEnabled}
+              title={soundEnabled ? 'Tắt âm thanh thông báo' : 'Bật âm thanh thông báo'}
+              onClick={() => toggleSound(!soundEnabled)}
+            >
+              {soundEnabled ? (
+                <Volume2 size={18} strokeWidth={1.75} />
+              ) : (
+                <VolumeX size={18} strokeWidth={1.75} />
+              )}
+            </button>
             {showSettings && (
               <button
                 type="button"
@@ -699,6 +715,220 @@ export function NotificationCenter({
         </div>
         {children(filter)}
       </section>
+    </div>
+  )
+}
+
+export function AccountMenu({
+  open,
+  onOpenChange,
+  name,
+  roleLabel,
+  initialsText,
+  showMyShifts,
+  demoAccounts,
+  activeToken,
+  onSelectDemoAccount,
+  onOpenProfile,
+  onOpenMyShifts,
+  onLogout,
+}: {
+  open: boolean
+  onOpenChange: (next: boolean) => void
+  name: string
+  roleLabel: string
+  initialsText: string
+  showMyShifts: boolean
+  demoAccounts?: { name: string; token: string }[]
+  activeToken: string
+  onSelectDemoAccount: (token: string) => void
+  onOpenProfile: () => void
+  onOpenMyShifts: () => void
+  onLogout: () => void
+}) {
+  const [mounted, setMounted] = useState(open)
+  const [closing, setClosing] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const closeTimer = useRef<number | undefined>(undefined)
+
+  useEffect(() => {
+    window.clearTimeout(closeTimer.current)
+    if (open) {
+      setMounted(true)
+      setClosing(false)
+      return
+    }
+    if (!mounted) return
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced) {
+      setMounted(false)
+      setClosing(false)
+      return
+    }
+    setClosing(true)
+    closeTimer.current = window.setTimeout(() => {
+      setMounted(false)
+      setClosing(false)
+    }, 220)
+  }, [open, mounted])
+
+  useEffect(() => () => window.clearTimeout(closeTimer.current), [])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null
+      if (!target || wrapRef.current?.contains(target)) return
+      if ((target as Element).closest?.('.demo-pill, .sidebar-profile')) return
+      onOpenChange(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [open, onOpenChange])
+
+  const focusItem = (index: number) => {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('.u408-it') ?? [])
+    if (!items.length) return
+    items[(index + items.length) % items.length]?.focus({ preventScroll: true })
+  }
+
+  const handleMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('.u408-it') ?? [])
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement)
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      focusItem(idx + 1)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      focusItem(idx - 1)
+    } else if (e.key === 'Home') {
+      e.preventDefault()
+      focusItem(0)
+    } else if (e.key === 'End') {
+      e.preventDefault()
+      focusItem(items.length - 1)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      onOpenChange(false)
+      triggerRef.current?.focus({ preventScroll: true })
+    } else if (e.key === 'Tab') {
+      onOpenChange(false)
+    }
+  }
+
+  let step = 0
+  const nextDelay = () => ({ '--i': step++ }) as CSSProperties
+
+  return (
+    <div ref={wrapRef} className={clsx('ux u408', open && !closing && 'is-open')}>
+      <div className="u408-w">
+        <button
+          ref={triggerRef}
+          type="button"
+          className="u408-av"
+          aria-label="Tài khoản và vai trò"
+          aria-expanded={open}
+          aria-controls="account-menu-panel"
+          onClick={() => onOpenChange(!open)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              if (!open) onOpenChange(true)
+              window.requestAnimationFrame(() => focusItem(e.key === 'ArrowDown' ? 0 : -1))
+            } else if (e.key === 'Escape' && open) {
+              e.stopPropagation()
+              onOpenChange(false)
+            }
+          }}
+        >
+          {initialsText}
+        </button>
+        <span className="u408-dot" aria-hidden="true" />
+        {mounted && (
+          <div
+            ref={menuRef}
+            id="account-menu-panel"
+            className="u408-m"
+            role="dialog"
+            aria-label="Tài khoản"
+            onKeyDown={handleMenuKeyDown}
+          >
+            <div className="u408-hd" style={nextDelay()}>
+              <b>{name}</b>
+              <span>{roleLabel}</span>
+            </div>
+            <button
+              type="button"
+              className="u408-it"
+              style={nextDelay()}
+              onClick={() => {
+                onOpenChange(false)
+                onOpenProfile()
+              }}
+            >
+              <UserRound size={17} strokeWidth={1.75} aria-hidden="true" />
+              <span>Trang cá nhân</span>
+            </button>
+            {showMyShifts && (
+              <button
+                type="button"
+                className="u408-it"
+                style={nextDelay()}
+                onClick={() => {
+                  onOpenChange(false)
+                  onOpenMyShifts()
+                }}
+              >
+                <CalendarDays size={17} strokeWidth={1.75} aria-hidden="true" />
+                <span>Ca của tôi</span>
+              </button>
+            )}
+            {demoAccounts && demoAccounts.length > 0 && (
+              <>
+                <hr className="u408-hr" style={nextDelay()} />
+                <div className="u408-sec" style={nextDelay()}>
+                  Đổi vai trò demo
+                </div>
+                {demoAccounts.map((acc) => {
+                  const active = activeToken === acc.token
+                  return (
+                    <button
+                      key={acc.token}
+                      type="button"
+                      className="u408-it"
+                      aria-current={active ? 'true' : undefined}
+                      style={nextDelay()}
+                      onClick={() => {
+                        onOpenChange(false)
+                        onSelectDemoAccount(acc.token)
+                      }}
+                    >
+                      <span>{acc.name}</span>
+                      {active && <Check size={15} className="u408-end" aria-hidden="true" />}
+                    </button>
+                  )
+                })}
+              </>
+            )}
+            <hr className="u408-hr" style={nextDelay()} />
+            <button
+              type="button"
+              className="u408-it is-out"
+              style={nextDelay()}
+              onClick={() => {
+                onOpenChange(false)
+                onLogout()
+              }}
+            >
+              <LogOut size={17} strokeWidth={1.75} aria-hidden="true" />
+              <span>Đăng xuất</span>
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

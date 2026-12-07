@@ -9,8 +9,7 @@ for (const width of [360, 390]) {
     })
     await request.post('/api/v1/demo-reset', { headers: { Authorization: 'Bearer demo-owner' }, data: {} })
     await page.goto('/')
-    await page.getByRole('button', { name: 'Tài khoản & Ca của tôi' }).click()
-    await page.getByRole('button', { name: 'Đổi vai trò demo', exact: true }).click()
+    await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
     await page
       .getByRole('navigation', { name: 'Điều hướng trên điện thoại' })
@@ -76,8 +75,7 @@ test('bốn ca hiển thị đủ và lỗi hủy được thông báo', async (
     await route.fulfill({ response, json: body })
   })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Tài khoản & Ca của tôi' }).click()
-  await page.getByRole('button', { name: 'Đổi vai trò demo', exact: true }).click()
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
   await page
     .getByRole('navigation', { name: 'Điều hướng trên điện thoại' })

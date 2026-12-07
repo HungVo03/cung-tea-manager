@@ -9,6 +9,7 @@ import { notificationCategory } from '../apps/web/src/lib/notifications'
 describe('phân loại thông báo', () => {
   it.each([
     ['Nguyên liệu cần bổ sung', 'work', 'stock'],
+    ['Đã bổ sung mẻ nguyên liệu', 'work', 'stock'],
     ['Cần báo cáo nguyên liệu', 'today', 'stock'],
     ['Checklist chờ kiểm tra', 'work', 'checklist'],
     ['Còn công việc cần hoàn thành', 'today', 'checklist'],
@@ -202,5 +203,21 @@ describe('phân quyền gửi và hiển thị thông báo', () => {
     const staffView = workspace(db, staff, now, 'demo')
     expect(staffView.notifications.some((n) => n.id === 'n-staff-stock-leak')).toBe(false)
     expect(canReceiveNotification(db, staff, staffLeak)).toBe(false)
+    expect(
+      canReceiveNotification(db, staff, {
+        employeeId: staff.id,
+        title: 'Đã bổ sung mẻ nguyên liệu',
+        page: 'work',
+      }),
+    ).toBe(false)
+    const owner = db.Employees.find((e) => e.role === 'OWNER')
+    if (!owner) throw new Error('Missing owner')
+    expect(
+      canReceiveNotification(db, owner, {
+        employeeId: owner.id,
+        title: 'Đã bổ sung mẻ nguyên liệu',
+        page: 'work',
+      }),
+    ).toBe(true)
   })
 })
