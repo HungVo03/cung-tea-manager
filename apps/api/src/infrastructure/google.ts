@@ -143,16 +143,10 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
                 ? ['evidenceUrl']
                 : []
   const addedB0b4062 = sheet.title === 'Shifts' || sheet.title === 'ShiftSchedule' ? ['note'] : []
-  const addedT45 = sheet.title === 'Employees' ? ['username'] : []
   const matches = (added: string[]) =>
     added.length > 0 &&
     JSON.stringify(current) === JSON.stringify(sheet.headers.filter((header) => !added.includes(header)))
-  if (
-    !matches([...addedFda71d5, ...addedT45]) &&
-    !matches([...added85374ab, ...addedT45]) &&
-    !matches(addedB0b4062) &&
-    !matches(addedT45)
-  )
+  if (!matches(addedFda71d5) && !matches(added85374ab) && !matches(addedB0b4062))
     throw new Error(`Tiêu đề bảng ${sheet.title} không khớp schema cũ đã biết.`)
   return sheet.headers
 }

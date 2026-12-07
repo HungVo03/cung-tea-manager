@@ -3,24 +3,17 @@ import { z } from 'zod'
 export const roles = ['OWNER', 'MANAGER', 'EMPLOYEE'] as const
 export const roleSchema = z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/)
 export type Role = z.infer<typeof roleSchema>
-export const accountUsername = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(/^[a-z0-9][a-z0-9._-]{2,31}$/)
 export const accountPassword = z.string().min(8).max(128)
 export const employeeCredentials = z.object({
-  username: accountUsername.optional(),
   password: accountPassword.optional(),
 })
 export const accountRegistration = z.object({
   name: z.string().trim().min(1).max(150),
-  username: accountUsername,
   email: z.email().max(254),
   password: accountPassword,
 })
 export const accountLogin = z.object({
-  username: z.string().trim().min(1).max(254),
+  email: z.email().max(254),
   password: z.string().min(1).max(128),
 })
 const id = z.string().min(1).max(160)
@@ -109,9 +102,7 @@ export const detailInput = z.object({
   note,
 })
 export const entities = {
-  Employees: base
-    .extend(employeeInput.shape)
-    .extend({ sessionRevokedAt: instant.optional(), username: accountUsername.optional() }),
+  Employees: base.extend(employeeInput.shape).extend({ sessionRevokedAt: instant.optional() }),
   Roles: base.extend({ code: roleSchema, name }),
   Permissions: base.extend({ role: roleSchema, key: z.enum(permissions), enabled: z.boolean() }),
   Devices: base.extend({ employeeId: id, label: name, token: z.string().max(4096), active: z.boolean() }),

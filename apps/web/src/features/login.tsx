@@ -313,18 +313,7 @@ export function LoginPage({
                 <Field label="Họ và tên">
                   <input name="name" autoComplete="name" maxLength={150} required />
                 </Field>
-                <Field label="Tên đăng nhập">
-                  <input
-                    name="username"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    minLength={3}
-                    maxLength={32}
-                    pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"
-                    required
-                  />
-                </Field>
-                <Field label="Email khôi phục">
+                <Field label="Email">
                   <input type="email" name="email" autoComplete="email" maxLength={254} required />
                 </Field>
                 <Field label="Mật khẩu">
@@ -356,15 +345,14 @@ export function LoginPage({
               </form>
             ) : (
               <LucianSignInForm
-                allowUsername
                 busy={signing}
                 error={loginError || (infoError ? infoErrorMessage : '')}
-                onSubmit={(username, password) => {
+                onSubmit={(email, password) => {
                   setSigning(true)
                   setLoginError('')
                   void api<{ idToken: string; refreshToken: string }>('account-login', undefined, {
                     method: 'POST',
-                    body: { username, password },
+                    body: { email, password },
                   })
                     .then((r) => {
                       if (r.idToken) onLogin(r.idToken, r.refreshToken)

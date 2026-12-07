@@ -162,9 +162,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
       : (x.employmentStatus ?? (x.active ? 'ACTIVE' : 'LOCKED')) === status)
   const list = data.employees.filter(
     (x) =>
-      `${x.code ?? ''} ${x.name} ${x.username ?? ''} ${x.email} ${x.phone}`
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()) &&
+      `${x.code ?? ''} ${x.name} ${x.email} ${x.phone}`.toLowerCase().includes(search.trim().toLowerCase()) &&
       matchesStatus(x, employeeStatus) &&
       (roleFilter === 'ALL' || x.role === roleFilter),
   )
@@ -267,7 +265,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                           {e.code ? `${e.code} · ` : ''}
                           {e.name}
                         </strong>
-                        <small>{e.username ?? e.email}</small>
+                        <small>{e.email}</small>
                       </span>
                     </button>
                   </td>
@@ -350,7 +348,6 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                 {
                   name: v.name,
                   email: v.email,
-                  username: v.username,
                   password: v.password,
                   phone: v.phone ?? '',
                   role: v.role ?? employee?.role ?? 'EMPLOYEE',
@@ -368,7 +365,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
             <Field label="Họ và tên">
               <input name="name" autoComplete="name" required maxLength={150} defaultValue={employee?.name} />
             </Field>
-            <Field label={production ? 'Email khôi phục' : 'Email đăng nhập'}>
+            <Field label="Email đăng nhập">
               <input
                 name="email"
                 type="email"
@@ -401,17 +398,6 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
             </Field>
             {!employee && production && (
               <>
-                <Field label="Tên đăng nhập">
-                  <input
-                    name="username"
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    minLength={3}
-                    maxLength={32}
-                    pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"
-                    required
-                  />
-                </Field>
                 <Field label="Mật khẩu ban đầu">
                   <input
                     type="password"
@@ -423,7 +409,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                   />
                 </Field>
                 <p className="dialog-hint">
-                  Gửi tên đăng nhập và mật khẩu ban đầu cho nhân viên qua kênh riêng.
+                  Gửi email đăng nhập và mật khẩu ban đầu cho nhân viên qua kênh riêng.
                 </p>
               </>
             )}

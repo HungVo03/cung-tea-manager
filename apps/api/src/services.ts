@@ -327,8 +327,6 @@ export function mutate(db: Tables, input: Mutation): unknown {
       ),
       'Bản sao có yêu cầu đăng ký không hợp lệ.',
     )
-    const usernames = restored.Employees.flatMap((e) => (e.username ? [e.username] : []))
-    requireThat(new Set(usernames).size === usernames.length, 'Bản sao lưu có tên đăng nhập bị trùng.')
     const uids = restored.Employees.flatMap((e) => (e.uid ? [e.uid] : []))
     requireThat(new Set(uids).size === uids.length, 'Bản sao lưu có mã tài khoản Firebase bị trùng.')
     for (const key of tableNames)

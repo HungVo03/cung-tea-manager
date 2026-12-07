@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('nhân viên gửi đăng ký và đăng nhập bằng tên tài khoản trên mobile', async ({ page }) => {
+test('nhân viên gửi đăng ký và đăng nhập bằng email trên mobile', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await page.route('**/api/v1/config', (route) =>
     route.fulfill({ json: { data: { mode: 'production', identity: { apiKey: 'test' } } } }),
@@ -8,15 +8,14 @@ test('nhân viên gửi đăng ký và đăng nhập bằng tên tài khoản tr
   await page.route('**/api/v1/account-registration', (route) => {
     expect(route.request().postDataJSON()).toMatchObject({
       name: 'Nhân viên thử',
-      username: 'minh.tea',
       email: 'crew@example.com',
     })
     return route.fulfill({ status: 202, json: { data: { pending: true } } })
   })
   await page.route('**/api/v1/account-login', (route) => {
     const values = route.request().postDataJSON()
-    expect(values.username).toBe('minh.tea')
-    expect(values).not.toHaveProperty('email')
+    expect(values.email).toBe('crew@example.com')
+    expect(values).not.toHaveProperty('username')
     return route.fulfill({
       status: 403,
       json: { error: { code: 'ACCOUNT_PENDING', message: 'Tài khoản đang chờ quản lý duyệt.' } },
@@ -25,12 +24,12 @@ test('nhân viên gửi đăng ký và đăng nhập bằng tên tài khoản tr
   await page.goto('/')
   await page.getByRole('button', { name: 'Tự đăng ký' }).click()
   await page.getByLabel('Họ và tên').fill('Nhân viên thử')
-  await page.getByLabel('Tên đăng nhập').fill('minh.tea')
-  await page.getByLabel('Email khôi phục').fill('crew@example.com')
+  await expect(page.getByLabel('Tên đăng nhập')).toHaveCount(0)
+  await page.getByLabel('Email', { exact: true }).fill('crew@example.com')
   await page.getByLabel('Mật khẩu', { exact: true }).fill('example-pass')
   await page.getByRole('button', { name: 'Gửi đăng ký' }).click()
   await expect(page.getByText('Đã gửi đăng ký. Bạn có thể đăng nhập sau khi quản lý duyệt.')).toBeVisible()
-  await page.getByLabel('Tên đăng nhập').fill('minh.tea')
+  await page.getByLabel('Email', { exact: true }).fill('crew@example.com')
   await page.getByLabel('Mật khẩu', { exact: true }).fill('example-pass')
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
   await expect(page.getByText('Tài khoản đang chờ quản lý duyệt.')).toBeVisible()
@@ -47,7 +46,6 @@ test('quản lý mở thông báo, xem danh sách chờ và duyệt tài khoản
     const employee = payload.data.employees.find((row: { role: string }) => row.role === 'EMPLOYEE')
     if (employee) {
       employee.name = 'Nhân viên đăng ký'
-      employee.username = 'minh.tea'
       employee.active = approved
       employee.employmentStatus = approved ? 'ACTIVE' : 'PENDING'
       if (!approved) {

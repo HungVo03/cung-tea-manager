@@ -132,15 +132,11 @@ export function createApi(options: Options) {
     requireThat(mode === 'production' && options.provisionEmployee, 'Đăng ký chưa khả dụng.', 404)
     const provision = options.provisionEmployee
     limitPublicAccount(c, 'register', 4)
-    const { name, username, email, password } = accountRegistration.parse(
-      await c.req.json().catch(() => null),
-    )
+    const { name, email, password } = accountRegistration.parse(await c.req.json().catch(() => null))
     await repository.run(true, async (db) => {
       requireThat(
-        !db.Employees.some(
-          (row) => row.username === username || row.email.toLowerCase() === email.toLowerCase(),
-        ),
-        'Tên tài khoản hoặc email đã được sử dụng.',
+        !db.Employees.some((row) => row.email.toLowerCase() === email.toLowerCase()),
+        'Email đã được sử dụng.',
         409,
       )
       const uid = await provision(email, name, password)
@@ -149,7 +145,6 @@ export function createApi(options: Options) {
       db.Employees.push({
         ...metadata(undefined, now),
         name,
-        username,
         email,
         uid,
         phone: '',
@@ -169,14 +164,14 @@ export function createApi(options: Options) {
   app.post('/account-login', async (c) => {
     requireThat(mode === 'production' && options.signInEmployee, 'Đăng nhập chưa khả dụng.', 404)
     limitPublicAccount(c, 'login', 15)
-    const { username, password } = accountLogin.parse(await c.req.json().catch(() => null))
-    const login = username.toLowerCase()
+    const { email, password } = accountLogin.parse(await c.req.json().catch(() => null))
+    const login = email.toLowerCase()
     const employee = await repository.run(false, (db) =>
-      db.Employees.find((row) => (row.username ? row.username === login : row.email.toLowerCase() === login)),
+      db.Employees.find((row) => row.email.toLowerCase() === login),
     )
-    requireThat(employee, 'Tên đăng nhập hoặc mật khẩu chưa đúng.', 401)
+    requireThat(employee, 'Email hoặc mật khẩu chưa đúng.', 401)
     const session = await options.signInEmployee(employee.email, password)
-    requireThat(session && session.localId === employee.uid, 'Tên đăng nhập hoặc mật khẩu chưa đúng.', 401)
+    requireThat(session && session.localId === employee.uid, 'Email hoặc mật khẩu chưa đúng.', 401)
     if (employee.employmentStatus === 'PENDING')
       throw new Problem(403, 'ACCOUNT_PENDING', 'Tài khoản đang chờ quản lý duyệt.')
     requireThat(employee.active, 'Tài khoản đã ngừng hoạt động.', 403)
@@ -337,16 +332,8 @@ export function createApi(options: Options) {
         const result = mutate(db, { method, resource, id, body, me, clock: now, ip, mode })
         if (mode === 'production' && resource === 'employees') {
           const employee = result as Tables['Employees'][number]
-          if (employeeCredentials?.username || employeeCredentials?.password) {
-            const { username, password } = employeeCredentials
-            requireThat(username && password && employee.active, 'Cần tên đăng nhập và mật khẩu hợp lệ.')
-            requireThat(
-              !db.Employees.some((other) => other.id !== employee.id && other.username === username),
-              'Tên đăng nhập đã được sử dụng.',
-              409,
-            )
-            employee.username = username
-          }
+          if (employeeCredentials?.password)
+            requireThat(employee.active, 'Tài khoản cấp trực tiếp phải ở trạng thái hoạt động.')
           if (employee.active && !employee.uid) {
             requireThat(options.provisionEmployee, 'Chưa cấu hình tạo tài khoản Firebase.', 503)
             const employeeUid = await (employeeCredentials?.password

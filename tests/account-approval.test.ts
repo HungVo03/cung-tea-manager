@@ -3,7 +3,7 @@ import { createApi } from '../apps/api/src/api'
 import { coordinated } from '../apps/api/src/repository'
 import { seed } from '../apps/api/src/seed'
 
-it('đăng ký chờ duyệt, báo đúng người, rồi đăng nhập bằng tên tài khoản', async () => {
+it('đăng ký chờ duyệt, báo đúng người, rồi đăng nhập bằng email', async () => {
   let db = seed()
   const employee = db.Employees.find((row) => row.role === 'EMPLOYEE')
   const manager = db.Employees.find((row) => row.role === 'MANAGER')
@@ -40,7 +40,6 @@ it('đăng ký chờ duyệt, báo đúng người, rồi đăng nhập bằng t
     })
   const form = {
     name: 'Người đăng ký',
-    username: 'CuaHang01',
     email: 'crew@example.com',
     password: 'example-pass',
     role: 'OWNER',
@@ -54,7 +53,6 @@ it('đăng ký chờ duyệt, báo đúng người, rồi đăng nhập bằng t
     role: 'EMPLOYEE',
     active: false,
     employmentStatus: 'PENDING',
-    username: 'cuahang01',
   })
   expect(JSON.stringify(db)).not.toContain(form.password)
   expect(
@@ -62,7 +60,7 @@ it('đăng ký chờ duyệt, báo đúng người, rồi đăng nhập bằng t
   ).toContain(manager.id)
   expect(afterWrite).toHaveBeenCalledTimes(1)
   expect((await request('workspace', 'GET', undefined, 'signup')).status).toBe(403)
-  const login = { username: form.username, password: form.password }
+  const login = { email: form.email.toUpperCase(), password: form.password }
   const waiting = await request('account-login', 'POST', login)
   expect(waiting.status).toBe(403)
   expect(await waiting.json()).toMatchObject({ error: { code: 'ACCOUNT_PENDING' } })
@@ -82,16 +80,16 @@ it('đăng ký chờ duyệt, báo đúng người, rồi đăng nhập bằng t
   expect((await request('account-login', 'POST', login)).status).toBe(200)
   expect(signInEmployee).toHaveBeenCalledWith(form.email, form.password)
   provisionEmployee.mockResolvedValueOnce('admin-issued')
-  const issued = { ...form, email: 'issued@example.com', username: 'issued', phone: '', role: 'EMPLOYEE' }
+  const issued = { ...form, email: 'issued@example.com', phone: '', role: 'EMPLOYEE' }
   expect((await request('employees', 'POST', issued, 'manager')).status).toBe(200)
-  expect(db.Employees.find((row) => row.username === 'issued')).toMatchObject({
+  expect(db.Employees.find((row) => row.email === issued.email)).toMatchObject({
     uid: 'admin-issued',
     active: true,
   })
   expect(provisionEmployee).toHaveBeenLastCalledWith(issued.email, issued.name, issued.password)
   expect(JSON.stringify(db)).not.toContain(issued.password)
-  expect((await request('account-login', 'POST', { ...login, username: form.email })).status).toBe(401)
+  expect((await request('account-login', 'POST', { password: form.password })).status).toBe(400)
   expect(
-    (await request('account-registration', 'POST', { ...form, email: 'other@example.com' })).status,
+    (await request('account-registration', 'POST', { ...form, email: form.email.toUpperCase() })).status,
   ).toBe(409)
 })
