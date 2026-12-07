@@ -4,8 +4,8 @@
 
 - Phụ trách: Codex. Nhánh `codex/t48-r2-storage`, dựa trên `antigravity/t47-ui-motion-perf` tại `9d3dc48`; giữ nguyên checkout chính. Phạm vi: Worker, adapter R2, cấu hình Wrangler, nhãn trạng thái nhân viên, kiểm thử và tài liệu triển khai.
 - Bucket production riêng `cung-tea-manager-production`: ảnh mới lưu R2, ảnh Drive cũ tiếp tục đọc từ Drive; sao lưu JSON theo ngày Việt Nam không chứa token thiết bị. Các bản sao không tự xóa; theo dõi dung lượng và chi phí. Sửa nhãn PENDING thành Chờ duyệt.
-- Kiểm thử: Vitest 119 bài, lint, typecheck, build và Wrangler dry-run đạt; kiểm thử production và Playwright được ghi tiếp sau khi có kết quả.
-- `main` và nhánh production không có lịch sử chung, không thể mở PR thông thường. Không ép ghép lịch sử; cần xử lý riêng trước khi đồng bộ `main`.
+- Đã deploy production Worker version `a9f6bc02-8523-4e74-bfca-3de84dfdb253`, commit `189177e` đã push. API cấu hình HTTP 200; R2 ghi/đọc/xóa tệp thử từ xa đạt. Vitest 119/119, Playwright 53/53, lint, typecheck, build và Wrangler dry-run đạt. Chưa xác minh tải ảnh checklist qua tài khoản thật và bản sao từ cron thực; cron chạy mỗi 15 phút. Bảng theo dõi đọc được nhưng kiểm tra ô qua connector trả 404, chưa cập nhật bảng.
+- `main` và nhánh production không có lịch sử chung, không thể mở PR thông thường. Không ép ghép lịch sử; cần xử lý riêng trước khi đồng bộ `main`. Bước tiếp: kiểm tra bản sao `backups/` sau cron, xác minh tải ảnh và phục hồi trên môi trường thử, rồi cập nhật bảng theo dõi.
 
 
 ## T47 — Nâng cấp giao diện crafting-ui, thông báo #074, tối ưu hiệu suất mobile, phân quyền thông báo và triển khai production, 07/12/2026
