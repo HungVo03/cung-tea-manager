@@ -1,5 +1,5 @@
 import { getApp, getApps, initializeApp } from 'firebase/app'
-import { deleteToken, getMessaging, getToken, isSupported, onMessage } from 'firebase/messaging'
+import { getMessaging, getToken, isSupported } from 'firebase/messaging'
 export type PushConfig = {
   apiKey: string
   projectId: string
@@ -12,9 +12,7 @@ async function client(config: PushConfig) {
   const app = getApps().length ? getApp() : initializeApp(config)
   return getMessaging(app)
 }
-export async function enablePush(config: PushConfig, notify: (title: string) => void) {
-  if ((await Notification.requestPermission()) !== 'granted')
-    throw new Error('Cần cấp quyền thông báo cho trình duyệt.')
+export async function registerPush(config: PushConfig) {
   const messaging = await client(config)
   const registration = await navigator.serviceWorker.register('/sw.js')
   await navigator.serviceWorker.ready
@@ -23,11 +21,5 @@ export async function enablePush(config: PushConfig, notify: (title: string) => 
     serviceWorkerRegistration: registration,
   })
   if (!token) throw new Error('Không lấy được mã thiết bị từ Firebase.')
-  const unsubscribe = onMessage(messaging, (payload) =>
-    notify(payload.notification?.title ?? 'Bạn có thông báo mới.'),
-  )
-  return { token, unsubscribe }
-}
-export async function disablePush(config: PushConfig) {
-  return deleteToken(await client(config))
+  return token
 }

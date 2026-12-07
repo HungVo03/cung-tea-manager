@@ -379,8 +379,8 @@ export class GoogleClient {
           message: {
             token,
             notification: { title: item.title, body: item.body },
-            data: { page: item.page },
-            webpush: { notification: { tag: item.id } },
+            data: { page: item.page, notificationId: item.id },
+            webpush: { headers: { TTL: '86400' }, notification: { tag: item.id } },
           },
         }),
       },

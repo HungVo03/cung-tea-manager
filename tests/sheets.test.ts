@@ -256,8 +256,8 @@ describe('GoogleClient and SheetsStore resilience', () => {
       message: {
         token: 'dev-tok',
         notification: { title: 'Ca mới', body: 'Đã mở đăng ký' },
-        data: { page: 'shifts' },
-        webpush: { notification: { tag: 'n1' } },
+        data: { page: 'shifts', notificationId: 'n1' },
+        webpush: { headers: { TTL: '86400' }, notification: { tag: 'n1' } },
       },
     })
   })

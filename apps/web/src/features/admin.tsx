@@ -1705,19 +1705,32 @@ export function Profile({
   const [password, setPassword] = useState(false)
   const [pushBusy, setPushBusy] = useState(false)
   const push = identity?.push
+  const needsHomeScreen =
+    (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) &&
+    !window.matchMedia('(display-mode: standalone)').matches &&
+    !(navigator as Navigator & { standalone?: boolean }).standalone
+  const pushHelp = needsHomeScreen
+    ? 'Trên iPhone hoặc iPad, mở bằng Safari, chọn Chia sẻ → Thêm vào MH chính, rồi mở ứng dụng từ biểu tượng.'
+    : 'Bật thông báo và chọn Cho phép để nhận tin khi đã đóng ứng dụng.'
   const togglePush = async (device?: { id: string; label: string }) => {
     if (!push) return
     setPushBusy(true)
     try {
-      const client = await import('../lib/push')
       if (device) {
         await api(`devices/${device.id}`, token, { method: 'PATCH', body: { active: false } })
         if (localStorage.getItem('cung-tea-push-device') === device.id) {
-          await client.disablePush(push)
           localStorage.removeItem('cung-tea-push-device')
         }
       } else {
-        const { token: deviceToken } = await client.enablePush(push, flash)
+        if (needsHomeScreen) throw new Error(pushHelp)
+        if (!window.isSecureContext || !('Notification' in window) || !('PushManager' in window))
+          throw new Error('Thiết bị này cần trình duyệt hỗ trợ thông báo đẩy trên HTTPS.')
+        // iOS requires the permission request to start in the tap handler.
+        if ((await Notification.requestPermission()) !== 'granted')
+          throw new Error('Hãy cho phép thông báo trong cài đặt của thiết bị, rồi thử lại.')
+        const { registerPush } = await import('../lib/push')
+        const deviceToken = await registerPush(push)
         const result = await api<{ id: string }>('devices', token, {
           method: 'POST',
           body: { token: deviceToken, label: 'Trình duyệt web', active: true },
@@ -1781,15 +1794,17 @@ export function Profile({
           action={
             push &&
             !staff && (
-              <Button disabled={pushBusy} onClick={() => void togglePush()}>
+              <Button disabled={pushBusy || Boolean(currentDevice)} onClick={() => void togglePush()}>
                 Bật trên thiết bị này
               </Button>
             )
           }
           sub={
-            data.mode === 'demo'
-              ? 'Thông báo nội bộ được gửi qua biểu tượng chuông.'
-              : 'Thiết bị nhận thông báo được liên kết với tài khoản của bạn.'
+            push
+              ? pushHelp
+              : data.mode === 'demo'
+                ? 'Thông báo nội bộ được gửi qua biểu tượng chuông.'
+                : 'Thông báo đẩy đang chờ cấu hình. Bạn có thể xem tin trong biểu tượng chuông.'
           }
         />
         {staff && push && (

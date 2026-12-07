@@ -18,3 +18,26 @@ test('chuông mở danh sách và dẫn tới báo cáo nguyên liệu trên đi
   await expect(panel).toBeHidden()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
 })
+
+test('iPhone trong Safari hướng dẫn cài ứng dụng trước khi bật thông báo', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone)' })
+    sessionStorage.setItem('cung-tea-session', 'demo-owner')
+  })
+  await page.route('**/api/v1/config', (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          mode: 'demo',
+          identity: { push: {} },
+        },
+      },
+    }),
+  )
+  await page.goto('/#more/account')
+  const message = 'Trên iPhone hoặc iPad, mở bằng Safari, chọn Chia sẻ → Thêm vào MH chính'
+  await expect(page.getByText(message, { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: 'Bật trên thiết bị này' }).click()
+  await expect(page.getByText(message, { exact: false })).toHaveCount(2)
+})

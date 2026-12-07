@@ -22,15 +22,22 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(fetch(event.request).catch(() => caches.match('/offline.html')))
 })
 self.addEventListener('push', (event) => {
-  const payload = event.data?.json()
-  if (payload?.notification)
-    event.waitUntil(
-      self.registration.showNotification(payload.notification.title, {
-        body: payload.notification.body,
-        icon: '/icon-192.png',
-        data: { page: payload.data?.page },
-      }),
-    )
+  let payload
+  try {
+    payload = event.data?.json()
+  } catch {
+    return
+  }
+  const notification = payload?.notification
+  if (typeof notification?.title !== 'string') return
+  event.waitUntil(
+    self.registration.showNotification(notification.title, {
+      body: notification.body,
+      icon: '/icon-192.png',
+      tag: payload.data?.notificationId ?? notification.tag,
+      data: { page: payload.data?.page },
+    }),
+  )
 })
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
