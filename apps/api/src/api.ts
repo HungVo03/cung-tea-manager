@@ -14,7 +14,7 @@ import {
   type Actor,
   type Tables,
 } from '../../../packages/contracts/src/index.ts'
-import { addDays, metadata, tasksFor, vietnamDay } from './domain.ts'
+import { addDays, metadata, normalizeIp, suggestAllowedIp, tasksFor, vietnamDay } from './domain.ts'
 import { xlsx } from './excel.ts'
 import { historyResources, openapi, prefix, resources } from './openapi.ts'
 import type { Repository } from './repository.ts'
@@ -195,7 +195,10 @@ export function createApi(options: Options) {
     requireThat(token, 'Hãy đăng nhập để tiếp tục.', 401)
     const now = clock()
     const window = Math.floor(now.getTime() / 60000)
-    const ip = mode === 'production' ? c.req.header('CF-Connecting-IP') : 'local'
+    const ip =
+      mode === 'production'
+        ? c.req.header('CF-Connecting-IP')
+        : (c.req.header('CF-Connecting-IP') ?? '127.0.0.1')
     const key = ip ?? 'unknown'
     if (limits.size > 1024) for (const [id, limit] of limits) if (limit.minute !== window) limits.delete(id)
     const limit = limits.get(key) ?? { minute: window, count: 0 }
@@ -361,7 +364,18 @@ export function createApi(options: Options) {
         return result
       }
       const today = vietnamDay(now)
-      if (resource === 'me') return { ...me, needsLocation: !!db.Settings[0]?.gpsEnabled }
+      if (resource === 'me') {
+        const settings = db.Settings[0]
+        const clientIp = ip ? normalizeIp(ip) : undefined
+        return {
+          ...me,
+          needsLocation: !!settings?.gpsEnabled,
+          needsNetwork: !!settings?.networkEnabled,
+          ...(allowed(db, me, 'settings') && clientIp
+            ? { clientIp, suggestedIp: suggestAllowedIp(clientIp) }
+            : {}),
+        }
+      }
       if (resource === 'dashboard') {
         requireThat(allowed(db, me, 'reports'), 'Bạn không có quyền xem báo cáo.', 403)
         const filter = dashboardFilter.parse(c.req.query())

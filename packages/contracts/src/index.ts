@@ -73,6 +73,7 @@ export const ingredientInput = z.object({
   active: z.boolean(),
   order: count.max(99999).optional(),
 })
+export const allowedIpSchema = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()])
 export const settingsInput = z.object({
   name,
   address: note,
@@ -85,7 +86,7 @@ export const settingsInput = z.object({
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
   radius: positive.max(10000),
-  allowedIps: z.array(z.ipv4()).max(100),
+  allowedIps: z.array(allowedIpSchema).max(100),
   gpsAccuracy: positive.max(10000).optional(),
   lateCancelHours: positive.max(168).optional(),
   contactPhone: z.string().max(30).optional(),

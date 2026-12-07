@@ -14,9 +14,13 @@ import {
   attendanceTotals,
   basePay,
   classify,
+  ipAllowed,
+  ipMatchesEntry,
   localInstant,
+  normalizeIp,
   overlap,
   shiftBounds,
+  suggestAllowedIp,
   tasksFor,
 } from '../apps/api/src/domain'
 import { coordinated } from '../apps/api/src/repository'
@@ -1597,5 +1601,118 @@ describe('REST API và xung đột ghi', () => {
       403,
     )
     expect((await call('jobs', {}, 'employee-1')).status).toBe(403)
+  })
+
+  it('hỗ trợ IPv4, IPv6, CIDR, kiểm tra rỗng IP khi bật mạng và chẩn đoán /api/v1/me', async () => {
+    expect(normalizeIp(' ::FFFF:203.0.113.10 ')).toBe('203.0.113.10')
+    expect(suggestAllowedIp('203.0.113.10')).toBe('203.0.113.10')
+    expect(suggestAllowedIp('2402:0800:6105:abcd:0000:0000:0000:0001')).toBe('2402:800:6105:abcd::/64')
+    expect(suggestAllowedIp('::1')).toBe('::1')
+    expect(ipMatchesEntry('203.0.113.42', '203.0.113.0/24')).toBe(true)
+    expect(ipMatchesEntry('::ffff:203.0.113.10', '203.0.113.10')).toBe(true)
+    expect(ipMatchesEntry('2402:800:6105:abcd:1234::9', '2402:800:6105:abcd::/64')).toBe(true)
+    expect(ipMatchesEntry('2402:800:6105:abce::1', '2402:800:6105:abcd::/64')).toBe(false)
+    expect(ipAllowed('2402:0800:6105:abcd::5', ['2402:800:6105:abcd::/64'])).toBe(true)
+
+    // Demo mode: /api/v1/me trả clientIp cho OWNER, ẩn với EMPLOYEE, và hỗ trợ networkEnabled với 127.0.0.1
+    const { call, db } = fixture()
+    const ownerMe = (await (await call('me', undefined, 'owner')).json()) as {
+      data: { clientIp?: string; suggestedIp?: string; needsNetwork?: boolean }
+    }
+    expect(ownerMe.data.clientIp).toBe('127.0.0.1')
+    expect(ownerMe.data.suggestedIp).toBe('127.0.0.1')
+
+    const empMe = (await (await call('me', undefined, 'employee-1')).json()) as {
+      data: { clientIp?: string; suggestedIp?: string }
+    }
+    expect(empMe.data.clientIp).toBeUndefined()
+    expect(empMe.data.suggestedIp).toBeUndefined()
+
+    const currentSettings = db().Settings[0]
+    expect(
+      (await call('settings', { ...currentSettings, networkEnabled: true, allowedIps: [] }, 'owner', 'PATCH'))
+        .status,
+    ).toBe(400)
+
+    const savedSettings = await call(
+      'settings',
+      {
+        ...currentSettings,
+        networkEnabled: true,
+        allowedIps: ['127.0.0.1', '2402:0800:6105:abcd::/64', '127.0.0.1'],
+      },
+      'owner',
+      'PATCH',
+    )
+    expect(savedSettings.status).toBe(200)
+    expect(db().Settings[0].allowedIps).toEqual(['127.0.0.1', '2402:0800:6105:abcd::/64'])
+
+    const shiftId = `${today}-0`
+    expect((await call('attendance-events', { shiftId, action: 'in' }, 'employee-1')).status).toBe(200)
+
+    // Production mode: kiểm tra IPv6 CIDR, ::ffff:ipv4 và thông báo mét trong lỗi GPS
+    let state = seed(now)
+    const emp = state.Employees.find((e) => e.id === 'employee-1')
+    const shift = state.Shifts.find((s) => s.id === shiftId)
+    if (!emp || !shift) throw new Error('Missing fixture')
+    emp.uid = 'emp-1-uid'
+    state.Settings[0].gpsEnabled = true
+    state.Settings[0].latitude = 10.7769
+    state.Settings[0].longitude = 106.7009
+    state.Settings[0].radius = 50
+    state.Settings[0].gpsAccuracy = 30
+    state.Settings[0].networkEnabled = true
+    state.Settings[0].allowedIps = ['203.0.113.10', '2402:800:6105:abcd::/64']
+
+    const prodApp = createApi({
+      repository: coordinated(
+        async () => state,
+        async (next) => {
+          state = next
+        },
+      ),
+      mode: 'production',
+      clock: () => new Date(Date.parse(shift.startsAt) + 60_000),
+      identity: { apiKey: 'test' },
+      verify: async () => 'emp-1-uid',
+    })
+    const prodIn = (body: unknown, ip: string) =>
+      prodApp.request('/api/v1/attendance-events', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer tok',
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': ip,
+        },
+        body: JSON.stringify(body),
+      })
+
+    const badDist = await prodIn(
+      { shiftId: shift.id, action: 'in', location: { latitude: 10.78, longitude: 106.705, accuracy: 10 } },
+      '2402:800:6105:abcd::99',
+    )
+    expect(badDist.status).toBe(403)
+    expect(((await badDist.json()) as { error: { message: string } }).error.message).toContain(
+      'cho phép 50 m',
+    )
+
+    const badAcc = await prodIn(
+      { shiftId: shift.id, action: 'in', location: { latitude: 10.7769, longitude: 106.7009, accuracy: 45 } },
+      '2402:800:6105:abcd::99',
+    )
+    expect(badAcc.status).toBe(403)
+    expect(((await badAcc.json()) as { error: { message: string } }).error.message).toContain('tối đa 30 m')
+
+    const wrongV6 = await prodIn(
+      { shiftId: shift.id, action: 'in', location: { latitude: 10.7769, longitude: 106.7009, accuracy: 10 } },
+      '2402:800:6105:abce::99',
+    )
+    expect(wrongV6.status).toBe(403)
+
+    const validV6 = await prodIn(
+      { shiftId: shift.id, action: 'in', location: { latitude: 10.7769, longitude: 106.7009, accuracy: 10 } },
+      '2402:800:6105:abcd:1234::5',
+    )
+    expect(validV6.status).toBe(200)
   })
 })

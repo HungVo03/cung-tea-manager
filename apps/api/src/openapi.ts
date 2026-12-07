@@ -80,7 +80,12 @@ function write(input: z.ZodType, output: z.ZodType, parameters: unknown[] = []) 
 }
 const device = entities.Devices.pick({ id: true, label: true, active: true })
 const resourceSchemas = {
-  me: actorSchema.extend({ needsLocation: z.boolean() }),
+  me: actorSchema.extend({
+    needsLocation: z.boolean(),
+    needsNetwork: z.boolean().optional(),
+    clientIp: z.string().optional(),
+    suggestedIp: z.string().optional(),
+  }),
   roles: z.object({ roles: z.array(entities.Roles), permissions: z.array(entities.Permissions) }),
   devices: z.array(device.extend({ version: entities.Devices.shape.version })),
   'shift-registrations': z.array(entities.ShiftRegistrations),

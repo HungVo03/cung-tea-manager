@@ -2560,6 +2560,10 @@ export function Today({ data, save, token, flash }: PageProps) {
       const me = await api<{ needsLocation: boolean }>('me', token)
       const location = me.needsLocation
         ? await new Promise<{ latitude: number; longitude: number; accuracy: number }>((resolve, reject) => {
+            if (typeof window !== 'undefined' && !window.isSecureContext) {
+              reject(new Error('Cần truy cập qua HTTPS để trình duyệt cho phép lấy vị trí GPS.'))
+              return
+            }
             if (!navigator.geolocation) {
               reject(new Error('Trình duyệt không hỗ trợ định vị.'))
               return
@@ -2571,8 +2575,18 @@ export function Today({ data, save, token, flash }: PageProps) {
                   longitude: coords.longitude,
                   accuracy: coords.accuracy,
                 }),
-              () => reject(new Error('Không thể lấy vị trí hiện tại.')),
-              { enableHighAccuracy: true, timeout: 12000 },
+              (err) => {
+                const msg =
+                  err.code === 1
+                    ? 'Bạn chưa cấp quyền vị trí để chấm công.'
+                    : err.code === 2
+                      ? 'Không thể xác định vị trí GPS hiện tại.'
+                      : err.code === 3
+                        ? 'Hết thời gian chờ lấy vị trí GPS. Hãy thử lại.'
+                        : 'Không thể lấy vị trí hiện tại.'
+                reject(new Error(msg))
+              },
+              { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
             )
           })
         : undefined
@@ -2752,7 +2766,14 @@ export function Today({ data, save, token, flash }: PageProps) {
                   <Button
                     block={!event || !staff}
                     disabled={working}
-                    onClick={() => (event ? setModal('out') : void record('in'))}
+                    onClick={() => {
+                      if (event) {
+                        setAttendanceError('')
+                        setModal('out')
+                      } else {
+                        void record('in')
+                      }
+                    }}
                   >
                     {event ? (staff ? 'Tan ca' : 'Chấm công ra') : 'Chấm công vào'}
                   </Button>
@@ -2761,7 +2782,17 @@ export function Today({ data, save, token, flash }: PageProps) {
               {attendanceError && (
                 <div className="recovery-box">
                   <p className="error-copy">{attendanceError}</p>
-                  <Button variant="secondary" onClick={() => (event ? setModal('out') : void record('in'))}>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      if (event) {
+                        setAttendanceError('')
+                        setModal('out')
+                      } else {
+                        void record('in')
+                      }
+                    }}
+                  >
                     Thử lại
                   </Button>
                   <Button variant="secondary" onClick={() => setModal('request')}>
@@ -3120,6 +3151,11 @@ export function Today({ data, save, token, flash }: PageProps) {
               void record('out', Number(values(e).minutes), outReason)
             }}
           >
+            {attendanceError && (
+              <p className="error-copy" role="alert">
+                {attendanceError}
+              </p>
+            )}
             {unfinishedCount > 0 && isLastInShift && (
               <p className="error-copy">
                 Bạn là nhân viên cuối ca và còn {unfinishedCount} công việc chưa hoàn thành. Vui lòng ghi lý

@@ -807,3 +807,51 @@ test('quản lý sửa nội dung ca và xóa ca trên giao diện mobile', asyn
   await expect(page.getByRole('status')).toContainText('Đã xóa thành công')
   await expect(page.locator('.shift-card').filter({ hasText: 'Ca sáng tăng cường' })).toHaveCount(0)
 })
+
+test('cài đặt nhanh GPS + IP mạng cửa hàng và hiển thị lỗi GPS trong hộp thoại tan ca', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['geolocation'])
+  await context.setGeolocation({ latitude: 10.7769, longitude: 106.7009, accuracy: 12 })
+
+  await page.goto('/#more/settings')
+  await expect(page.getByRole('heading', { name: 'Cấu hình', exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Lấy vị trí hiện tại', exact: true }).click()
+  await expect(page.getByLabel('Vĩ độ')).toHaveValue('10.7769')
+  await expect(page.getByLabel('Kinh độ')).toHaveValue('106.7009')
+
+  await page.getByRole('button', { name: 'Thêm IP mạng hiện tại', exact: true }).click()
+  await expect(page.getByLabel(/Địa chỉ IP công cộng/)).toHaveValue(/127\.0\.0\.1/)
+
+  await page.getByRole('switch', { name: 'Xác minh vị trí khi chấm công' }).check()
+  await page.getByRole('switch', { name: 'Chỉ cho phép mạng cửa hàng' }).check()
+
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith('/api/v1/settings') && r.request().method() === 'PATCH',
+  )
+  await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click()
+  expect((await saved).ok()).toBe(true)
+
+  await page.reload()
+  await expect(page.getByRole('switch', { name: 'Xác minh vị trí khi chấm công' })).toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Chỉ cho phép mạng cửa hàng' })).toBeChecked()
+  await expect(page.getByLabel(/Địa chỉ IP công cộng/)).toHaveValue(/127\.0\.0\.1/)
+
+  await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Nhân viên', exact: true }).click()
+  await page.getByRole('button', { name: 'Trượt để chấm công vào' }).press('Enter')
+  await expect(page.getByRole('button', { name: 'Tan ca', exact: true })).toBeVisible()
+
+  await context.setGeolocation({ latitude: 10.79, longitude: 106.72, accuracy: 12 })
+  await page.getByRole('button', { name: 'Tan ca', exact: true }).click()
+  await page.getByRole('button', { name: 'Xác nhận chấm công ra' }).click()
+  await expect(page.getByRole('dialog', { name: 'Chấm công ra' }).getByRole('alert')).toContainText(
+    'ngoài phạm vi cửa hàng',
+  )
+
+  await context.setGeolocation({ latitude: 10.7769, longitude: 106.7009, accuracy: 12 })
+  await page.getByRole('button', { name: 'Xác nhận chấm công ra' }).click()
+  await expect(page.getByText('Đã kết thúc', { exact: true })).toBeVisible()
+})

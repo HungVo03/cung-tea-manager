@@ -18,9 +18,11 @@ import {
   attendanceTotals,
   calculatePayroll,
   classify,
+  ipAllowed,
   isCommitMarker,
   localInstant,
   metadata,
+  normalizeIp,
   overlap,
   shiftBounds,
   tasksFor,
@@ -717,13 +719,14 @@ export function mutate(db: Tables, input: Mutation): unknown {
         'Đã ngoài thời gian chấm công.',
       )
     if (settings?.networkEnabled)
-      requireThat(input.ip && settings.allowedIps.includes(input.ip), 'Hãy kết nối mạng của cửa hàng.', 403)
+      requireThat(ipAllowed(input.ip, settings.allowedIps), 'Hãy kết nối mạng của cửa hàng.', 403)
     if (settings?.gpsEnabled) {
       requireThat(req.location, 'Cần vị trí hiện tại để chấm công.', 403)
+      const maxAccuracy = settings.gpsAccuracy ?? settings.radius
+      requireThat(req.location.accuracy !== undefined, 'Độ chính xác GPS chưa đạt yêu cầu. Hãy thử lại.', 403)
       requireThat(
-        req.location.accuracy !== undefined &&
-          req.location.accuracy <= (settings.gpsAccuracy ?? settings.radius),
-        'Độ chính xác GPS chưa đạt yêu cầu. Hãy thử lại.',
+        req.location.accuracy <= maxAccuracy,
+        `Độ chính xác GPS chưa đạt yêu cầu (sai số ${Math.round(req.location.accuracy)} m, tối đa ${maxAccuracy} m). Hãy thử lại.`,
         403,
       )
       const rad = Math.PI / 180
@@ -732,9 +735,10 @@ export function mutate(db: Tables, input: Mutation): unknown {
         Math.cos(settings.latitude * rad) *
           Math.cos(req.location.latitude * rad) *
           Math.sin(((req.location.longitude - settings.longitude) * rad) / 2) ** 2
+      const distance = 12742000 * Math.asin(Math.sqrt(Math.min(a, 1)))
       requireThat(
-        12742000 * Math.asin(Math.sqrt(Math.min(a, 1))) <= settings.radius,
-        'Bạn đang ở ngoài phạm vi cửa hàng.',
+        distance <= settings.radius,
+        `Bạn đang ở ngoài phạm vi cửa hàng (cách ${Math.round(distance)} m, cho phép ${settings.radius} m).`,
         403,
       )
     }
@@ -1241,7 +1245,14 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'settings') {
     right('settings')
-    return update(byId(db.Settings, 'store'), inputs.settings.parse(body))
+    const parsed = inputs.settings.parse(body)
+    const allowedIps = Array.from(new Set(parsed.allowedIps.map((x) => normalizeIp(x))))
+    requireThat(
+      !parsed.networkEnabled || allowedIps.length > 0,
+      'Cần nhập ít nhất một địa chỉ IP của mạng cửa hàng khi bật giới hạn mạng.',
+      400,
+    )
+    return update(byId(db.Settings, 'store'), { ...parsed, allowedIps })
   }
   throw new Problem(404, 'NOT_FOUND', 'Không tìm thấy thao tác.')
 }

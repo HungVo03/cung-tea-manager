@@ -7,12 +7,14 @@ import {
   Download,
   HardDrive,
   Info,
+  LocateFixed,
   LogOut,
   Pencil,
   Plus,
   RotateCcw,
   ShieldCheck,
   Trash2,
+  Wifi,
 } from 'lucide-react'
 import {
   checklistDue,
@@ -939,6 +941,20 @@ export function More(
   const [logoUrl, setLogoUrl] = useState(settings?.logoUrl ?? '')
   const [logoBusy, setLogoBusy] = useState(false)
   const [settingsBusy, setSettingsBusy] = useState(false)
+  const [latitudeInput, setLatitudeInput] = useState(() => String(settings?.latitude ?? ''))
+  const [longitudeInput, setLongitudeInput] = useState(() => String(settings?.longitude ?? ''))
+  const [allowedIpsInput, setAllowedIpsInput] = useState(() => settings?.allowedIps.join(', ') ?? '')
+  const [geoBusy, setGeoBusy] = useState(false)
+  const [geoStatus, setGeoStatus] = useState('')
+  const [ipBusy, setIpBusy] = useState(false)
+  const [ipStatus, setIpStatus] = useState('')
+  useEffect(() => {
+    setLatitudeInput(String(settings?.latitude ?? ''))
+    setLongitudeInput(String(settings?.longitude ?? ''))
+    setAllowedIpsInput(settings?.allowedIps.join(', ') ?? '')
+    setGeoStatus('')
+    setIpStatus('')
+  }, [settings?.version, settings?.latitude, settings?.longitude, settings?.allowedIps])
   const close = () => {
     setDialog(undefined)
     setFile(undefined)
@@ -975,9 +991,79 @@ export function More(
     enabled: !!start && activeTab === 'Báo cáo' && validRange && !reportShift,
   })
   const exportFile = (kind: string) => void download(kind, token).catch((e) => flash(e.message, true))
+  const captureLocation = () => {
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      flash('Cần truy cập qua HTTPS để trình duyệt cho phép lấy vị trí GPS.', true)
+      return
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      flash('Trình duyệt không hỗ trợ định vị.', true)
+      return
+    }
+    setGeoBusy(true)
+    setGeoStatus('')
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLatitudeInput(String(Number(coords.latitude.toFixed(6))))
+        setLongitudeInput(String(Number(coords.longitude.toFixed(6))))
+        setGeoStatus(
+          `Đã lấy tọa độ hiện tại (sai số ~${Math.round(coords.accuracy)} m). Nhớ bấm Lưu thay đổi.`,
+        )
+        setGeoBusy(false)
+      },
+      (err) => {
+        const msg =
+          err.code === 1
+            ? 'Bạn chưa cấp quyền vị trí cho trình duyệt.'
+            : err.code === 2
+              ? 'Không thể xác định vị trí GPS hiện tại.'
+              : err.code === 3
+                ? 'Hết thời gian chờ lấy vị trí GPS. Hãy thử lại.'
+                : 'Không thể lấy vị trí hiện tại.'
+        flash(msg, true)
+        setGeoBusy(false)
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
+    )
+  }
+  const detectNetworkIp = async () => {
+    setIpBusy(true)
+    setIpStatus('')
+    try {
+      const res = await api<{ clientIp?: string; suggestedIp?: string }>('me', token)
+      const suggested = res.suggestedIp?.trim()
+      if (!suggested) {
+        flash('Không phát hiện được địa chỉ IP hiện tại.', true)
+        return
+      }
+      const existing = allowedIpsInput
+        .split(/[\n,]+/)
+        .map((x) => x.trim())
+        .filter(Boolean)
+      const exists = existing.some((x) => x.toLowerCase() === suggested.toLowerCase())
+      if (!exists) setAllowedIpsInput([...existing, suggested].join(', '))
+      const note =
+        res.clientIp && res.clientIp !== suggested
+          ? `IP hiện tại: ${res.clientIp} (đã gợi ý dải WiFi IPv6 ${suggested}).`
+          : `IP hiện tại: ${suggested}.`
+      setIpStatus(exists ? `${note} Đã có trong danh sách.` : `${note} Đã thêm, nhớ bấm Lưu thay đổi.`)
+    } catch (err) {
+      flash((err as Error).message, true)
+    } finally {
+      setIpBusy(false)
+    }
+  }
   const updateSettings = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const v = values(e)
+    const allowedIps = String(v.allowedIps ?? '')
+      .split(/[\n,]+/)
+      .map((x) => x.trim())
+      .filter(Boolean)
+    if (v.networkEnabled === 'on' && allowedIps.length === 0) {
+      flash('Cần nhập ít nhất một địa chỉ IP của mạng cửa hàng khi bật giới hạn mạng.', true)
+      return
+    }
     setSettingsBusy(true)
     void save(
       'settings',
@@ -1002,10 +1088,7 @@ export function More(
         stockReminderMinutes: v.stockReminderMinutes ? Number(v.stockReminderMinutes) : undefined,
         checklistReminderMinutes: v.checklistReminderMinutes ? Number(v.checklistReminderMinutes) : undefined,
         checkInEarlyMinutes: v.checkInEarlyMinutes ? Number(v.checkInEarlyMinutes) : undefined,
-        allowedIps: String(v.allowedIps ?? '')
-          .split(',')
-          .map((x) => x.trim())
-          .filter(Boolean),
+        allowedIps,
       },
       'PATCH',
     ).finally(() => setSettingsBusy(false))
@@ -1444,7 +1527,8 @@ export function More(
                     min={-90}
                     max={90}
                     name="latitude"
-                    defaultValue={settings.latitude}
+                    value={latitudeInput}
+                    onChange={(e) => setLatitudeInput(e.target.value)}
                   />
                 </Field>
                 <Field label="Kinh độ">
@@ -1454,7 +1538,8 @@ export function More(
                     min={-180}
                     max={180}
                     name="longitude"
-                    defaultValue={settings.longitude}
+                    value={longitudeInput}
+                    onChange={(e) => setLongitudeInput(e.target.value)}
                   />
                 </Field>
                 <Field label="Độ sai lệch GPS tối đa (m)">
@@ -1471,18 +1556,36 @@ export function More(
                   <input type="number" min={1} max={10000} name="radius" defaultValue={settings.radius} />
                 </Field>
               </div>
+              <div className="actions">
+                <Button variant="secondary" size="sm" disabled={geoBusy} onClick={captureLocation}>
+                  <LocateFixed size={15} /> {geoBusy ? 'Đang lấy vị trí…' : 'Lấy vị trí hiện tại'}
+                </Button>
+              </div>
+              {geoStatus && <small>{geoStatus}</small>}
               <SwitchControl
                 label="Chỉ cho phép mạng cửa hàng"
                 name="networkEnabled"
                 defaultChecked={settings.networkEnabled}
               />
-              <Field label="Địa chỉ IPv4 công cộng, ngăn cách bằng dấu phẩy">
+              <Field label="Địa chỉ IP công cộng (IPv4, IPv6 hoặc CIDR), ngăn cách bằng dấu phẩy">
                 <input
                   name="allowedIps"
-                  defaultValue={settings.allowedIps.join(', ')}
-                  placeholder="Nhập địa chỉ IPv4"
+                  value={allowedIpsInput}
+                  onChange={(e) => setAllowedIpsInput(e.target.value)}
+                  placeholder="VD: 113.161.72.10, 2402:800:6105:abcd::/64"
                 />
               </Field>
+              <div className="actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={ipBusy}
+                  onClick={() => void detectNetworkIp()}
+                >
+                  <Wifi size={15} /> {ipBusy ? 'Đang kiểm tra IP…' : 'Thêm IP mạng hiện tại'}
+                </Button>
+              </div>
+              {ipStatus && <small>{ipStatus}</small>}
             </div>
             <div className="admin-v5-settings-save">
               <Button type="submit" disabled={settingsBusy || logoBusy}>
