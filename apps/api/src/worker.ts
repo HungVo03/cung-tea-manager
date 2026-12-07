@@ -4,6 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { createApi } from './api.ts'
 import { vietnamDay } from './domain.ts'
 import { GoogleClient, SheetsStore, type GoogleConfig } from './infrastructure/google.ts'
+import { backupToR2, r2Uploads } from './infrastructure/r2.ts'
 import { coordinated, type Repository } from './repository.ts'
 import { seed } from './seed.ts'
 import { runJobs } from './services.ts'
@@ -19,6 +20,7 @@ type Env = Partial<GoogleConfig> & {
   FIREBASE_VAPID_KEY?: string
   ASSETS: Fetcher
   TEA_STORE: DurableObjectNamespace
+  STORAGE?: R2Bucket
 }
 const jwks = createRemoteJWKSet(
   new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
@@ -143,10 +145,14 @@ export class TeaStore extends DurableObject<Env> {
         },
         uploads: {
           save: (filename, contentType, bytes) => {
-            if (!this.google) throw new Error('Google client not initialized')
-            return this.google.uploadFile(filename, contentType, bytes)
+            if (!config.STORAGE) throw new Error('R2 storage not configured')
+            return r2Uploads(config.STORAGE).save(filename, contentType, bytes)
           },
           load: (fileId) => {
+            if (fileId.startsWith('r2-')) {
+              if (!config.STORAGE) throw new Error('R2 storage not configured')
+              return r2Uploads(config.STORAGE).load(fileId)
+            }
             if (!this.google) throw new Error('Google client not initialized')
             return this.google.downloadFile(fileId)
           },
@@ -221,13 +227,18 @@ export class TeaStore extends DurableObject<Env> {
       const now = new Date()
       await this.repository.run(true, (db) => runJobs(db, now))
       this.queuePush()
-      if (this.google && this.config.DRIVE_FOLDER_ID) {
+      if (
+        this.config.MODE === 'production' &&
+        (this.config.STORAGE || (this.google && this.config.DRIVE_FOLDER_ID))
+      ) {
         const slot = vietnamDay(now)
-        const previous = await this.state.storage.get<string>('backup-day')
+        const marker = this.config.STORAGE ? 'backup-r2-day' : 'backup-day'
+        const previous = await this.state.storage.get<string>(marker)
         if (previous !== slot) {
           const db = await this.repository.run(false, (db) => structuredClone(db))
-          await this.google.backup(db, slot)
-          await this.state.storage.put('backup-day', slot)
+          if (this.config.STORAGE) await backupToR2(this.config.STORAGE, db, slot)
+          else if (this.google) await this.google.backup(db, slot)
+          await this.state.storage.put(marker, slot)
         }
       }
       return new Response(null, { status: 204 })

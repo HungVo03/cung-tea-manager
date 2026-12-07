@@ -1,5 +1,13 @@
 # Bàn giao Cưng Tea Manager
 
+## T48 — Ảnh và sao lưu trên Cloudflare R2, 07/12/2026
+
+- Phụ trách: Codex. Nhánh `codex/t48-r2-storage`, dựa trên `antigravity/t47-ui-motion-perf` tại `9d3dc48`; giữ nguyên checkout chính. Phạm vi: Worker, adapter R2, cấu hình Wrangler, nhãn trạng thái nhân viên, kiểm thử và tài liệu triển khai.
+- Bucket production riêng `cung-tea-manager-production`: ảnh mới lưu R2, ảnh Drive cũ tiếp tục đọc từ Drive; sao lưu JSON theo ngày Việt Nam không chứa token thiết bị. Các bản sao không tự xóa; theo dõi dung lượng và chi phí. Sửa nhãn PENDING thành Chờ duyệt.
+- Kiểm thử: Vitest 119 bài, lint, typecheck, build và Wrangler dry-run đạt; kiểm thử production và Playwright được ghi tiếp sau khi có kết quả.
+- `main` và nhánh production không có lịch sử chung, không thể mở PR thông thường. Không ép ghép lịch sử; cần xử lý riêng trước khi đồng bộ `main`.
+
+
 ## T47 — Nâng cấp giao diện crafting-ui, thông báo #074, tối ưu hiệu suất mobile, phân quyền thông báo và triển khai production, 07/12/2026
 
 - Antigravity phụ trách. Worktree `E:/cungteamanager-t47`, nhánh `antigravity/t47-ui-motion-perf` dựa trên `codex/t46-production` (`65a4c92`), commit tính năng `2d1380f`, đã push lên `origin/antigravity/t47-ui-motion-perf` (không push trực tiếp vào `main`).

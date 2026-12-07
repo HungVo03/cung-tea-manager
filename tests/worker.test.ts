@@ -219,7 +219,7 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
     expect(cronRes.status).toBe(503)
   })
 
-  it('TeaStore production verifies Firebase JWT, runs daily Drive backup once/day, and deactivates stale FCM devices', async () => {
+  it('TeaStore production verifies Firebase JWT, runs daily R2 backup once/day, and deactivates stale FCM devices', async () => {
     const db = seed(new Date())
     const owner = db.Employees.find((e) => e.role === 'OWNER')
     if (!owner) throw new Error('Missing owner')
@@ -250,6 +250,12 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
       },
     ]
 
+    const r2Objects = new Map<string, string>()
+    const bucket = {
+      put: vi.fn(async (key: string, value: string) => {
+        r2Objects.set(key, value)
+      }),
+    } as unknown as R2Bucket
     let driveUploads = 0
     const batchPayloads: string[] = []
     const fcmCalls: string[] = []
@@ -303,6 +309,7 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
       GOOGLE_CLIENT_EMAIL: 'svc@example.iam.gserviceaccount.com',
       GOOGLE_PRIVATE_KEY: privatePem,
       DRIVE_FOLDER_ID: 'folder-1',
+      STORAGE: bucket,
       FIREBASE_PROJECT_ID: 'proj-1',
       FIREBASE_API_KEY: 'fb-api-key',
       ASSETS: {} as Fetcher,
@@ -343,11 +350,13 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
     expect(meRes.status).toBe(200)
     expect(await meRes.json()).toMatchObject({ data: { id: owner.id, role: 'OWNER' } })
 
-    // First cron: runs jobs, sends FCM (gets 410), deactivates stale device, and uploads daily Drive backup
+    // First cron: runs jobs, sends FCM (gets 410), deactivates stale device, and uploads daily R2 backup
     const cron1 = await store.fetch(new Request('https://internal/_cron', { method: 'POST' }))
     expect(cron1.status).toBe(204)
     await doCtx.drain()
-    expect(driveUploads).toBe(1)
+    expect(driveUploads).toBe(0)
+    expect(r2Objects.size).toBe(1)
+    expect(JSON.parse([...r2Objects.values()][0]).Devices).toEqual([])
     expect(fcmCalls).toHaveLength(1)
     expect(batchPayloads.some((p) => p.includes('dev-stale') && p.includes('\\"active\\":false'))).toBe(true)
 
@@ -361,11 +370,12 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
       data: [{ id: 'dev-stale', active: false }],
     })
 
-    // Second cron same day: does NOT duplicate Drive backup or resend already-marked push
+    // Second cron same day: does NOT duplicate R2 backup or resend already-marked push
     const cron2 = await store.fetch(new Request('https://internal/_cron', { method: 'POST' }))
     expect(cron2.status).toBe(204)
     await doCtx.drain()
-    expect(driveUploads).toBe(1)
+    expect(r2Objects.size).toBe(1)
+    expect(bucket.put).toHaveBeenCalledTimes(1)
     expect(fcmCalls).toHaveLength(1)
   })
 

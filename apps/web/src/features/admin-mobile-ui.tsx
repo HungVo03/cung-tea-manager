@@ -90,9 +90,11 @@ export function EmployeeDetail({
             ? working
               ? 'Đang trong ca'
               : 'Đang hoạt động'
-            : detail.employmentStatus === 'LEFT'
-              ? 'Đã nghỉ'
-              : 'Tạm khóa'}
+            : detail.employmentStatus === 'PENDING'
+              ? 'Chờ duyệt'
+              : detail.employmentStatus === 'LEFT'
+                ? 'Đã nghỉ'
+                : 'Tạm khóa'}
         </Badge>
       </div>
       <dl className="definition">

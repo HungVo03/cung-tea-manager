@@ -18,6 +18,7 @@
     "production": {
       "name": "cung-tea-manager",
       "vars": { "MODE": "production" },
+      "r2_buckets": [{ "binding": "STORAGE", "bucket_name": "cung-tea-manager-production" }],
       "durable_objects": { "bindings": [{ "name": "TEA_STORE", "class_name": "TeaStore" }] },
       "triggers": { "crons": ["*/15 * * * *"] },
       "workers_dev": true,
