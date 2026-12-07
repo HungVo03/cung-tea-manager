@@ -2,10 +2,11 @@
 
 ## T43 — Thông báo đẩy trên điện thoại, 07/12/2026
 
-- Codex phụ trách. Worktree `E:/cungteamanager-t43`, nhánh `codex/t43-mobile-push` dựa trên T42 `b142db5`. Commit tính năng `caf6d01`, chưa push hoặc deploy.
+- Codex phụ trách. Worktree `E:/cungteamanager-t43`, nhánh `codex/t43-mobile-push` dựa trên T42 `b142db5`. Commit tính năng `caf6d01`, đã deploy và chưa push.
 - Phạm vi: `apps/web/src/features/admin.tsx`, `apps/web/src/lib/push.ts`, `apps/web/public/sw.js`, `apps/api/src/infrastructure/google.ts`, `docs/DEPLOYMENT.md` và kiểm thử thông báo. Xin quyền ngay khi bấm, hướng dẫn cài lên màn hình chính trên iPhone/iPad, gắn tag để gộp bản gửi trùng và mở trang của ứng dụng khi chạm thông báo.
 - Đạt lint, typecheck, build, 107 Vitest, hai bài Playwright thông báo và Wrangler dry-run. Bộ Edge đạt 41/42 bài, một bài khôi phục JSON hết thời gian đợi API và chạy riêng bằng Chrome đã đạt.
-- Firebase production có Web App và FCM HTTP v1 đã bật. Trang Web Push certificates chưa có cặp khóa và API production chưa trả `data.identity.push`. Chờ xác nhận tạo khóa VAPID trong Firebase Console. Sau đó nạp ba biến Web Push của Worker, xác minh quyền FCM của service account, phát hành và thử gửi tới thiết bị thật khi ứng dụng đã đóng.
+- Đã tạo cặp khóa Web Push trong Firebase, triển khai Cloudflare Worker production phiên bản `102bfd72-c113-4b98-aa50-67c40b66272f` và cấp quyền Firebase Cloud Messaging API Admin cho tài khoản dịch vụ Worker. API production trả cấu hình push, Service Worker mới trả HTTP 200, API thiết bị yêu cầu đăng nhập.
+- Chrome trên Windows đăng ký FCM thật bằng hồ sơ thử riêng. Đóng toàn bộ tab ứng dụng trước khi gửi duy nhất một tin qua FCM HTTP v1. Chrome đã nhận đúng tiêu đề, mã chống trùng và đích `shifts`. Phép thử gửi trực tiếp tới token thử qua FCM, chưa chạy qua một nghiệp vụ tạo thông báo trong Worker. Còn xác nhận nhận tin trên Android hoặc iPhone thật khi ứng dụng đã đóng.
 
 ## T42 — Triển khai production trên Cloudflare, 07/12/2026
 
