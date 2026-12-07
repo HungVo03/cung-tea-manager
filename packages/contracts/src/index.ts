@@ -3,6 +3,26 @@ import { z } from 'zod'
 export const roles = ['OWNER', 'MANAGER', 'EMPLOYEE'] as const
 export const roleSchema = z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/)
 export type Role = z.infer<typeof roleSchema>
+export const accountUsername = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9][a-z0-9._-]{2,31}$/)
+export const accountPassword = z.string().min(8).max(128)
+export const employeeCredentials = z.object({
+  username: accountUsername.optional(),
+  password: accountPassword.optional(),
+})
+export const accountRegistration = z.object({
+  name: z.string().trim().min(1).max(150),
+  username: accountUsername,
+  email: z.email().max(254),
+  password: accountPassword,
+})
+export const accountLogin = z.object({
+  username: z.string().trim().min(1).max(254),
+  password: z.string().min(1).max(128),
+})
 const id = z.string().min(1).max(160)
 export const name = z.string().trim().min(1).max(150)
 export const note = z.string().max(1000)
@@ -35,7 +55,7 @@ export const employeeInput = z.object({
   startedOn: day.optional(),
   avatarUrl: mediaUrl.optional(),
   notes: note.optional(),
-  employmentStatus: z.enum(['ACTIVE', 'LOCKED', 'LEFT']).optional(),
+  employmentStatus: z.enum(['ACTIVE', 'LOCKED', 'LEFT', 'PENDING']).optional(),
   code: z.string().trim().max(40).optional(),
 })
 export const templateInput = z
@@ -89,7 +109,9 @@ export const detailInput = z.object({
   note,
 })
 export const entities = {
-  Employees: base.extend(employeeInput.shape).extend({ sessionRevokedAt: instant.optional() }),
+  Employees: base
+    .extend(employeeInput.shape)
+    .extend({ sessionRevokedAt: instant.optional(), username: accountUsername.optional() }),
   Roles: base.extend({ code: roleSchema, name }),
   Permissions: base.extend({ role: roleSchema, key: z.enum(permissions), enabled: z.boolean() }),
   Devices: base.extend({ employeeId: id, label: name, token: z.string().max(4096), active: z.boolean() }),
@@ -201,7 +223,7 @@ export const entities = {
     employeeId: id,
     title: name,
     body: note,
-    page: z.enum(['today', 'shifts', 'history', 'work', 'more']),
+    page: z.enum(['today', 'shifts', 'history', 'work', 'more', 'employees']),
     read: z.boolean(),
   }),
   Settings: base.extend(settingsInput.shape),
@@ -346,7 +368,7 @@ export const exportFilter = z.object({
 export const dashboardFilter = exportFilter.extend({ days: exportFilter.shape.days.default(7) })
 export type ApiResult<T> = { data: T } | { error: { code: string; message: string } }
 export const inputs = {
-  employees: employeeInput,
+  employees: employeeInput.extend(employeeCredentials.shape),
   roles: z.object({ code: roleSchema, name, permissions: z.array(z.enum(permissions)) }),
   'shift-templates': templateInput,
   shifts: z
@@ -436,7 +458,7 @@ const payrollPatch = z.union([
   version.extend({ ...payrollAmounts, status: z.never().optional(), attendanceId: z.string().min(1) }),
 ])
 export const patchInputs = {
-  employees: inputs.employees.extend(version.shape),
+  employees: employeeInput.extend(version.shape),
   roles: z.object({ permissions: z.array(z.enum(permissions)) }),
   'shift-registrations': version.extend({ status: review }),
   'shift-templates': inputs['shift-templates'].safeExtend(version.shape),

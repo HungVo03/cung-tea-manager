@@ -338,6 +338,7 @@ export function LucianSignInForm({
   busy,
   error,
   emailDefault = '',
+  allowUsername = false,
   submitLabel = 'Đăng nhập',
   footer,
 }: {
@@ -345,6 +346,7 @@ export function LucianSignInForm({
   busy: boolean
   error?: string
   emailDefault?: string
+  allowUsername?: boolean
   submitLabel?: string
   footer?: ReactNode
 }) {
@@ -394,8 +396,11 @@ export function LucianSignInForm({
           e.preventDefault()
           if (busy) return
           const trimmed = email.trim()
-          if (!trimmed || !/\S+@\S+\.\S+/.test(trimmed)) {
-            setLocalError({ field: 'email', text: 'Kiểm tra lại địa chỉ email.' })
+          if (!trimmed || (!allowUsername && !/\S+@\S+\.\S+/.test(trimmed))) {
+            setLocalError({
+              field: 'email',
+              text: allowUsername ? 'Hãy nhập tên đăng nhập.' : 'Kiểm tra lại địa chỉ email.',
+            })
             setShakeCount((c) => c + 1)
             return
           }
@@ -420,8 +425,9 @@ export function LucianSignInForm({
           <input
             id={`${uid}-email`}
             className="u403-in"
-            type="email"
-            name="email"
+            type={allowUsername ? 'text' : 'email'}
+            name={allowUsername ? 'username' : 'email'}
+            autoCapitalize="none"
             autoComplete="username"
             spellCheck={false}
             value={email}
@@ -433,7 +439,7 @@ export function LucianSignInForm({
               if (localError) setLocalError(undefined)
             }}
           />
-          <label htmlFor={`${uid}-email`}>Email</label>
+          <label htmlFor={`${uid}-email`}>{allowUsername ? 'Tên đăng nhập' : 'Email'}</label>
         </div>
         <div
           ref={passwordWrapRef}

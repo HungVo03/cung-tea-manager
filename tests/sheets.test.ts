@@ -33,6 +33,7 @@ it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
       'employmentStatus',
       'code',
       'sessionRevokedAt',
+      'username',
     ],
     Settings: [
       'id',
@@ -65,6 +66,7 @@ it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
   data.Employees = db.Employees
   data.Settings = db.Settings
   data.Employees[0].uid = ''
+  data.Employees[0].username = 'linh.nguyen'
   const makeRows = (title: string, headers: string[]) => {
     const records = title === 'Employees' ? data.Employees : title === 'Settings' ? data.Settings : []
     return [

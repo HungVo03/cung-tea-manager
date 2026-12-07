@@ -82,7 +82,7 @@ test('kiểm tra phạm vi chức năng đúng vai trò EMPLOYEE, MANAGER và OW
 
   await nav.getByRole('link', { name: 'Thêm' }).click()
   const hub = page.locator('.admin-more-hub')
-  await expect(hub.getByRole('button')).toHaveCount(3)
+  await expect(hub.getByRole('button')).toHaveCount(4)
   await expect(hub.getByRole('button', { name: /Quy tắc/ })).toHaveCount(0)
   await page.goto('/#more/security')
   await expect(page).toHaveURL(/#more$/)
@@ -93,7 +93,7 @@ test('kiểm tra phạm vi chức năng đúng vai trò EMPLOYEE, MANAGER và OW
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Chủ quán', exact: true }).click()
   await nav.getByRole('link', { name: 'Thêm' }).click()
-  await expect(hub.getByRole('button')).toHaveCount(4)
+  await expect(hub.getByRole('button')).toHaveCount(5)
   await hub.getByRole('button', { name: /Bảo mật & Tài khoản/ }).click()
   await expect(page.getByLabel('Cấu hình và tự động hóa', { exact: true })).not.toBeChecked()
   await expect(page.getByLabel('Phân quyền', { exact: true })).not.toBeChecked()

@@ -143,10 +143,16 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
                 ? ['evidenceUrl']
                 : []
   const addedB0b4062 = sheet.title === 'Shifts' || sheet.title === 'ShiftSchedule' ? ['note'] : []
+  const addedT45 = sheet.title === 'Employees' ? ['username'] : []
   const matches = (added: string[]) =>
     added.length > 0 &&
     JSON.stringify(current) === JSON.stringify(sheet.headers.filter((header) => !added.includes(header)))
-  if (!matches(addedFda71d5) && !matches(added85374ab) && !matches(addedB0b4062))
+  if (
+    !matches([...addedFda71d5, ...addedT45]) &&
+    !matches([...added85374ab, ...addedT45]) &&
+    !matches(addedB0b4062) &&
+    !matches(addedT45)
+  )
     throw new Error(`Tiêu đề bảng ${sheet.title} không khớp schema cũ đã biết.`)
   return sheet.headers
 }
@@ -298,7 +304,21 @@ export class GoogleClient {
     }
     throw unavailable('Google đang quá tải hoặc mất kết nối.')
   }
-  async provisionEmployee(project: string, apiKey: string, email: string, name: string) {
+  async signInEmployee(apiKey: string, email: string, password: string) {
+    const response = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, returnSecureToken: true }),
+        signal: AbortSignal.timeout(8000),
+      },
+    )
+    if (response.status === 400 || response.status === 401) return null
+    if (!response.ok) throw unavailable('Không thể kết nối dịch vụ đăng nhập Firebase.')
+    return (await response.json()) as { idToken: string; refreshToken: string; localId: string }
+  }
+  async provisionEmployee(project: string, apiKey: string, email: string, name: string, password?: string) {
     const normalizedEmail = email.toLowerCase()
     // A retry after a failed Sheets write must recover the same account.
     const emailHash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalizedEmail))
@@ -314,7 +334,7 @@ export class GoogleClient {
       localId,
       email: normalizedEmail,
       displayName: name,
-      password: crypto.randomUUID() + crypto.randomUUID(),
+      password: password ?? crypto.randomUUID() + crypto.randomUUID(),
     })
     if (response.ok && ((await response.json()) as { localId?: string }).localId === localId) return localId
     if (response.status === 400 || response.status === 409) {
@@ -325,8 +345,12 @@ export class GoogleClient {
         }
         if (
           users?.some((user) => user.localId === localId && user.email === normalizedEmail && !user.disabled)
-        )
+        ) {
+          const session = password ? await this.signInEmployee(apiKey, normalizedEmail, password) : undefined
+          if (password && session?.localId !== localId)
+            throw new Problem(409, 'CONFLICT', 'Hãy thử lại với mật khẩu đã nhập lúc tạo tài khoản.')
           return localId
+        }
       }
       const detail = (await response.json().catch(() => null)) as { error?: { message?: string } } | null
       if (detail?.error?.message === 'EMAIL_EXISTS')

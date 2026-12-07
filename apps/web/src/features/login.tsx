@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowRight, CheckCircle2, Coffee, LogOut, ShieldCheck } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Coffee, LogOut } from 'lucide-react'
 import { LucianSignInForm, SegmentedTabs } from '../components/lucian'
 import { Button, Field, values } from '../components/ui'
-import { firebaseAuth, sendPasswordReset } from '../lib/client'
+import { api, sendPasswordReset } from '../lib/client'
 
 export type DemoAccount = {
   name: string
@@ -60,9 +60,16 @@ export function LoginPage({
   const [signing, setSigning] = useState(false)
   const [loginError, setLoginError] = useState('')
   const [resetMode, setResetMode] = useState(false)
+  const [registerMode, setRegisterMode] = useState(false)
   const [heroSrc, setHeroSrc] = useState('/login-hero.jpg')
 
-  const heading = showPendingRecovery ? 'Tạm dừng để đối soát' : resetMode ? 'Đặt lại mật khẩu' : 'Đăng nhập'
+  const heading = showPendingRecovery
+    ? 'Tạm dừng để đối soát'
+    : resetMode
+      ? 'Đặt lại mật khẩu'
+      : registerMode
+        ? 'Đăng ký tài khoản'
+        : 'Đăng nhập'
 
   const bannerError =
     loginError || (infoError ? infoErrorMessage : '') || (configError ? 'Không thể kết nối máy chủ.' : '')
@@ -281,17 +288,83 @@ export function LoginPage({
                   </Button>
                 </div>
               </form>
-            ) : (
-              <LucianSignInForm
-                busy={signing}
-                error={loginError || (infoError ? infoErrorMessage : '')}
-                onSubmit={(email, password) => {
+            ) : registerMode ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (signing) return
+                  const body = values(e)
                   setSigning(true)
                   setLoginError('')
-                  void firebaseAuth(config.identity?.apiKey ?? '', 'signInWithPassword', {
-                    email,
-                    password,
-                    returnSecureToken: true,
+                  void api('account-registration', undefined, { method: 'POST', body })
+                    .then(() => {
+                      flash('Đã gửi đăng ký. Bạn có thể đăng nhập sau khi quản lý duyệt.')
+                      setRegisterMode(false)
+                    })
+                    .catch((err: Error) => setLoginError(err.message))
+                    .finally(() => setSigning(false))
+                }}
+              >
+                {loginError && (
+                  <p className="error-copy" role="alert">
+                    {loginError}
+                  </p>
+                )}
+                <Field label="Họ và tên">
+                  <input name="name" autoComplete="name" maxLength={150} required />
+                </Field>
+                <Field label="Tên đăng nhập">
+                  <input
+                    name="username"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    minLength={3}
+                    maxLength={32}
+                    pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"
+                    required
+                  />
+                </Field>
+                <Field label="Email khôi phục">
+                  <input type="email" name="email" autoComplete="email" maxLength={254} required />
+                </Field>
+                <Field label="Mật khẩu">
+                  <input
+                    type="password"
+                    name="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    maxLength={128}
+                    required
+                  />
+                </Field>
+                <p className="dialog-hint">Quản lý sẽ duyệt tài khoản trước khi bạn đăng nhập.</p>
+                <div className="actions">
+                  <Button type="submit" disabled={signing}>
+                    {signing ? 'Đang gửi…' : 'Gửi đăng ký'}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    disabled={signing}
+                    onClick={() => {
+                      setRegisterMode(false)
+                      setLoginError('')
+                    }}
+                  >
+                    Quay lại đăng nhập
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <LucianSignInForm
+                allowUsername
+                busy={signing}
+                error={loginError || (infoError ? infoErrorMessage : '')}
+                onSubmit={(username, password) => {
+                  setSigning(true)
+                  setLoginError('')
+                  void api<{ idToken: string; refreshToken: string }>('account-login', undefined, {
+                    method: 'POST',
+                    body: { username, password },
                   })
                     .then((r) => {
                       if (r.idToken) onLogin(r.idToken, r.refreshToken)
@@ -312,9 +385,17 @@ export function LoginPage({
                     >
                       Quên mật khẩu?
                     </Button>
-                    <span className="login-security-note">
-                      <ShieldCheck size={14} aria-hidden="true" /> Phiên được duy trì an toàn
-                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setRegisterMode(true)
+                        setLoginError('')
+                      }}
+                    >
+                      Tự đăng ký
+                    </Button>
                   </div>
                 }
               />

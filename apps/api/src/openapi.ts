@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import {
+  accountLogin,
+  accountRegistration,
   actorSchema,
   apiGroups,
   configSchema,
@@ -186,10 +188,21 @@ export function openapi() {
     paths[path] = collection
     if (Object.keys(item).length) paths[`${path}/{id}`] = item
   }
+  const register = write(accountRegistration, z.object({ pending: z.literal(true) }))
+  const login = write(accountLogin, z.object({ idToken: z.string(), refreshToken: z.string() }))
   Object.assign(paths, {
     [`${prefix}/me`]: { get: read(resourceSchemas.me) },
     [`${prefix}/workspace`]: { get: read(workspaceSchema) },
     [`${prefix}/config`]: { get: read(configSchema, [], []) },
+    [`${prefix}/account-registration`]: {
+      post: {
+        ...register,
+        parameters: [],
+        security: [],
+        responses: { ...errors, '202': register.responses['200'] },
+      },
+    },
+    [`${prefix}/account-login`]: { post: { ...login, parameters: [], security: [] } },
     [`${prefix}/openapi.json`]: {
       get: {
         security: [],

@@ -150,9 +150,13 @@ export class TeaStore extends DurableObject<Env> {
             return this.google.downloadFile(fileId)
           },
         },
-        provisionEmployee: (email, name) => {
+        provisionEmployee: (email, name, password) => {
           if (!this.google) throw new Error('Google client not initialized')
-          return this.google.provisionEmployee(FIREBASE_PROJECT_ID, FIREBASE_API_KEY, email, name)
+          return this.google.provisionEmployee(FIREBASE_PROJECT_ID, FIREBASE_API_KEY, email, name, password)
+        },
+        signInEmployee: (email, password) => {
+          if (!this.google) throw new Error('Google client not initialized')
+          return this.google.signInEmployee(FIREBASE_API_KEY, email, password)
         },
         afterWrite: () => this.queuePush(),
       })

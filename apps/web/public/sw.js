@@ -44,7 +44,7 @@ self.addEventListener('notificationclick', (event) => {
   const page = event.notification.data?.page
   event.waitUntil(
     self.clients.openWindow(
-      `/${['today', 'shifts', 'history', 'work', 'more'].includes(page) ? `#${page}` : ''}`,
+      `/${['today', 'shifts', 'history', 'work', 'more', 'employees'].includes(page) ? `#${page}` : ''}`,
     ),
   )
 })

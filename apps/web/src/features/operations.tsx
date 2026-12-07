@@ -134,6 +134,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
   const [employeeStatus, setEmployeeStatus] = useState(workingOnly ? 'WORKING' : 'ALL')
   const [roleFilter, setRoleFilter] = useState('ALL')
   const [editing, setEditing] = useState<Tables['Employees'][number] | 'new'>()
+  const [approving, setApproving] = useState<string>()
   const [avatarUrl, setAvatarUrl] = useState('')
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [detail, setDetail] = useState<Tables['Employees'][number]>()
@@ -150,6 +151,9 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
   const canCreate = can(data, 'employees.create')
   const canEdit = can(data, 'employees.edit')
   const canLock = can(data, 'employees.lock')
+  const canApprove = canEdit && canLock
+  const production = data.mode === 'production'
+  const pendingCount = data.employees.filter((row) => row.employmentStatus === 'PENDING').length
   const workingIds = new Set(data.attendance.filter((a) => !a.outAt).map((a) => a.employeeId))
   const matchesStatus = (x: Tables['Employees'][number], status: string) =>
     status === 'ALL' ||
@@ -158,7 +162,9 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
       : (x.employmentStatus ?? (x.active ? 'ACTIVE' : 'LOCKED')) === status)
   const list = data.employees.filter(
     (x) =>
-      `${x.code ?? ''} ${x.name} ${x.email} ${x.phone}`.toLowerCase().includes(search.trim().toLowerCase()) &&
+      `${x.code ?? ''} ${x.name} ${x.username ?? ''} ${x.email} ${x.phone}`
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()) &&
       matchesStatus(x, employeeStatus) &&
       (roleFilter === 'ALL' || x.role === roleFilter),
   )
@@ -175,6 +181,15 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
           )
         }
       />
+      {pendingCount > 0 && (
+        <Button
+          variant="secondary"
+          aria-pressed={employeeStatus === 'PENDING'}
+          onClick={() => setEmployeeStatus(employeeStatus === 'PENDING' ? 'ALL' : 'PENDING')}
+        >
+          {pendingCount} tài khoản chờ duyệt
+        </Button>
+      )}
       <fieldset className="admin-team-kpis" aria-label="Lọc nhân viên">
         {[
           ['ACTIVE', 'Hoạt động'],
@@ -208,6 +223,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
             <option value="WORKING">Trong ca</option>
             <option value="LOCKED">Tạm khóa</option>
             <option value="LEFT">Đã nghỉ</option>
+            <option value="PENDING">Chờ duyệt</option>
           </select>
         </Field>
         <Field label="Lọc chức vụ">
@@ -251,7 +267,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                           {e.code ? `${e.code} · ` : ''}
                           {e.name}
                         </strong>
-                        <small>{e.email}</small>
+                        <small>{e.username ?? e.email}</small>
                       </span>
                     </button>
                   </td>
@@ -259,8 +275,18 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                     {data.roles.find((r) => r.code === e.role)?.name ?? roleLabels[e.role] ?? e.role}
                   </td>
                   <td data-label="Trạng thái">
-                    <Badge status={e.active ? 'ENOUGH' : 'CANCELLED'}>
-                      {e.active ? 'Đang hoạt động' : e.employmentStatus === 'LEFT' ? 'Đã nghỉ' : 'Tạm khóa'}
+                    <Badge
+                      status={
+                        e.active ? 'ENOUGH' : e.employmentStatus === 'PENDING' ? 'PENDING' : 'CANCELLED'
+                      }
+                    >
+                      {e.active
+                        ? 'Đang hoạt động'
+                        : e.employmentStatus === 'PENDING'
+                          ? 'Chờ duyệt'
+                          : e.employmentStatus === 'LEFT'
+                            ? 'Đã nghỉ'
+                            : 'Tạm khóa'}
                     </Badge>
                   </td>
                   <td data-label="Hiện diện">
@@ -273,16 +299,34 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                   </td>
                   {canEdit && (
                     <td className="table-actions-cell">
-                      {(e.role !== 'OWNER' || data.me.role === 'OWNER') && (
+                      {e.employmentStatus === 'PENDING' && canApprove && (
                         <Button
-                          variant="ghost"
                           size="sm"
-                          onClick={() => openEdit(e)}
-                          aria-label={`Sửa ${e.name}`}
+                          disabled={Boolean(approving)}
+                          aria-label={`Duyệt ${e.name}`}
+                          onClick={() => {
+                            setApproving(e.id)
+                            void save(
+                              `employees/${e.id}`,
+                              { ...e, active: true, employmentStatus: 'ACTIVE' },
+                              'PATCH',
+                            ).finally(() => setApproving(undefined))
+                          }}
                         >
-                          <Pencil size={15} /> Sửa
+                          {approving === e.id ? 'Đang duyệt…' : 'Duyệt'}
                         </Button>
                       )}
+                      {e.employmentStatus !== 'PENDING' &&
+                        (e.role !== 'OWNER' || data.me.role === 'OWNER') && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openEdit(e)}
+                            aria-label={`Sửa ${e.name}`}
+                          >
+                            <Pencil size={15} /> Sửa
+                          </Button>
+                        )}
                     </td>
                   )}
                 </tr>
@@ -306,6 +350,8 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                 {
                   name: v.name,
                   email: v.email,
+                  username: v.username,
+                  password: v.password,
                   phone: v.phone ?? '',
                   role: v.role ?? employee?.role ?? 'EMPLOYEE',
                   active: employmentStatus === 'ACTIVE',
@@ -322,7 +368,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
             <Field label="Họ và tên">
               <input name="name" autoComplete="name" required maxLength={150} defaultValue={employee?.name} />
             </Field>
-            <Field label="Email đăng nhập">
+            <Field label={production ? 'Email khôi phục' : 'Email đăng nhập'}>
               <input
                 name="email"
                 type="email"
@@ -353,10 +399,33 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                   ))}
               </select>
             </Field>
-            {!employee && data.mode === 'production' && (
-              <p className="dialog-hint">
-                Nhân viên dùng email này và chọn Quên mật khẩu? để đặt mật khẩu lần đầu.
-              </p>
+            {!employee && production && (
+              <>
+                <Field label="Tên đăng nhập">
+                  <input
+                    name="username"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    minLength={3}
+                    maxLength={32}
+                    pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"
+                    required
+                  />
+                </Field>
+                <Field label="Mật khẩu ban đầu">
+                  <input
+                    type="password"
+                    name="password"
+                    minLength={8}
+                    maxLength={128}
+                    autoComplete="new-password"
+                    required
+                  />
+                </Field>
+                <p className="dialog-hint">
+                  Gửi tên đăng nhập và mật khẩu ban đầu cho nhân viên qua kênh riêng.
+                </p>
+              </>
             )}
             {employee && (
               <>

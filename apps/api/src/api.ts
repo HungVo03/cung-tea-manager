@@ -1,7 +1,10 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import {
+  accountLogin,
+  accountRegistration,
+  employeeCredentials as employeeCredentialsInput,
   checklistDue,
   dashboardFilter,
   exportFilter,
@@ -11,11 +14,11 @@ import {
   type Actor,
   type Tables,
 } from '../../../packages/contracts/src/index.ts'
-import { addDays, tasksFor, vietnamDay } from './domain.ts'
+import { addDays, metadata, tasksFor, vietnamDay } from './domain.ts'
 import { xlsx } from './excel.ts'
 import { historyResources, openapi, prefix, resources } from './openapi.ts'
 import type { Repository } from './repository.ts'
-import { mutate, Problem, requireThat, writeRoutes } from './services.ts'
+import { mutate, notify, Problem, requireThat, writeRoutes } from './services.ts'
 import { allowed, dashboard, workspace } from './views.ts'
 
 type Options = {
@@ -27,7 +30,11 @@ type Options = {
     apiKey: string
     push?: { apiKey: string; projectId: string; appId: string; messagingSenderId: string; vapidKey: string }
   }
-  provisionEmployee?: (email: string, name: string) => Promise<string>
+  provisionEmployee?: (email: string, name: string, password?: string) => Promise<string>
+  signInEmployee?: (
+    email: string,
+    password: string,
+  ) => Promise<{ idToken: string; refreshToken: string; localId: string } | null>
   afterWrite?: () => void
   needLocation?: () => boolean
   pending?: {
@@ -100,6 +107,80 @@ export function createApi(options: Options) {
         'X-Content-Type-Options': 'nosniff',
       },
     })
+  })
+  const accountLimits = new Map<string, number>()
+  let accountLimitMinute = -1
+  const limitPublicAccount = (c: Context, action: 'register' | 'login', max: number) => {
+    const origin = c.req.header('Origin')
+    requireThat(!origin || origin === new URL(c.req.url).origin, 'Nguồn yêu cầu không hợp lệ.', 403)
+    requireThat(
+      c.req.header('Content-Type')?.split(';')[0] === 'application/json',
+      'Yêu cầu cần dữ liệu JSON.',
+      400,
+    )
+    const minute = Math.floor(clock().getTime() / 60000)
+    if (accountLimitMinute !== minute) {
+      accountLimits.clear()
+      accountLimitMinute = minute
+    }
+    const key = `${action}/${c.req.header('CF-Connecting-IP') ?? 'unknown'}`
+    const count = accountLimits.get(key) ?? 0
+    requireThat(count < max && (count > 0 || accountLimits.size < 4096), 'Hãy đợi một phút rồi thử lại.', 429)
+    accountLimits.set(key, count + 1)
+  }
+  app.post('/account-registration', async (c) => {
+    requireThat(mode === 'production' && options.provisionEmployee, 'Đăng ký chưa khả dụng.', 404)
+    const provision = options.provisionEmployee
+    limitPublicAccount(c, 'register', 4)
+    const { name, username, email, password } = accountRegistration.parse(
+      await c.req.json().catch(() => null),
+    )
+    await repository.run(true, async (db) => {
+      requireThat(
+        !db.Employees.some(
+          (row) => row.username === username || row.email.toLowerCase() === email.toLowerCase(),
+        ),
+        'Tên tài khoản hoặc email đã được sử dụng.',
+        409,
+      )
+      const uid = await provision(email, name, password)
+      requireThat(uid && !db.Employees.some((row) => row.uid === uid), 'Tài khoản đã được sử dụng.', 409)
+      const now = clock().toISOString()
+      db.Employees.push({
+        ...metadata(undefined, now),
+        name,
+        username,
+        email,
+        uid,
+        phone: '',
+        role: 'EMPLOYEE',
+        active: false,
+        employmentStatus: 'PENDING',
+      })
+      for (const reviewer of db.Employees.filter(
+        (row) => row.active && allowed(db, row, 'employees.edit') && allowed(db, row, 'employees.lock'),
+      )) {
+        notify(db, reviewer.id, 'Tài khoản chờ duyệt', `${name} vừa gửi yêu cầu đăng ký.`, 'employees', now)
+      }
+    })
+    options.afterWrite?.()
+    return c.json({ data: { pending: true } }, 202)
+  })
+  app.post('/account-login', async (c) => {
+    requireThat(mode === 'production' && options.signInEmployee, 'Đăng nhập chưa khả dụng.', 404)
+    limitPublicAccount(c, 'login', 15)
+    const { username, password } = accountLogin.parse(await c.req.json().catch(() => null))
+    const login = username.toLowerCase()
+    const employee = await repository.run(false, (db) =>
+      db.Employees.find((row) => (row.username ? row.username === login : row.email.toLowerCase() === login)),
+    )
+    requireThat(employee, 'Tên đăng nhập hoặc mật khẩu chưa đúng.', 401)
+    const session = await options.signInEmployee(employee.email, password)
+    requireThat(session && session.localId === employee.uid, 'Tên đăng nhập hoặc mật khẩu chưa đúng.', 401)
+    if (employee.employmentStatus === 'PENDING')
+      throw new Problem(403, 'ACCOUNT_PENDING', 'Tài khoản đang chờ quản lý duyệt.')
+    requireThat(employee.active, 'Tài khoản đã ngừng hoạt động.', 403)
+    return c.json({ data: { idToken: session.idToken, refreshToken: session.refreshToken } })
   })
   app.all('/:resource/:id?', async (c) => {
     const resource = c.req.param('resource'),
@@ -227,7 +308,11 @@ export function createApi(options: Options) {
       if (write) {
         const path = `${method} ${resource}${id ? `/${id}` : ''}`
         const operationId = op ? `${me.id}_${op}` : ''
-        const encoded = JSON.stringify(body)
+        const employeeCredentials =
+          resource === 'employees' && method === 'POST' ? employeeCredentialsInput.parse(body) : undefined
+        const encoded = JSON.stringify(body, (key, value) =>
+          employeeCredentials && key === 'password' ? undefined : value,
+        )
         const hash = Array.from(
           new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(encoded))),
         )
@@ -252,9 +337,21 @@ export function createApi(options: Options) {
         const result = mutate(db, { method, resource, id, body, me, clock: now, ip, mode })
         if (mode === 'production' && resource === 'employees') {
           const employee = result as Tables['Employees'][number]
+          if (employeeCredentials?.username || employeeCredentials?.password) {
+            const { username, password } = employeeCredentials
+            requireThat(username && password && employee.active, 'Cần tên đăng nhập và mật khẩu hợp lệ.')
+            requireThat(
+              !db.Employees.some((other) => other.id !== employee.id && other.username === username),
+              'Tên đăng nhập đã được sử dụng.',
+              409,
+            )
+            employee.username = username
+          }
           if (employee.active && !employee.uid) {
             requireThat(options.provisionEmployee, 'Chưa cấu hình tạo tài khoản Firebase.', 503)
-            const employeeUid = await options.provisionEmployee(employee.email, employee.name)
+            const employeeUid = await (employeeCredentials?.password
+              ? options.provisionEmployee(employee.email, employee.name, employeeCredentials.password)
+              : options.provisionEmployee(employee.email, employee.name))
             requireThat(
               employeeUid && !db.Employees.some((other) => other.uid === employeeUid),
               'Tài khoản đăng nhập đã được sử dụng.',

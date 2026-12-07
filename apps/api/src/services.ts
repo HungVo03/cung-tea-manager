@@ -321,6 +321,14 @@ export function mutate(db: Tables, input: Mutation): unknown {
       restored.Employees.every((e) => restored.Roles.some((r) => r.code === e.role)),
       'Bản sao có nhân viên với chức vụ không tồn tại.',
     )
+    requireThat(
+      restored.Employees.every(
+        (e) => e.employmentStatus !== 'PENDING' || (!e.active && e.role === 'EMPLOYEE'),
+      ),
+      'Bản sao có yêu cầu đăng ký không hợp lệ.',
+    )
+    const usernames = restored.Employees.flatMap((e) => (e.username ? [e.username] : []))
+    requireThat(new Set(usernames).size === usernames.length, 'Bản sao lưu có tên đăng nhập bị trùng.')
     const uids = restored.Employees.flatMap((e) => (e.uid ? [e.uid] : []))
     requireThat(new Set(uids).size === uids.length, 'Bản sao lưu có mã tài khoản Firebase bị trùng.')
     for (const key of tableNames)
@@ -372,6 +380,13 @@ export function mutate(db: Tables, input: Mutation): unknown {
       'Trạng thái tài khoản không hợp lệ.',
     )
     if (existing && existing.active !== item.active) right('employees.lock')
+    requireThat(
+      item.employmentStatus !== 'PENDING' &&
+        (existing?.employmentStatus !== 'PENDING' ||
+          (item.employmentStatus === 'ACTIVE' && item.role === 'EMPLOYEE')),
+      'Hồ sơ đang chờ duyệt chỉ có thể được duyệt với chức vụ Nhân viên.',
+      409,
+    )
     requireThat(
       db.Roles.some((r) => r.code === item.role),
       'Chức vụ không tồn tại.',

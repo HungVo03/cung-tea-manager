@@ -176,7 +176,9 @@ export function dashboard(
       employees: {
         total: db.Employees.length,
         active: db.Employees.filter((e) => e.active).length,
-        locked: db.Employees.filter((e) => !e.active && e.employmentStatus !== 'LEFT').length,
+        locked: db.Employees.filter(
+          (e) => !e.active && e.employmentStatus !== 'LEFT' && e.employmentStatus !== 'PENDING',
+        ).length,
         left: db.Employees.filter((e) => e.employmentStatus === 'LEFT').length,
       },
       shifts: {
