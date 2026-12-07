@@ -414,8 +414,8 @@ test('phiên production được khôi phục sau khi đóng tab và xóa khi đ
   await page.route('**/api/v1/config', (route) =>
     route.fulfill({ json: { data: { mode: 'production', identity: { apiKey: 'test-key' } } } }),
   )
-  await page.route('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword*', (route) =>
-    route.fulfill({ json: { idToken: 'mock-token', refreshToken: 'mock-refresh' } }),
+  await page.route('**/api/v1/account-login', (route) =>
+    route.fulfill({ json: { data: { idToken: 'mock-token', refreshToken: 'mock-refresh' } } }),
   )
   await page.route('**/api/v1/workspace', (route) =>
     route.fulfill({ json: { data: { ...demo.data, mode: 'production' } } }),
