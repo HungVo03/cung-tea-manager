@@ -718,7 +718,7 @@ function App() {
             <Loading />
           ) : (
             <Suspense fallback={<Loading />}>
-              <div className="view-stage" key={`${active}:${current.id}`}>
+              <div className="view-stage" key={`${active}:${authorizedPage}`}>
                 <ReviewQueueContext.Provider value={reviewQueue}>
                   {current.id === 'overview' && (
                     <DashboardPage {...props} go={go} generate={() => setPopup('generate')} />

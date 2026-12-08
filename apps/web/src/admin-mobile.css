@@ -606,7 +606,7 @@
   }
 
   .view-stage:has(.admin-v5-settings) {
-    animation: none;
+    animation-name: settings-view-enter;
   }
 
   .admin-v5-settings-save {
