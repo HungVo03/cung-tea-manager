@@ -214,6 +214,7 @@ export function seed(clock = new Date()): Tables {
               good: true,
               note: '',
               status: classify(quantity, item.minimum, true),
+              quantityStatus: classify(quantity, item.minimum, true) as 'ENOUGH' | 'LOW' | 'OUT',
             })
           })
         }

@@ -15,6 +15,7 @@ import {
 } from '../../../packages/contracts/src/index.ts'
 import {
   activeRegistrations,
+  activeShifts,
   addDays,
   attendanceTotals,
   calculatePayroll,
@@ -105,7 +106,7 @@ function generate(
     for (const t of db.ShiftTemplates.filter(
       (x) => x.active && (!autoOnly || x.autoRepeat !== false) && (!templateId || x.id === templateId),
     )) {
-      if (db.Shifts.some((s) => s.date === date && s.templateId === t.id)) continue
+      if (activeShifts(db).some((s) => s.date === date && s.templateId === t.id)) continue
       if (t.weekdays && !t.weekdays.includes(new Date(`${date}T00:00:00Z`).getUTCDay())) continue
       const bounds = shiftBounds(date, t.start, t.end)
       db.Shifts.push({
@@ -128,13 +129,13 @@ function generate(
 }
 function copyPreviousWeek(db: Tables, from: string, now: string) {
   const first = addDays(from, -7)
-  const source = db.Shifts.filter((shift) => shift.date >= first && shift.date < from)
+  const source = activeShifts(db).filter((shift) => shift.date >= first && shift.date < from)
   requireThat(source.length > 0, 'Tuần trước chưa có lịch để sao chép.')
   const nextWeek = (instant: string) => new Date(Date.parse(instant) + 7 * 86400000).toISOString()
   let created = 0
   for (const shift of source) {
     const date = addDays(shift.date, 7)
-    if (db.Shifts.some((row) => row.date === date && row.templateId === shift.templateId)) continue
+    if (activeShifts(db).some((row) => row.date === date && row.templateId === shift.templateId)) continue
     db.Shifts.push({
       ...shift,
       ...metadata(undefined, now),
@@ -171,7 +172,9 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
       })
     }
   }
-  for (const s of db.Shifts.filter((shift) => (manual || now >= shift.opensAt) && now < shift.closesAt)) {
+  for (const s of activeShifts(db).filter(
+    (shift) => (manual || now >= shift.opensAt) && now < shift.closesAt,
+  )) {
     job('registration', s.id, () => {
       const tpl = db.ShiftTemplates.find((t) => t.id === s.templateId)
       for (const e of db.Employees.filter(
@@ -180,72 +183,74 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
         notify(db, e.id, 'Đã mở đăng ký ca', `${s.name} · ${s.date}`, 'shifts', now)
     })
   }
-  db.Shifts.filter((s) => s.date >= addDays(today, -1) && s.date <= addDays(today, 1)).forEach((s) => {
-    const begin = (Date.parse(s.startsAt) - clock.getTime()) / 60000
-    const end = (Date.parse(s.endsAt) - clock.getTime()) / 60000
-    const regs = activeRegistrations(db, s.id)
-    if (s.startsAt > now && regs.length < s.capacity) {
-      job('understaffed', s.id, () => {
-        for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'shifts')))
-          notify(
-            db,
-            manager.id,
-            'Ca thiếu nhân viên',
-            `${s.name} · ${s.date} (${regs.length}/${s.capacity})`,
-            'shifts',
-            now,
-          )
-      })
-    }
-    for (const item of tasksFor(db, s)) {
-      if (
-        !item.dueTime ||
-        checklistDue(s, item.dueTime) > now ||
-        db.ChecklistResults.some((x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE')
-      )
-        continue
-      job('overdue', `${s.id}_${item.id}`, () => {
-        const recipients = new Set([
-          ...regs.map((r) => r.employeeId),
-          ...db.Employees.filter((e) => e.active && allowed(db, e, 'work')).map((e) => e.id),
-        ])
-        for (const id of recipients)
-          notify(db, id, 'Công việc quá hạn', `${s.name} · ${item.name}`, 'work', now)
-      })
-    }
-    const hasUnfinished = tasksFor(db, s).some(
-      (item) =>
-        !db.ChecklistResults.some((x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE'),
-    )
-    if (end >= 0 && end <= checklistReminder && hasUnfinished) {
-      job('checklist-manager', s.id, () => {
-        for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'work')))
-          notify(db, manager.id, 'Checklist chưa hoàn thành', `${s.name} · ${s.date}`, 'work', now)
-      })
-    }
-    for (const r of regs) {
-      const event = db.Attendance.find((a) => a.shiftId === s.id && a.employeeId === r.employeeId)
-      const send = (key: string, title: string) =>
-        job(key, `${s.id}_${r.employeeId}`, () =>
-          notify(db, r.employeeId, title, `${s.name} · ${s.date}`, 'today', now),
-        )
-      if (!event && begin >= 0 && begin <= shiftReminder) send('clock-in', 'Sắp đến giờ vào ca')
-      if (!event && begin <= -5 && end > 0) send('missed-checkin', 'Nhắc chấm công vào')
-      if (begin <= -stockReminder && end > 0 && !db.StockReports.some((x) => x.shiftId === s.id))
-        send('stock', 'Cần báo cáo nguyên liệu')
-      if (end >= 0 && end <= checklistReminder && hasUnfinished)
-        send('checklist', 'Còn công việc cần hoàn thành')
-      if (settings?.checkoutReminder && event && !event.outAt && end <= 0)
-        send('checkout', 'Đã đến giờ chấm công ra')
-      if (settings?.checkoutReminder && event && !event.outAt && end <= -15) {
-        job('checkout-manager', `${s.id}_${r.employeeId}`, () => {
-          const empName = db.Employees.find((e) => e.id === r.employeeId)?.name ?? 'Nhân viên'
-          for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance')))
-            notify(db, manager.id, 'Nhân viên chưa chấm công ra', `${s.name} · ${empName}`, 'shifts', now)
+  activeShifts(db)
+    .filter((s) => s.date >= addDays(today, -1) && s.date <= addDays(today, 1))
+    .forEach((s) => {
+      const begin = (Date.parse(s.startsAt) - clock.getTime()) / 60000
+      const end = (Date.parse(s.endsAt) - clock.getTime()) / 60000
+      const regs = activeRegistrations(db, s.id)
+      if (s.startsAt > now && regs.length < s.capacity) {
+        job('understaffed', s.id, () => {
+          for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'shifts')))
+            notify(
+              db,
+              manager.id,
+              'Ca thiếu nhân viên',
+              `${s.name} · ${s.date} (${regs.length}/${s.capacity})`,
+              'shifts',
+              now,
+            )
         })
       }
-    }
-  })
+      for (const item of tasksFor(db, s)) {
+        if (
+          !item.dueTime ||
+          checklistDue(s, item.dueTime) > now ||
+          db.ChecklistResults.some((x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE')
+        )
+          continue
+        job('overdue', `${s.id}_${item.id}`, () => {
+          const recipients = new Set([
+            ...regs.map((r) => r.employeeId),
+            ...db.Employees.filter((e) => e.active && allowed(db, e, 'work')).map((e) => e.id),
+          ])
+          for (const id of recipients)
+            notify(db, id, 'Công việc quá hạn', `${s.name} · ${item.name}`, 'work', now)
+        })
+      }
+      const hasUnfinished = tasksFor(db, s).some(
+        (item) =>
+          !db.ChecklistResults.some((x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE'),
+      )
+      if (end >= 0 && end <= checklistReminder && hasUnfinished) {
+        job('checklist-manager', s.id, () => {
+          for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'work')))
+            notify(db, manager.id, 'Checklist chưa hoàn thành', `${s.name} · ${s.date}`, 'work', now)
+        })
+      }
+      for (const r of regs) {
+        const event = db.Attendance.find((a) => a.shiftId === s.id && a.employeeId === r.employeeId)
+        const send = (key: string, title: string) =>
+          job(key, `${s.id}_${r.employeeId}`, () =>
+            notify(db, r.employeeId, title, `${s.name} · ${s.date}`, 'today', now),
+          )
+        if (!event && begin >= 0 && begin <= shiftReminder) send('clock-in', 'Sắp đến giờ vào ca')
+        if (!event && begin <= -5 && end > 0) send('missed-checkin', 'Nhắc chấm công vào')
+        if (begin <= -stockReminder && end > 0 && !db.StockReports.some((x) => x.shiftId === s.id))
+          send('stock', 'Cần báo cáo nguyên liệu')
+        if (end >= 0 && end <= checklistReminder && hasUnfinished)
+          send('checklist', 'Còn công việc cần hoàn thành')
+        if (settings?.checkoutReminder && event && !event.outAt && end <= 0)
+          send('checkout', 'Đã đến giờ chấm công ra')
+        if (settings?.checkoutReminder && event && !event.outAt && end <= -15) {
+          job('checkout-manager', `${s.id}_${r.employeeId}`, () => {
+            const empName = db.Employees.find((e) => e.id === r.employeeId)?.name ?? 'Nhân viên'
+            for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance')))
+              notify(db, manager.id, 'Nhân viên chưa chấm công ra', `${s.name} · ${empName}`, 'shifts', now)
+          })
+        }
+      }
+    })
   const opsCutoff = new Date(clock.getTime() - 30 * 86400000).toISOString()
   if (db.Operations.some((x) => !isCommitMarker(x) && x.updatedAt < opsCutoff))
     db.Operations = db.Operations.filter((x) => isCommitMarker(x) || x.updatedAt >= opsCutoff)
@@ -300,7 +305,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         r.employeeId === employeeId &&
         r.shiftId !== shift.id &&
         r.status === 'CONFIRMED' &&
-        db.Shifts.some((s) => s.id === r.shiftId && overlap(s, shift)),
+        activeShifts(db).some((s) => s.id === r.shiftId && overlap(s, shift)),
     )
   const canTakeShift = (employee: Tables['Employees'][number], shift: Tables['Shifts'][number]) => {
     const tpl = db.ShiftTemplates.find((t) => t.id === shift.templateId)
@@ -581,7 +586,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
       return generate(db, from, days, now)
     }
     if (method === 'DELETE') {
-      const row = byId(db.Shifts, id)
+      const row = byId(activeShifts(db), id)
       const hasVersion =
         body !== null &&
         typeof body === 'object' &&
@@ -611,7 +616,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         )
         notify(db, reg.employeeId, 'Ca làm đã bị hủy', `${row.name} · ${row.date}`, 'shifts', now)
       }
-      db.Shifts = db.Shifts.filter((s) => s.id !== row.id)
+      update(row, { deletedAt: now }, false)
       if (!db.ScheduledJobs.some((x) => x.key === 'auto-day' && x.slot === row.date && x.status === 'DONE'))
         db.ScheduledJobs.push({
           ...metadata(undefined, now),
@@ -643,11 +648,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
     }
     requireThat(payload.opensAt < payload.closesAt, 'Thời gian mở đăng ký phải trước thời gian đóng đăng ký.')
     requireThat(
-      !db.Shifts.some((s) => s.id !== id && s.date === data.date && s.templateId === t.id),
+      !activeShifts(db).some((s) => s.id !== id && s.date === data.date && s.templateId === t.id),
       'Ca làm đã có trong lịch.',
     )
     if (method === 'POST') return insert(db.Shifts, payload)
-    const row = byId(db.Shifts, id),
+    const row = byId(activeShifts(db), id),
       staff = activeRegistrations(db, row.id)
     requireThat(!db.Attendance.some((a) => a.shiftId === row.id), 'Ca đã có dữ liệu chấm công.')
     requireThat(
@@ -690,7 +695,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
     if (method === 'PATCH') {
       right('shifts.assign')
       const row = byId(db.ShiftRegistrations, id)
-      const shift = byId(db.Shifts, row.shiftId)
+      const shift = byId(activeShifts(db), row.shiftId)
       const decision = patchInputs['shift-registrations'].parse(body)
       requireThat(
         row.cancelStatus === 'PENDING' && row.status === 'CONFIRMED',
@@ -719,7 +724,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
       return shiftIds.map((shiftId) => mutate(db, { ...input, id: undefined, body: { shiftId } }))
     }
     const req = inputs[resource].parse(body),
-      shift = byId(db.Shifts, req.shiftId)
+      shift = byId(activeShifts(db), req.shiftId)
     const employeeId = req.employeeId ?? me.id
     if (req.employeeId && req.employeeId !== me.id) right('shifts.assign')
     const targetEmployee = byId(db.Employees, employeeId)
@@ -814,7 +819,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'attendance-events') {
     const req = inputs[resource].parse(body),
-      shift = byId(db.Shifts, req.shiftId)
+      shift = byId(activeShifts(db), req.shiftId)
     ownShift(shift.id)
     requireThat(!locked(shift.date), 'Kỳ lương của ca này đã khóa.')
     const settings = db.Settings[0]
@@ -941,7 +946,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
       const event = req.attendanceId ? byId(db.Attendance, req.attendanceId) : undefined
       requireThat(event || req.shiftId, 'Chọn ca hoặc bản ghi chấm công.')
       if (event) requireThat(event.employeeId === me.id, 'Bạn chỉ có thể điều chỉnh giờ công của mình.', 403)
-      const shift = byId(db.Shifts, event?.shiftId ?? req.shiftId)
+      const shift = byId(activeShifts(db), event?.shiftId ?? req.shiftId)
       ownShift(shift.id)
       requireThat(!req.shiftId || req.shiftId === shift.id, 'Ca làm không khớp bản ghi chấm công.')
       requireThat(!locked(shift.date), 'Ca thuộc kỳ lương đã khóa.')
@@ -1267,7 +1272,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
       return updated
     }
     const req = inputs[resource].parse(body),
-      shift = byId(db.Shifts, req.shiftId)
+      shift = byId(activeShifts(db), req.shiftId)
     ownShift(shift.id)
     const item = tasksFor(db, shift).find((x) => x.id === req.itemId)
     requireThat(item, 'Công việc không thuộc ca này.')
@@ -1295,7 +1300,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'stock-reports') {
     const req = inputs[resource].parse(body),
-      shift = byId(db.Shifts, req.shiftId)
+      shift = byId(activeShifts(db), req.shiftId)
     ownShift(shift.id)
     requireThat(!db.StockReports.some((x) => x.shiftId === shift.id), 'Ca này đã có báo cáo nguyên liệu.')
     const active = db.Ingredients.filter((x) => x.active)
@@ -1344,7 +1349,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
     for (const item of req.items) byId(active, item.ingredientId)
 
     const today = vietnamDay(now)
-    const targetDate = req.shiftId ? byId(db.Shifts, req.shiftId).date : today
+    const targetDate = req.shiftId ? byId(activeShifts(db), req.shiftId).date : today
     const batchShiftId = stockBatchShiftId(targetDate)
     const latestSnapshotByIngredient = new Map<string, Tables['StockReportDetails'][number]>()
     for (const detail of [...db.StockReportDetails].sort(
@@ -1469,6 +1474,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
     if (method === 'PATCH') {
       const { active } = patchInputs.devices.parse(body)
       const device = update(byId(own, id), { active }, false)
+      if (active)
+        for (const other of db.Devices.filter(
+          (d) => d.id !== device.id && d.token === device.token && d.active,
+        ))
+          update(other, { active: false }, false)
       return { id: device.id, label: device.label, active: device.active }
     }
     const req = inputs[resource].parse(body)

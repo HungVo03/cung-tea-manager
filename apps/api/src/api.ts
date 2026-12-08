@@ -14,7 +14,15 @@ import {
   type Actor,
   type Tables,
 } from '../../../packages/contracts/src/index.ts'
-import { addDays, metadata, normalizeIp, suggestAllowedIp, tasksFor, vietnamDay } from './domain.ts'
+import {
+  activeShifts,
+  addDays,
+  metadata,
+  normalizeIp,
+  suggestAllowedIp,
+  tasksFor,
+  vietnamDay,
+} from './domain.ts'
 import { xlsx } from './excel.ts'
 import { historyResources, openapi, prefix, resources } from './openapi.ts'
 import type { Repository } from './repository.ts'
@@ -484,26 +492,28 @@ export function createApi(options: Options) {
               name: 'Checklist',
               rows: [
                 ['Ngày', 'Ca làm', 'Công việc', 'Trạng thái', 'Người thực hiện', 'Ghi chú'],
-                ...db.Shifts.filter(
-                  (s) =>
-                    (!first || (s.date >= first && s.date <= end)) &&
-                    (!filter.shiftId || s.id === filter.shiftId),
-                ).flatMap((s) =>
-                  tasksFor(db, s).map((item) => {
-                    const res = db.ChecklistResults.find((r) => r.shiftId === s.id && r.itemId === item.id)
-                    const empName = res
-                      ? (db.Employees.find((e) => e.id === res.employeeId)?.name ?? res.employeeId)
-                      : ''
-                    const statusLabel = res
-                      ? res.status
-                      : s.endsAt <= now.toISOString()
-                        ? 'BACKLOG'
-                        : item.dueTime && checklistDue(s, item.dueTime) <= now.toISOString()
-                          ? 'OVERDUE'
-                          : 'PENDING'
-                    return [s.date, s.name, item.name, statusLabel, empName, res?.note ?? '']
-                  }),
-                ),
+                ...activeShifts(db)
+                  .filter(
+                    (s) =>
+                      (!first || (s.date >= first && s.date <= end)) &&
+                      (!filter.shiftId || s.id === filter.shiftId),
+                  )
+                  .flatMap((s) =>
+                    tasksFor(db, s).map((item) => {
+                      const res = db.ChecklistResults.find((r) => r.shiftId === s.id && r.itemId === item.id)
+                      const empName = res
+                        ? (db.Employees.find((e) => e.id === res.employeeId)?.name ?? res.employeeId)
+                        : ''
+                      const statusLabel = res
+                        ? res.status
+                        : s.endsAt <= now.toISOString()
+                          ? 'BACKLOG'
+                          : item.dueTime && checklistDue(s, item.dueTime) <= now.toISOString()
+                            ? 'OVERDUE'
+                            : 'PENDING'
+                      return [s.date, s.name, item.name, statusLabel, empName, res?.note ?? '']
+                    }),
+                  ),
               ],
             },
           ]
@@ -516,27 +526,30 @@ export function createApi(options: Options) {
           })
         }
         if (kind === 'checklist') {
-          const rows = db.Shifts.filter(
-            (s) =>
-              (!first || (s.date >= first && s.date <= end)) && (!filter.shiftId || s.id === filter.shiftId),
-          ).flatMap((s) =>
-            tasksFor(db, s).map((item) => {
-              const res = db.ChecklistResults.find((r) => r.shiftId === s.id && r.itemId === item.id)
-              if (filter.employee && res?.employeeId !== filter.employee) return null
-              const empName = res
-                ? (db.Employees.find((e) => e.id === res.employeeId)?.name ?? res.employeeId)
-                : ''
-              return [
-                s.date,
-                s.name,
-                item.name,
-                res?.status ?? (s.endsAt <= now.toISOString() ? 'BACKLOG' : 'PENDING'),
-                empName,
-                res?.note ?? '',
-                res?.evidenceUrl ?? '',
-              ]
-            }),
-          )
+          const rows = activeShifts(db)
+            .filter(
+              (s) =>
+                (!first || (s.date >= first && s.date <= end)) &&
+                (!filter.shiftId || s.id === filter.shiftId),
+            )
+            .flatMap((s) =>
+              tasksFor(db, s).map((item) => {
+                const res = db.ChecklistResults.find((r) => r.shiftId === s.id && r.itemId === item.id)
+                if (filter.employee && res?.employeeId !== filter.employee) return null
+                const empName = res
+                  ? (db.Employees.find((e) => e.id === res.employeeId)?.name ?? res.employeeId)
+                  : ''
+                return [
+                  s.date,
+                  s.name,
+                  item.name,
+                  res?.status ?? (s.endsAt <= now.toISOString() ? 'BACKLOG' : 'PENDING'),
+                  empName,
+                  res?.note ?? '',
+                  res?.evidenceUrl ?? '',
+                ]
+              }),
+            )
           const bytes = xlsx([
             {
               name: 'Checklist',

@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readableSheets } from '../apps/api/src/infrastructure/google.ts'
+import { readableSheets, v4Sheets } from '../apps/api/src/infrastructure/google.ts'
 import { checkEnv, runPreflight, type EnvMap } from '../scripts/preflight.ts'
 
 const { privateKey } = generateKeyPairSync('rsa', {
@@ -199,6 +199,58 @@ describe('preflight --check-live', () => {
     expect(result.items.some((item) => item.id === 'live:sheets' && item.status === 'pass')).toBe(true)
     expect(result.items.some((item) => item.id === 'live:drive' && item.status === 'pass')).toBe(true)
     expect(result.items.some((item) => item.id === 'live:firebase' && item.status === 'pass')).toBe(true)
+  })
+
+  it('kiểm tra thành công Google Sheets 25 tab chuẩn V4', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'mock-access-token', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.startsWith('https://sheets.googleapis.com/v4/spreadsheets/sheet-id-123')) {
+        return new Response(
+          JSON.stringify({
+            sheets: [
+              { properties: { title: 'HUONG_DAN', sheetId: 1 } },
+              { properties: { title: 'TU_DIEN', sheetId: 2 } },
+              ...v4Sheets.map((sheet, index) => ({
+                properties: {
+                  title: sheet.title,
+                  sheetId: index + 10,
+                  gridProperties: { columnCount: sheet.headers.length },
+                },
+              })),
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('https://www.googleapis.com/drive/v3/files/drive-folder-123')) {
+        return new Response(
+          JSON.stringify({
+            id: 'drive-folder-123',
+            name: 'CungTea Backups',
+            mimeType: 'application/vnd.google-apps.folder',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+        return new Response(JSON.stringify({ error: { code: 400, message: 'MISSING_ID_TOKEN' } }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('Not found', { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await runPreflight(fullEnv(), { live: true, log: () => {} })
+    expect(result.ok).toBe(true)
+    expect(result.items.find((item) => item.id === 'live:sheets')?.detail).toContain('23 tab hợp lệ')
   })
 
   it('báo lỗi khi thiếu tab trong Google Sheets, Drive lỗi hoặc Firebase API key không hợp lệ', async () => {

@@ -1,6 +1,6 @@
 import { importPKCS8, SignJWT } from 'jose'
 import { entities, tableNames, type Table, type Tables } from '../../../../packages/contracts/src/index.ts'
-import { empty, isCommitMarker, metadata } from '../domain.ts'
+import { empty, isCommitMarker, metadata, stockStatusFromQuantity } from '../domain.ts'
 export { isCommitMarker }
 import { Problem } from '../services.ts'
 export type GoogleConfig = {
@@ -16,11 +16,12 @@ const backoff = (attempt: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, 300 * 2 ** attempt + Math.random() * 100))
 const unavailable = (message: string) => new Problem(503, 'GOOGLE', message)
 type Row = { index: number; cells: unknown[] }
-type Sheet = {
+export type SheetFormat = 'legacy' | 'rows' | 'system' | 'v4' | 'v4-settings'
+export type Sheet = {
   title: string
   tables: readonly Table[]
   headers: string[]
-  format: 'legacy' | 'rows' | 'system'
+  format: SheetFormat
 }
 const mergedTables = {
   Access: ['Roles', 'Permissions'],
@@ -61,7 +62,7 @@ export const readableSheets: Sheet[] = [
                   .flatMap(headersFor)
                   .filter(
                     (field) =>
-                      !(title === 'ShiftSchedule' && field === 'note') &&
+                      !(title === 'ShiftSchedule' && (field === 'note' || field === 'deletedAt')) &&
                       ![
                         'outstandingReason',
                         'requiresReview',
@@ -85,6 +86,338 @@ export const readableSheets: Sheet[] = [
     }),
   ),
 ]
+export const v4SettingsSpec: {
+  key: keyof Tables['Settings'][number]
+  valueType: 'string' | 'number' | 'boolean' | 'json-string' | 'timestamp-utc'
+  meaning: string
+}[] = [
+  { key: 'name', valueType: 'string', meaning: 'Tên quán' },
+  { key: 'address', valueType: 'string', meaning: 'Địa chỉ' },
+  { key: 'lateGrace', valueType: 'number', meaning: 'Cho phép trễ (phút)' },
+  { key: 'registrationDays', valueType: 'number', meaning: 'Mở đăng ký ca trước (ngày)' },
+  { key: 'checkoutReminder', valueType: 'boolean', meaning: 'Nhắc chấm công ra' },
+  { key: 'autoSchedule', valueType: 'boolean', meaning: 'Tự sinh ca' },
+  { key: 'gpsEnabled', valueType: 'boolean', meaning: 'Bắt buộc đúng vị trí GPS' },
+  { key: 'networkEnabled', valueType: 'boolean', meaning: 'Bắt buộc đúng mạng quán' },
+  { key: 'latitude', valueType: 'number', meaning: 'Vĩ độ quán' },
+  { key: 'longitude', valueType: 'number', meaning: 'Kinh độ quán' },
+  { key: 'radius', valueType: 'number', meaning: 'Bán kính cho phép (m)' },
+  { key: 'allowedIps', valueType: 'json-string', meaning: 'Dải IP mạng quán' },
+  { key: 'gpsAccuracy', valueType: 'number', meaning: 'Sai số GPS tối đa (m)' },
+  { key: 'lateCancelHours', valueType: 'number', meaning: 'Hủy ca sát giờ (số giờ)' },
+  { key: 'contactPhone', valueType: 'string', meaning: 'SĐT liên hệ' },
+  { key: 'logoUrl', valueType: 'string', meaning: 'Logo' },
+  { key: 'shiftReminderMinutes', valueType: 'number', meaning: 'Nhắc ca trước (phút)' },
+  { key: 'stockReminderMinutes', valueType: 'number', meaning: 'Nhắc kiểm kho (phút)' },
+  { key: 'checklistReminderMinutes', valueType: 'number', meaning: 'Nhắc checklist (phút)' },
+  { key: 'checkInEarlyMinutes', valueType: 'number', meaning: 'Cho chấm công sớm (phút)' },
+  { key: 'openTime', valueType: 'string', meaning: 'Giờ mở cửa' },
+  { key: 'closeTime', valueType: 'string', meaning: 'Giờ đóng cửa' },
+  { key: 'id', valueType: 'string', meaning: 'Khóa cấu hình gốc; giữ nguyên' },
+  { key: 'version', valueType: 'number', meaning: 'Phiên bản bản ghi cấu hình' },
+  { key: 'createdAt', valueType: 'timestamp-utc', meaning: 'Thời điểm tạo cấu hình (UTC)' },
+  { key: 'updatedAt', valueType: 'timestamp-utc', meaning: 'Thời điểm cập nhật cấu hình (UTC)' },
+]
+
+export const v4Sheets: Sheet[] = [
+  {
+    title: 'Employees',
+    tables: ['Employees'],
+    format: 'v4',
+    headers: [
+      'code',
+      'name',
+      'role',
+      'employmentStatus',
+      'active',
+      'email',
+      'phone',
+      'startedOn',
+      'notes',
+      'avatarUrl',
+      'uid',
+      'sessionRevokedAt',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'Roles',
+    tables: ['Roles'],
+    format: 'v4',
+    headers: ['code', 'name', 'id', 'version', 'createdAt', 'updatedAt'],
+  },
+  {
+    title: 'Permissions',
+    tables: ['Permissions'],
+    format: 'v4',
+    headers: ['role', 'key', 'enabled', 'id', 'version', 'createdAt', 'updatedAt'],
+  },
+  {
+    title: 'ShiftTemplates',
+    tables: ['ShiftTemplates'],
+    format: 'v4',
+    headers: [
+      'name',
+      'start',
+      'end',
+      'capacity',
+      'active',
+      'weekdays',
+      'closeBeforeMinutes',
+      'registrationDays',
+      'allowedRoles',
+      'autoRepeat',
+      'note',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'Shifts',
+    tables: ['Shifts'],
+    format: 'v4',
+    headers: [
+      'date',
+      'name',
+      'startsAt',
+      'endsAt',
+      'capacity',
+      'opensAt',
+      'closesAt',
+      'templateId',
+      'note',
+      'deletedAt',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'ShiftRegistrations',
+    tables: ['ShiftRegistrations'],
+    format: 'v4',
+    headers: [
+      'shiftId',
+      'employeeId',
+      'status',
+      'cancelStatus',
+      'cancelReviewedBy',
+      'cancelReason',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'Attendance',
+    tables: ['Attendance'],
+    format: 'v4',
+    headers: [
+      'shiftId',
+      'employeeId',
+      'inAt',
+      'outAt',
+      'breakMinutes',
+      'minutes',
+      'late',
+      'early',
+      'outstandingReason',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'AttendanceRequests',
+    tables: ['AttendanceRequests'],
+    format: 'v4',
+    headers: [
+      'attendanceId',
+      'shiftId',
+      'employeeId',
+      'inAt',
+      'outAt',
+      'breakMinutes',
+      'reason',
+      'status',
+      'reviewedBy',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'SalaryRates',
+    tables: ['SalaryRates'],
+    format: 'v4',
+    headers: ['employeeId', 'effective', 'hourly', 'id', 'version', 'createdAt', 'updatedAt'],
+  },
+  {
+    title: 'PayrollPeriods',
+    tables: ['PayrollPeriods'],
+    format: 'v4',
+    headers: ['name', 'from', 'to', 'status', 'id', 'version', 'createdAt', 'updatedAt'],
+  },
+  {
+    title: 'PayrollDetails',
+    tables: ['PayrollDetails'],
+    format: 'v4',
+    headers: [
+      'periodId',
+      'employeeId',
+      'attendanceId',
+      'date',
+      'minutes',
+      'hourly',
+      'basePay',
+      'allowance',
+      'bonus',
+      'adjustment',
+      'total',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'Ingredients',
+    tables: ['Ingredients'],
+    format: 'v4',
+    headers: [
+      'name',
+      'group',
+      'unit',
+      'minimum',
+      'active',
+      'order',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'StockReports',
+    tables: ['StockReports'],
+    format: 'v4',
+    headers: ['shiftId', 'employeeId', 'date', 'id', 'version', 'createdAt', 'updatedAt'],
+  },
+  {
+    title: 'StockReportDetails',
+    tables: ['StockReportDetails'],
+    format: 'v4',
+    headers: [
+      'reportId',
+      'ingredientId',
+      'quantity',
+      'good',
+      'quantityStatus',
+      'note',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'ChecklistTemplates',
+    tables: ['ChecklistTemplates'],
+    format: 'v4',
+    headers: [
+      'templateId',
+      'name',
+      'active',
+      'requiresReview',
+      'requiresPhoto',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'ChecklistItems',
+    tables: ['ChecklistItems'],
+    format: 'v4',
+    headers: [
+      'checklistId',
+      'name',
+      'order',
+      'dueTime',
+      'requiresReview',
+      'requiresPhoto',
+      'active',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'ChecklistResults',
+    tables: ['ChecklistResults'],
+    format: 'v4',
+    headers: [
+      'shiftId',
+      'itemId',
+      'employeeId',
+      'status',
+      'note',
+      'evidenceUrl',
+      'id',
+      'version',
+      'createdAt',
+      'updatedAt',
+    ],
+  },
+  {
+    title: 'Settings',
+    tables: ['Settings'],
+    format: 'v4-settings',
+    headers: ['key', 'value', 'valueType', 'meaning'],
+  },
+  {
+    title: 'Notifications',
+    tables: ['Notifications'],
+    format: 'v4',
+    headers: ['title', 'body', 'employeeId', 'page', 'read', 'createdAt', 'id', 'version', 'updatedAt'],
+  },
+  {
+    title: 'Devices',
+    tables: ['Devices'],
+    format: 'v4',
+    headers: ['employeeId', 'label', 'token', 'active', 'id', 'version', 'createdAt', 'updatedAt'],
+  },
+  {
+    title: 'AuditLogs',
+    tables: ['AuditLogs'],
+    format: 'v4',
+    headers: ['createdAt', 'action', 'subject', 'detail', 'employeeId', 'id', 'version', 'updatedAt'],
+  },
+  {
+    title: 'ScheduledJobs',
+    tables: ['ScheduledJobs'],
+    format: 'v4',
+    headers: ['key', 'slot', 'status', 'createdAt', 'id', 'version', 'updatedAt'],
+  },
+  {
+    title: 'Operations',
+    tables: ['Operations'],
+    format: 'v4',
+    headers: ['id', 'action', 'employeeId', 'createdAt', 'request', 'result', 'version', 'updatedAt'],
+  },
+]
+
 // Only additive changes from the previous released schema may be upgraded in place.
 export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | null {
   if (JSON.stringify(current) === JSON.stringify(sheet.headers)) return null
@@ -173,16 +506,27 @@ export type SheetMetadata = {
   }[]
 }
 export function sheetLayout(meta: SheetMetadata) {
-  const titles = new Set(meta.sheets?.map(({ properties }) => properties.title))
+  const titles = new Set(
+    (meta.sheets ?? [])
+      .map(({ properties }) => properties.title)
+      .filter((title) => title !== 'HUONG_DAN' && title !== 'TU_DIEN'),
+  )
+  const rawTitles = new Set(meta.sheets?.map(({ properties }) => properties.title))
   const readable = Object.keys(mergedTables).some((title) => titles.has(title))
   const legacy = Array.from(merged).some((title) => titles.has(title))
   if (readable && legacy)
     throw unavailable('Phát hiện hai định dạng. Dùng một spreadsheet riêng cho mỗi định dạng.')
   if (titles.has('People') || titles.has('Schedule'))
     throw unavailable('Bản thử 5 tab không còn được hỗ trợ. Tạo spreadsheet mới để chuyển dữ liệu.')
-  return legacy || (!readable && tableNames.some((title) => titles.has(title)))
-    ? legacySheets
-    : readableSheets
+  if (readable) return readableSheets
+  const settingsSheet = meta.sheets?.find(({ properties }) => properties.title === 'Settings')?.properties
+  if (
+    rawTitles.has('HUONG_DAN') ||
+    rawTitles.has('TU_DIEN') ||
+    settingsSheet?.gridProperties?.columnCount === 4
+  )
+    return v4Sheets
+  return legacy || tableNames.some((title) => titles.has(title)) ? legacySheets : readableSheets
 }
 type Cell = string | boolean | number
 const cellData = (cells: Cell[]) => ({
@@ -201,14 +545,37 @@ const encodeJson = (value: unknown) => {
   if (text.length > 49000) throw unavailable('Một bản ghi vượt giới hạn ô của Google Sheets.')
   return text
 }
-function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number]): Cell[] {
-  if (sheet.format === 'legacy')
-    return sheet.headers.map((col) => JSON.stringify(Reflect.get(row, col)) ?? '')
+export function encodeV4SheetRow(table: Table, row: Tables[Table][number], headers?: string[]): Cell[] {
+  const sheet = v4Sheets.find((s) => s.tables[0] === table)
+  if (!sheet) throw new Error(`Missing V4 sheet definition for ${table}`)
+  return encodeRow(sheet, table, row, headers ?? sheet.headers)
+}
+
+function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number], headers = sheet.headers): Cell[] {
+  if (sheet.format === 'legacy') return headers.map((col) => JSON.stringify(Reflect.get(row, col)) ?? '')
   if (sheet.format === 'system') {
     const { id, ...data } = row
     return [table, id, encodeJson(data)]
   }
-  return sheet.headers.map((col) => {
+  if (sheet.format === 'v4') {
+    return headers.map((col) => {
+      if (table === 'StockReportDetails' && col === 'quantityStatus') {
+        const detail = row as Tables['StockReportDetails'][number]
+        return detail.quantityStatus ?? (detail.status === 'BAD' ? 'ENOUGH' : detail.status)
+      }
+      const value = Reflect.get(row, col)
+      if (
+        col === 'allowedIps' ||
+        col === 'weekdays' ||
+        col === 'allowedRoles' ||
+        (table === 'Operations' && col === 'result') ||
+        (col === 'uid' && value === '')
+      )
+        return value === undefined ? '' : encodeJson(value)
+      return value ?? ''
+    })
+  }
+  return headers.map((col) => {
     if (col === 'type') return table
     const value = Reflect.get(row, col)
     if (
@@ -222,13 +589,171 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number]): Cell
   })
 }
 const emptyStrings = new Set(['phone', 'address', 'note', 'body'])
-function decodeRow(sheet: Sheet, table: Table, cells: unknown[]) {
+const v4EmptyStrings = new Set(['phone', 'note', 'body'])
+const v4Booleans = new Set([
+  'active',
+  'enabled',
+  'autoRepeat',
+  'good',
+  'requiresReview',
+  'requiresPhoto',
+  'read',
+])
+const v4Numbers = new Set([
+  'version',
+  'capacity',
+  'closeBeforeMinutes',
+  'registrationDays',
+  'breakMinutes',
+  'minutes',
+  'late',
+  'early',
+  'hourly',
+  'basePay',
+  'allowance',
+  'bonus',
+  'adjustment',
+  'total',
+  'minimum',
+  'order',
+  'quantity',
+])
+const decodeBool = (value: unknown) => {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'string') {
+    const norm = value.trim().toLowerCase()
+    if (norm === 'true') return true
+    if (norm === 'false') return false
+  }
+  return value
+}
+const decodeNum = (value: unknown) => {
+  if (typeof value === 'number') return value
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed !== '') {
+      const parsed = Number(trimmed)
+      if (!Number.isNaN(parsed)) return parsed
+    }
+  }
+  return value
+}
+const settingsSpecMap = new Map(v4SettingsSpec.map((item) => [item.key as string, item]))
+export function encodeV4SettingsRow(
+  headers: string[],
+  key: string,
+  rawValue: unknown,
+  meaning: string,
+): Cell[] {
+  const spec = settingsSpecMap.get(key)
+  let valueType: string = spec?.valueType ?? 'string'
+  let cellValue: Cell = ''
+  if (
+    rawValue === undefined ||
+    rawValue === null ||
+    (key === 'address' && rawValue === '') ||
+    ((key === 'contactPhone' || key === 'logoUrl' || key === 'openTime' || key === 'closeTime') &&
+      rawValue === '')
+  ) {
+    valueType = 'null'
+    cellValue = ''
+  } else if (spec?.valueType === 'json-string' || Array.isArray(rawValue)) {
+    valueType = 'json-string'
+    cellValue = encodeJson(rawValue)
+  } else if (typeof rawValue === 'boolean') {
+    valueType = 'boolean'
+    cellValue = rawValue
+  } else if (typeof rawValue === 'number') {
+    valueType = 'number'
+    cellValue = rawValue
+  } else {
+    cellValue = String(rawValue)
+  }
+  return headers.map((col) =>
+    col === 'key' ? key : col === 'value' ? cellValue : col === 'valueType' ? valueType : meaning,
+  )
+}
+function decodeV4Settings(headers: string[], rows: unknown[][]) {
+  const keyIdx = headers.indexOf('key')
+  const valIdx = headers.indexOf('value')
+  const typeIdx = headers.indexOf('valueType')
+  const meaningIdx = headers.indexOf('meaning')
+  const positions = new Map<string, { index: number; cells: Cell[]; meaning: string }>()
+  const obj: Record<string, unknown> = {}
+  for (const [j, cells] of rows.entries()) {
+    if (!cells.some((value) => value !== '' && value !== undefined)) continue
+    const key = String(cells[keyIdx] ?? '').trim()
+    if (!key) continue
+    const rawVal = cells[valIdx]
+    const valueType = String(cells[typeIdx] ?? settingsSpecMap.get(key)?.valueType ?? 'string').trim()
+    const meaning = String(cells[meaningIdx] ?? settingsSpecMap.get(key)?.meaning ?? '')
+    let decoded: unknown
+    if (valueType === 'null' || rawVal === undefined || rawVal === '') {
+      decoded = key === 'address' ? '' : key === 'allowedIps' ? [] : undefined
+    } else if (valueType === 'boolean') {
+      decoded = decodeBool(rawVal)
+    } else if (valueType === 'number') {
+      decoded = decodeNum(rawVal)
+    } else if (valueType === 'json-string') {
+      decoded = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal
+    } else {
+      decoded = String(rawVal)
+    }
+    if (decoded !== undefined) obj[key] = decoded
+    positions.set(key, {
+      index: j + 1,
+      cells: encodeV4SettingsRow(headers, key, decoded, meaning),
+      meaning,
+    })
+  }
+  return {
+    settings: Object.keys(obj).length ? entities.Settings.parse(obj) : undefined,
+    positions,
+  }
+}
+function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet.headers) {
   if (sheet.format === 'system') return { ...(parseCell(cells[2]) as Record<string, unknown>), id: cells[1] }
   if (sheet.format === 'legacy')
-    return Object.fromEntries(sheet.headers.map((col, k) => [col, parseCell(cells[k])]))
+    return Object.fromEntries(headers.map((col, k) => [col, parseCell(cells[k])]))
+  if (sheet.format === 'v4') {
+    const row: Record<string, unknown> = {}
+    for (const column of headersFor(table)) {
+      if (table === 'StockReportDetails' && column === 'status') continue
+      const idx = headers.indexOf(column)
+      const value = idx >= 0 ? cells[idx] : undefined
+      if (
+        column === 'allowedIps' ||
+        column === 'weekdays' ||
+        column === 'allowedRoles' ||
+        (table === 'Operations' && column === 'result')
+      ) {
+        row[column] = typeof value === 'string' ? parseCell(value) : value
+      } else if (column === 'uid' && value === '""') {
+        row[column] = ''
+      } else if (value !== undefined && value !== '') {
+        if (v4Booleans.has(column)) row[column] = decodeBool(value)
+        else if (v4Numbers.has(column)) row[column] = decodeNum(value)
+        else row[column] = String(value)
+      } else if (column === 'outAt') {
+        row[column] = null
+      } else if (
+        v4EmptyStrings.has(column) &&
+        !(table === 'Shifts' && column === 'note') &&
+        !(table === 'ShiftTemplates' && column === 'note')
+      ) {
+        row[column] = ''
+      }
+    }
+    if (table === 'StockReportDetails') {
+      const qtyStatus = (row.quantityStatus ?? 'ENOUGH') as 'ENOUGH' | 'LOW' | 'OUT'
+      row.quantityStatus = qtyStatus
+      row.status = stockStatusFromQuantity(Boolean(row.good), qtyStatus)
+    }
+    return row
+  }
   const row: Record<string, unknown> = {}
   for (const column of headersFor(table)) {
-    const value = cells[sheet.headers.indexOf(column)]
+    const value = cells[headers.indexOf(column)]
     if (column === 'allowedIps' || column === 'weekdays' || column === 'allowedRoles')
       row[column] = parseCell(value)
     else if (column === 'uid' && value === '""') row[column] = ''
@@ -248,10 +773,12 @@ export const endColumn = (size: number) => {
   }
   return col || 'A'
 }
+type ResolvedSheet = Sheet & { sheetId: number; columnCount: number; actualHeaders: string[] }
 type Snapshot = {
   db: Tables
-  sheets: (Sheet & { sheetId: number })[]
+  sheets: ResolvedSheet[]
   positions: Map<Table, Map<string, Row>>
+  settingsPositions?: Map<string, { index: number; cells: Cell[]; meaning: string }>
 }
 type Pending = { id: string }
 const committed = (db: Tables, id: string) =>
@@ -458,7 +985,7 @@ type Values = { valueRanges?: { values?: unknown[][] }[] }
 export class SheetsStore {
   private snapshot?: Snapshot
   private readAt = 0
-  private sheetsMeta?: (Sheet & { sheetId: number })[]
+  private sheetsMeta?: ResolvedSheet[]
   private metaAt = 0
   constructor(
     private google: GoogleClient,
@@ -468,19 +995,20 @@ export class SheetsStore {
     this.sheetsMeta = undefined
     this.metaAt = 0
   }
-  private async resolveSheets(): Promise<(Sheet & { sheetId: number })[]> {
+  private async resolveSheets(): Promise<ResolvedSheet[]> {
     if (this.sheetsMeta && Date.now() - this.metaAt < 600_000) return this.sheetsMeta
     const meta = await this.google.read<SheetMetadata>(this.google.url(sheetMetadata))
     const sheets = sheetLayout(meta).map((sheet) => {
       const match = meta.sheets?.find(({ properties }) => properties.title === sheet.title)?.properties
       if (!match) throw unavailable('Google Sheets thiếu bảng. Hãy chạy lệnh kiểm tra schema.')
-      if (
-        sheet.format !== 'legacy' &&
-        match.gridProperties &&
-        match.gridProperties.columnCount !== sheet.headers.length
-      )
+      const columnCount = match.gridProperties?.columnCount ?? sheet.headers.length
+      if (sheet.format === 'v4' || sheet.format === 'v4-settings') {
+        if (match.gridProperties && columnCount < sheet.headers.length)
+          throw unavailable(`Số cột không khớp ở bảng ${sheet.title}.`)
+      } else if (sheet.format !== 'legacy' && match.gridProperties && columnCount !== sheet.headers.length) {
         throw unavailable(`Số cột không khớp ở bảng ${sheet.title}.`)
-      return { ...sheet, sheetId: match.sheetId }
+      }
+      return { ...sheet, sheetId: match.sheetId, columnCount, actualHeaders: sheet.headers }
     })
     this.sheetsMeta = sheets
     this.metaAt = Date.now()
@@ -490,37 +1018,56 @@ export class SheetsStore {
     try {
       const sheets = await this.resolveSheets()
       const args = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' })
-      for (const sheet of sheets)
-        args.append(
-          'ranges',
-          `${sheet.title}!A:${sheet.format === 'legacy' ? 'Z' : endColumn(sheet.headers.length)}`,
-        )
+      for (const sheet of sheets) {
+        const lastCol =
+          sheet.format === 'legacy' ? 'Z' : endColumn(Math.max(sheet.headers.length, sheet.columnCount))
+        args.append('ranges', `${sheet.title}!A:${lastCol}`)
+      }
       const { valueRanges = [] } = await this.google.read<Values>(this.google.url(`/values:batchGet?${args}`))
       const db = empty()
       const positions = new Map(tableNames.map((table) => [table, new Map<string, Row>()]))
+      let settingsPositions: Snapshot['settingsPositions']
+      const resolvedSheets: ResolvedSheet[] = []
       for (const [i, sheet] of sheets.entries()) {
         const [header, ...rows] = valueRanges[i]?.values ?? []
-        if (JSON.stringify(header) !== JSON.stringify(sheet.headers))
+        const actualHeaders = (header ?? []).map((h) => String(h ?? '').trim())
+        if (sheet.format === 'v4' || sheet.format === 'v4-settings') {
+          const headerSet = new Set(actualHeaders)
+          if (!sheet.headers.every((required) => headerSet.has(required)))
+            throw unavailable(`Google Sheets thiếu cột bắt buộc ở bảng ${sheet.title}.`)
+        } else if (JSON.stringify(header) !== JSON.stringify(sheet.headers)) {
           throw unavailable(`Google Sheets có tiêu đề cột không khớp ở bảng ${sheet.title}.`)
+        }
+        const activeSheet: ResolvedSheet = { ...sheet, actualHeaders }
+        resolvedSheets.push(activeSheet)
+        if (sheet.format === 'v4-settings') {
+          const parsedSettings = decodeV4Settings(actualHeaders, rows)
+          settingsPositions = parsedSettings.positions
+          if (parsedSettings.settings) db.Settings.push(parsedSettings.settings)
+          continue
+        }
         for (const [j, cells] of rows.entries()) {
           if (!cells.some((value) => value !== '' && value !== undefined)) continue
           const table =
             sheet.tables.length > 1 ? sheet.tables.find((entry) => entry === cells[0]) : sheet.tables[0]
           if (!table) throw unavailable(`Loại bản ghi không hợp lệ ở bảng ${sheet.title}.`)
-          const row = decodeRow(sheet, table, cells)
+          const row = decodeRow(sheet, table, cells, actualHeaders)
           const rowMap = positions.get(table)
           if (!rowMap || typeof row.id !== 'string' || rowMap.has(row.id))
             throw unavailable(`Dữ liệu có ID thiếu hoặc trùng ở bảng ${table}.`)
           const parsed = entities[table].parse(row)
           rowMap.set(row.id, {
             index: j + 1,
-            cells: sheet.format === 'system' ? encodeRow(sheet, table, parsed) : cells,
+            cells:
+              sheet.format === 'system' || sheet.format === 'v4'
+                ? encodeRow(sheet, table, parsed, actualHeaders)
+                : cells,
           })
           const records = db[table] as Tables[Table][number][]
           records.push(parsed)
         }
       }
-      this.snapshot = { db, sheets, positions }
+      this.snapshot = { db, sheets: resolvedSheets, positions, settingsPositions }
       this.readAt = Date.now()
       return this.snapshot
     } catch (error) {
@@ -571,7 +1118,51 @@ export class SheetsStore {
     db.Operations.push(markerRow)
     const requests: unknown[] = []
     for (const sheet of snapshot.sheets) {
-      const { sheetId, headers } = sheet
+      const { sheetId, actualHeaders } = sheet
+      if (sheet.format === 'v4-settings') {
+        const prevMap = snapshot.settingsPositions ?? new Map()
+        const current = db.Settings[0]
+        const appended: ReturnType<typeof cellData>[] = []
+        if (!current) {
+          for (const old of prevMap.values())
+            requests.push({
+              updateCells: {
+                range: {
+                  sheetId,
+                  startRowIndex: old.index,
+                  endRowIndex: old.index + 1,
+                  startColumnIndex: 0,
+                  endColumnIndex: actualHeaders.length,
+                },
+                fields: 'userEnteredValue',
+              },
+            })
+        } else {
+          const orderedKeys = [
+            ...v4SettingsSpec.map((s) => s.key as string),
+            ...Array.from(prevMap.keys()).filter((k) => !settingsSpecMap.has(k)),
+          ]
+          for (const key of orderedKeys) {
+            const prev = prevMap.get(key)
+            const meaning = prev?.meaning ?? settingsSpecMap.get(key)?.meaning ?? ''
+            const cells = encodeV4SettingsRow(actualHeaders, key, Reflect.get(current, key), meaning)
+            if (prev && cells.every((value, idx) => value === (prev.cells[idx] ?? ''))) continue
+            const values = cellData(cells)
+            if (!prev) appended.push(values)
+            else
+              requests.push({
+                updateCells: {
+                  start: { sheetId, rowIndex: prev.index, columnIndex: 0 },
+                  rows: [values],
+                  fields: 'userEnteredValue',
+                },
+              })
+          }
+          if (appended.length)
+            requests.push({ appendCells: { sheetId, rows: appended, fields: 'userEnteredValue' } })
+        }
+        continue
+      }
       const appended: ReturnType<typeof cellData>[] = []
       for (const table of sheet.tables) {
         const rowMap = snapshot.positions.get(table) ?? new Map<string, Row>()
@@ -579,7 +1170,7 @@ export class SheetsStore {
         for (const row of db[table]) {
           newIds.add(row.id)
           const prev = rowMap.get(row.id)
-          const cells = encodeRow(sheet, table, row)
+          const cells = encodeRow(sheet, table, row, actualHeaders)
           if (prev && cells.every((value, i) => value === (prev.cells[i] ?? ''))) continue
           const values = cellData(cells)
           if (!prev) appended.push(values)
@@ -601,7 +1192,7 @@ export class SheetsStore {
                   startRowIndex: old.index,
                   endRowIndex: old.index + 1,
                   startColumnIndex: 0,
-                  endColumnIndex: headers.length,
+                  endColumnIndex: actualHeaders.length,
                 },
                 fields: 'userEnteredValue',
               },

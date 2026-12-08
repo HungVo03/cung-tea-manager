@@ -30,6 +30,10 @@ export const attendanceTotals = (
 })
 export const classify = (quantity: number, minimum: number, good: boolean) =>
   !good ? 'BAD' : quantity === 0 ? 'OUT' : quantity < minimum ? 'LOW' : 'ENOUGH'
+export const stockStatusFromQuantity = (good: boolean, quantityStatus: 'ENOUGH' | 'LOW' | 'OUT') =>
+  !good ? 'BAD' : quantityStatus
+export const isActiveShift = (shift: Pick<Tables['Shifts'][number], 'deletedAt'>) => !shift.deletedAt
+export const activeShifts = (db: Tables) => db.Shifts.filter(isActiveShift)
 export const metadata = (id = crypto.randomUUID() as string, now = new Date().toISOString()) => ({
   id,
   version: 1,

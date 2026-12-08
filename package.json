@@ -15,6 +15,7 @@
     "dev:worker": "wrangler dev",
     "schema": "node --experimental-transform-types scripts/sheets.ts",
     "schema:migrate": "node --experimental-transform-types scripts/sheets-migrate.ts",
+    "schema:migrate-v4": "node --experimental-transform-types scripts/sheets-migrate-v4.ts",
     "bootstrap": "node --experimental-transform-types scripts/bootstrap.ts",
     "preflight": "node --experimental-transform-types scripts/preflight.ts",
     "schema:upgrade": "node --experimental-transform-types scripts/sheets-upgrade.ts"

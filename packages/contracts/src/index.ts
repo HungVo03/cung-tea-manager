@@ -65,6 +65,7 @@ export const templateInput = z
     closeBeforeMinutes: count.max(10080).optional(),
     allowedRoles: z.array(roleSchema).max(20).optional(),
     autoRepeat: z.boolean().optional(),
+    note: note.optional(),
   })
   .refine((v) => v.start !== v.end, 'Giờ bắt đầu và kết thúc phải khác nhau')
 export const ingredientInput = z.object({
@@ -127,6 +128,7 @@ export const entities = {
     closeBeforeMinutes: count.max(10080).optional(),
     allowedRoles: z.array(roleSchema).max(20).optional(),
     autoRepeat: z.boolean().optional(),
+    note: note.optional(),
   }),
   Shifts: base.extend({
     templateId: id,
@@ -138,6 +140,7 @@ export const entities = {
     closesAt: instant,
     capacity: positive,
     note: note.optional(),
+    deletedAt: instant.optional(),
   }),
   ShiftRegistrations: base.extend({
     shiftId: id,

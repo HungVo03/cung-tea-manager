@@ -1515,12 +1515,17 @@ describe('REST API và xung đột ghi', () => {
     ).toBe(200)
     const delRes = await call(`shifts/${targetShift.id}`, { version: patched.version }, 'manager', 'DELETE')
     expect(delRes.status).toBe(200)
-    expect(db().Shifts.some((s) => s.id === targetShift.id)).toBe(false)
+    const deletedRow = db().Shifts.find((s) => s.id === targetShift.id)
+    expect(deletedRow?.deletedAt).toBeTruthy()
     expect(
       db().Notifications.some((n) => n.employeeId === 'employee-1' && n.title === 'Ca làm đã bị hủy'),
     ).toBe(true)
     runJobs(db(), now, true)
-    expect(db().Shifts.some((s) => s.id === targetShift.id)).toBe(false)
+    expect(
+      db().Shifts.filter(
+        (s) => !s.deletedAt && s.date === targetShift.date && s.templateId === targetShift.templateId,
+      ),
+    ).toHaveLength(0)
 
     // Ca đã có dữ liệu chấm công không thể xóa
     const attendedShift = db().Shifts.find((s) => db().Attendance.some((a) => a.shiftId === s.id))
@@ -2139,5 +2144,71 @@ describe('T62 — Đăng ký ca, danh sách chờ và điều phối ca', () => 
     const ws = ((await wsRes.json()) as { data: Workspace }).data
     expect(ws.shifts.find((s) => s.id === newDay1.id)?.mine).toBe('CONFIRMED')
     expect(ws.shifts.find((s) => s.id === shiftDay2.id)?.mine).toBe('CONFIRMED')
+  })
+
+  it('soft delete Shifts.deletedAt chặn thao tác trên ca đã xóa và cho phép tạo ca mới cùng ngày', async () => {
+    const { call, db } = fixture()
+    const targetDay = addDays(today, 3)
+    const tpl = db().ShiftTemplates[0]
+    const shift = db().Shifts.find((s) => s.date === targetDay && s.templateId === tpl.id)
+    if (!shift) throw new Error('Missing shift')
+
+    expect((await call(`shifts/${shift.id}`, { version: shift.version }, 'owner', 'DELETE')).status).toBe(200)
+    expect((await call(`shifts/${shift.id}`, { version: shift.version }, 'owner', 'DELETE')).status).toBe(404)
+    expect(
+      (
+        await call(
+          `shifts/${shift.id}`,
+          { version: shift.version, templateId: tpl.id, date: targetDay, name: 'Sửa' },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(404)
+    expect((await call('shift-registrations', { shiftId: shift.id }, 'employee-1')).status).toBe(404)
+    expect(
+      (await call('attendance-events', { shiftId: shift.id, action: 'in', breakMinutes: 0 }, 'employee-1'))
+        .status,
+    ).toBe(404)
+
+    const ws = ((await (await call('workspace', undefined, 'owner')).json()) as { data: Workspace }).data
+    expect(ws.shifts.some((s) => s.id === shift.id)).toBe(false)
+
+    const created = await call('shifts', { templateId: tpl.id, date: targetDay, capacity: 2 }, 'owner')
+    expect(created.status).toBe(200)
+  })
+
+  it('PATCH /devices/:id active=true tự tắt thiết bị khác cùng token và đăng ký đồng thời chỉ nhận 1 CONFIRMED', async () => {
+    const { call, db } = fixture()
+    const sharedToken = 'fcm-shared-token-123'
+    await call('devices', { label: 'Web Owner', token: sharedToken, active: true }, 'owner')
+    await call('devices', { label: 'Web NV', token: sharedToken, active: true }, 'employee-1')
+    const ownerDev = db().Devices.find((d) => d.employeeId === 'owner' && d.token === sharedToken)
+    const empDev = db().Devices.find((d) => d.employeeId === 'employee-1' && d.token === sharedToken)
+    if (!ownerDev || !empDev) throw new Error('Missing devices')
+    expect(ownerDev.active).toBe(false)
+    expect(empDev.active).toBe(true)
+
+    const reactivate = await call(`devices/${ownerDev.id}`, { active: true }, 'owner', 'PATCH')
+    expect(reactivate.status).toBe(200)
+    expect(db().Devices.find((d) => d.id === ownerDev.id)?.active).toBe(true)
+    expect(db().Devices.find((d) => d.id === empDev.id)?.active).toBe(false)
+
+    const targetDay = addDays(today, 4)
+    const tpl = db().ShiftTemplates[0]
+    const shift = db().Shifts.find((s) => s.date === targetDay && s.templateId === tpl.id)
+    if (!shift) throw new Error('Missing shift')
+    db().ShiftRegistrations = db().ShiftRegistrations.filter((r) => r.shiftId !== shift.id)
+    shift.capacity = 1
+
+    const [r1, r2] = await Promise.all([
+      call('shift-registrations', { shiftId: shift.id }, 'employee-1'),
+      call('shift-registrations', { shiftId: shift.id, employeeId: 'employee-2' }, 'owner'),
+    ])
+    expect(r1.status).toBe(200)
+    expect(r2.status).toBe(200)
+    const regs = db().ShiftRegistrations.filter((r) => r.shiftId === shift.id)
+    expect(regs.filter((r) => r.status === 'CONFIRMED')).toHaveLength(1)
+    expect(regs.filter((r) => r.status === 'WAITING')).toHaveLength(1)
   })
 })

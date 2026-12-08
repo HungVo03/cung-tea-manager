@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { empty } from '../apps/api/src/domain'
-import { GoogleClient, readableSheets, SheetsStore } from '../apps/api/src/infrastructure/google'
+import { GoogleClient, readableSheets, SheetsStore, v4Sheets } from '../apps/api/src/infrastructure/google'
 import { seed } from '../apps/api/src/seed'
 import type { Tables } from '../packages/contracts/src/index'
 
@@ -329,5 +329,15 @@ describe('90-day Tea Shop Scale & Quota Benchmark', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('v4Sheets 90-day scale stays well below 500k cells', () => {
+    const db = build90DayDataset()
+    let totalCells = 0
+    for (const sheet of v4Sheets) {
+      const rows = sheet.format === 'v4-settings' ? 26 : db[sheet.tables[0]].length
+      totalCells += (rows + 1) * sheet.headers.length
+    }
+    expect(totalCells).toBeLessThan(500_000)
   })
 })

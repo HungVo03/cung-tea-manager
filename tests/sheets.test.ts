@@ -6,6 +6,7 @@ import {
   readableSheets,
   sheetLayout,
   upgradeHeaders,
+  v4Sheets,
   SheetsStore,
 } from '../apps/api/src/infrastructure/google'
 import { coordinated } from '../apps/api/src/repository'
@@ -966,4 +967,116 @@ it('nâng cấp schema từ bản T54 lên T58 cho Settings và ShiftRegistratio
   const oldReg = regSheet.headers.filter((h) => h !== 'cancelReason')
   expect(upgradeHeaders(settingsSheet, oldSettings)).toEqual(settingsSheet.headers)
   expect(upgradeHeaders(regSheet, oldReg)).toEqual(regSheet.headers)
+})
+
+it('nhận diện v4Sheets và round-trip Settings dọc, StockReportDetails.quantityStatus, Shifts.deletedAt theo header', async () => {
+  expect(
+    sheetLayout({
+      sheets: [
+        { properties: { title: 'HUONG_DAN', sheetId: 1 } },
+        { properties: { title: 'Settings', sheetId: 2, gridProperties: { columnCount: 4 } } },
+      ],
+    }),
+  ).toBe(v4Sheets)
+
+  const db = seed(new Date('2026-12-04T03:00:00Z'))
+  db.Shifts[0].deletedAt = '2026-12-04T02:00:00.000Z'
+  db.StockReportDetails[0].good = false
+  db.StockReportDetails[0].status = 'BAD'
+  db.StockReportDetails[0].quantityStatus = 'OUT'
+  db.Operations = [
+    {
+      id: 'op-1',
+      version: 1,
+      createdAt: '2026-12-04T03:00:00.000Z',
+      updatedAt: '2026-12-04T03:00:00.000Z',
+      employeeId: 'owner',
+      action: 'POST shifts',
+      request: 'hash-1',
+      result: null,
+    },
+  ]
+
+  // Đảo thứ tự cột bảng Shifts để kiểm chứng ánh xạ theo header
+  const sheetHeaders = new Map(
+    v4Sheets.map((s) => [s.title, s.title === 'Shifts' ? [...s.headers].reverse() : [...s.headers]]),
+  )
+  const tableData = new Map<string, unknown[][]>()
+  const { buildV4SpreadsheetRequests } = await import('../apps/api/src/v4-migration')
+  const reqs = buildV4SpreadsheetRequests(db, { includeDocs: false }) as Record<string, unknown>[]
+  for (const req of reqs) {
+    if ('updateCells' in req) {
+      const uc = req.updateCells as {
+        start: { sheetId: number }
+        rows: { values: { userEnteredValue?: Record<string, unknown> }[] }[]
+      }
+      const sheet = v4Sheets[uc.start.sheetId - 1001]
+      if (!sheet) continue
+      const hdrs = sheetHeaders.get(sheet.title) ?? sheet.headers
+      const rawRows = uc.rows.map((r) =>
+        r.values.map((v) => {
+          const u = v.userEnteredValue
+          if (!u) return ''
+          if ('numberValue' in u) return u.numberValue
+          if ('boolValue' in u) return u.boolValue
+          if ('stringValue' in u) return u.stringValue
+          return ''
+        }),
+      )
+      if (sheet.title === 'Shifts') {
+        const origHdrs = sheet.headers
+        const reordered = rawRows.map((r) => hdrs.map((h) => r[origHdrs.indexOf(h)]))
+        tableData.set(sheet.title, reordered)
+      } else {
+        tableData.set(sheet.title, rawRows)
+      }
+    }
+  }
+
+  const client = new GoogleClient({ SHEETS_ID: 'v4-fake', GOOGLE_CLIENT_EMAIL: 'e', GOOGLE_PRIVATE_KEY: 'k' })
+  client.read = async <T>(url: string) => {
+    if (!url.includes('batchGet')) {
+      return {
+        sheets: [
+          { properties: { title: 'HUONG_DAN', sheetId: 1, gridProperties: { columnCount: 3 } } },
+          ...v4Sheets.map((s, idx) => ({
+            properties: {
+              title: s.title,
+              sheetId: idx + 10,
+              gridProperties: { columnCount: (sheetHeaders.get(s.title) ?? s.headers).length },
+            },
+          })),
+        ],
+      } as T
+    }
+    return {
+      valueRanges: v4Sheets.map((s) => ({ values: tableData.get(s.title) ?? [s.headers] })),
+    } as T
+  }
+  const batches: unknown[][] = []
+  client.batch = async (requests) => {
+    batches.push(requests)
+    return new Response('{}', { status: 200 })
+  }
+
+  const store = new SheetsStore(client, {
+    get: async () => undefined,
+    put: async () => {},
+    clear: async () => {},
+  })
+
+  const loaded = await store.load()
+  expect(loaded.Shifts[0].deletedAt).toBe('2026-12-04T02:00:00.000Z')
+  expect(loaded.StockReportDetails[0].status).toBe('BAD')
+  expect(loaded.StockReportDetails[0].quantityStatus).toBe('OUT')
+  expect(loaded.Operations[0].result).toBeNull()
+  expect(loaded.Settings[0]).toEqual(db.Settings[0])
+
+  const next = structuredClone(loaded)
+  next.Settings[0].name = 'Cưng Tea V4'
+  next.Settings[0].version = 2
+  await store.save(next, loaded)
+  expect(batches).toHaveLength(1)
+  // Chỉ update 2 dòng Settings thay đổi (name, version) + append 1 dòng marker commit vào Operations
+  expect(batches[0]).toHaveLength(3)
 })

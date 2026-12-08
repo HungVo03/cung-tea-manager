@@ -3,6 +3,7 @@ import { permissionParent, permissions } from '../../../packages/contracts/src/p
 import type { Actor, Dashboard, Role, Tables, Workspace } from '../../../packages/contracts/src/index.ts'
 import {
   activeRegistrations,
+  activeShifts,
   addDays,
   basePay,
   calculatePayroll,
@@ -72,7 +73,7 @@ export function dashboard(
   includePayroll = true,
 ): Dashboard {
   const first = addDays(today, 1 - days)
-  const schedule = db.Shifts.filter(
+  const schedule = activeShifts(db).filter(
     (x) => x.date >= first && x.date <= today && (!shiftId || x.id === shiftId),
   )
   const dates = new Map(schedule.map((x) => [x.id, x]))
@@ -323,7 +324,8 @@ export function workspace(
     mode,
     today,
     now: now.toISOString(),
-    shifts: db.Shifts.filter((s) => s.date >= firstShift)
+    shifts: activeShifts(db)
+      .filter((s) => s.date >= firstShift)
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
       .map((s) => {
         const activeRegs = activeRegistrations(db, s.id)

@@ -1,7 +1,9 @@
 import {
   GoogleClient,
+  readableSheets,
   sheetLayout,
   sheetMetadata,
+  v4Sheets,
   type SheetMetadata,
 } from '../apps/api/src/infrastructure/google.ts'
 
@@ -10,9 +12,14 @@ if (!GOOGLE_CLIENT_EMAIL || !GOOGLE_PRIVATE_KEY || !SHEETS_ID)
   throw new Error('Cần cấu hình SHEETS_ID, GOOGLE_CLIENT_EMAIL và GOOGLE_PRIVATE_KEY.')
 const client = new GoogleClient({ GOOGLE_CLIENT_EMAIL, GOOGLE_PRIVATE_KEY, SHEETS_ID })
 const apply = process.argv.includes('--apply')
+const useV4 = process.argv.includes('--v4')
 const meta = await client.read<SheetMetadata>(client.url(sheetMetadata))
 const sheets = meta.sheets ?? []
-const layout = sheetLayout(meta)
+const detected = sheetLayout(meta)
+const layout =
+  useV4 && (sheets.length === 0 || (sheets.length === 1 && sheets[0].properties.title === 'Sheet1'))
+    ? v4Sheets
+    : detected
 const changes: unknown[] = []
 let added = 0
 let sheetId = Math.max(1000, ...sheets.map((s) => s.properties.sheetId))
@@ -76,11 +83,20 @@ for (const sheet of layout) {
   const data = await client.read<{ values?: unknown[][] }>(
     client.url(`/values/${encodeURIComponent(`${title}!1:1`)}`),
   )
-  if (
+  const actualHeaders = (data.values?.[0] ?? []).map((h) => String(h ?? '').trim())
+  if (format === 'v4' || format === 'v4-settings') {
+    const headerSet = new Set(actualHeaders)
+    const columnCount = existing.gridProperties?.columnCount ?? actualHeaders.length
+    if (!headers.every((h) => headerSet.has(h)) || columnCount < headers.length)
+      throw new Error(`Tiêu đề hoặc số cột của bảng ${title} không khớp chuẩn V4.`)
+  } else if (
     JSON.stringify(data.values?.[0]) !== JSON.stringify(headers) ||
     (format !== 'legacy' && existing.gridProperties?.columnCount !== headers.length)
   )
     throw new Error(`Tiêu đề hoặc số cột của bảng ${title} không khớp.`)
+}
+if (layout === readableSheets && useV4) {
+  console.log('Lưu ý: spreadsheet hiện có đang dùng layout 15 tab.')
 }
 if (apply && changes.length) {
   const response = await client.batch(changes)
