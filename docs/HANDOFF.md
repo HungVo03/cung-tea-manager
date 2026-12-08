@@ -1,5 +1,12 @@
 # Bàn giao Cưng Tea Manager
 
+## T53 — Hiệu ứng mở ứng dụng, chuyển trang, thông báo và tab, 08/12/2026
+
+- Phụ trách: Codex; worktree `E:/cungteamanager-t53`, nhánh `codex/t53-app-motion`, gốc `origin/main` `3a58505`. Commit kiểm thử `716331a`, mã `d10899a`.
+- Phạm vi: `apps/web/index.html`, `apps/web/src/main.tsx`, `style.css`, `components/lucian.tsx`, `components/lucian-074.css`, `features/admin.tsx`, `features/operations.tsx`, `tests/app-motion.spec.ts`. Màn chào dùng biểu tượng `/icon.svg` sẵn có và dòng “Cưng Tea xin chào”; chuyển trang trượt nhẹ; bảng thông báo mở rộng từ tọa độ chuông; nội dung các tab chính có hiệu ứng nhẹ, có hỗ trợ giảm chuyển động.
+- Kiểm chứng: 128 Vitest; lint, typecheck, build đạt; 13/13 Playwright cho màn chào, chuông, chuyển trang, giảm chuyển động và luồng Hôm nay. Lượt kiểm thử khác xác nhận 3 bài ca làm và 1 bài công việc; đã xem bảng thông báo trên Chromium mô phỏng 390 px. Chưa thử điện thoại thật. Build có cảnh báo annotation của Zod; Vite demo qua junction có thể không tải được font, bản build chứa font.
+- Bảng tiến độ: đọc thông tin ô qua connector trả 404 trong phiên trước; chưa cập nhật. Tiếp theo: tích hợp, triển khai và kiểm tra trên điện thoại thật.
+
 ## T52 — Thông báo và chuyển trang trên mobile, 08/12/2026
 
 - Phụ trách: Codex. Đã triển khai production trên worktree `E:/cungteamanager-t52`, nhánh `codex/t52-mobile-motion`, dựa trên T51 `e0a506c`; PR #4 đã gộp vào `main` tại `b6e4e343`. Commit kiểm thử RED `a9ec6e1`, commit sửa `482982a`, bản triển khai `f3f67fa`.

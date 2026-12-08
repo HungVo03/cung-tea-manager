@@ -226,7 +226,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
         )}
       </div>
       {tab === 'Checklist' && (
-        <Panel>
+        <Panel className="tab-motion">
           <SectionTitle
             title="Tiến độ checklist"
             sub="Theo dõi công việc theo ca."
@@ -605,7 +605,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
         </Dialog>
       )}
       {tab === 'Nguyên liệu' && (
-        <>
+        <div className="stack tab-motion">
           <div className="stock-health-strip">
             <div className="stock-health-counts tabular">
               <span>Kho hiện tại:</span>
@@ -621,7 +621,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
             )}
           </div>
           <StockReports data={data} />
-        </>
+        </div>
       )}
       {batchOpen && (
         <Dialog title="Nhập mẻ nguyên liệu mới" onClose={() => !batchBusy && setBatchOpen(false)}>
