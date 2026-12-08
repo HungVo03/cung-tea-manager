@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import type { ShiftView, Tables, Workspace } from '../../../../packages/contracts/src/index'
-import { Badge, Dialog } from '../components/ui'
+import { Badge, Dialog, Empty } from '../components/ui'
 import { addDays, can, date, initials, roleLabels, staffName, time } from '../lib/client'
 
 export function attendanceNeedsReview(data: Workspace, row: Tables['Attendance'][number]) {
@@ -110,21 +110,30 @@ export function EmployeeDetail({
       {children}
       <h3>Lịch làm cá nhân</h3>
       <div className="list">
-        {data.registrations
-          .filter((r) => r.employeeId === detail.id && r.status === 'CONFIRMED')
-          .slice(-5)
-          .reverse()
-          .map((r) => {
-            const shift = data.shifts.find((s) => s.id === r.shiftId)
-            return (
-              <div className="list-row" key={r.id}>
-                <strong>{shift?.name ?? r.shiftId}</strong>
-                <span>
-                  {shift ? `${date(shift.date)} · ${time(shift.startsAt)} – ${time(shift.endsAt)}` : ''}
-                </span>
-              </div>
+        {(() => {
+          const entries = data.registrations
+            .filter((r) => r.employeeId === detail.id && (r.status === 'CONFIRMED' || r.status === 'WAITING'))
+            .map((r) => ({ r, shift: data.shifts.find((s) => s.id === r.shiftId) }))
+            .filter((x): x is { r: (typeof x)['r']; shift: NonNullable<(typeof x)['shift']> } =>
+              Boolean(x.shift),
             )
-          })}
+          const upcoming = entries
+            .filter((x) => x.shift.date >= data.today)
+            .sort((a, b) => a.shift.startsAt.localeCompare(b.shift.startsAt))
+          const past = entries
+            .filter((x) => x.shift.date < data.today)
+            .sort((a, b) => b.shift.startsAt.localeCompare(a.shift.startsAt))
+            .slice(0, 5)
+          const visible = [...upcoming, ...past]
+          if (!visible.length) return <Empty>Chưa có ca làm nào.</Empty>
+          return visible.map(({ r, shift }) => (
+            <div className="list-row" key={r.id}>
+              <strong>{shift.name}</strong>
+              <span>{`${date(shift.date)} · ${time(shift.startsAt)} – ${time(shift.endsAt)}`}</span>
+              {r.status === 'WAITING' && <Badge status="WAITING" />}
+            </div>
+          ))
+        })()}
       </div>
       <h3>Lịch sử chấm công</h3>
       <div className="list">

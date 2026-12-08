@@ -1,5 +1,23 @@
 # Bàn giao Cưng Tea Manager
 
+## T62 — Sửa lỗi hiển thị Lịch làm cá nhân, đồng bộ danh sách chờ ca & Dọn dữ liệu kiểm thử DB, 08/12/2026
+
+- Phụ trách: Antigravity (`superpowers:systematic-debugging` + `test-driven-development` + `verification-before-completion`); trạng thái: **Hoàn tất mã, kiểm thử cục bộ & dọn dữ liệu kiểm thử DB vận hành (nhánh chưa push, chưa deploy production)**.
+- Nhánh & Git: Worktree `E:/cungteamanager-t62`, nhánh `antigravity/t62-shift-dispatch-fix` từ `origin/codex/t60-integrate-release` (`6d33089`). Không sửa checkout chính `E:/cungteamanager` hay `E:/cungteamanager-t61`.
+- Nguyên nhân gốc & thay đổi:
+  - **UI `Lịch làm cá nhân` (`apps/web/src/features/admin-mobile-ui.tsx`)**: Trước đây dùng `.filter(...).slice(-5).reverse()` theo thứ tự ghi thô, nên khi xóa ca hôm nay → tạo lại → điều phối nhân viên vào ca mới (bản ghi mới append cuối bảng), ca ngày mai bị đẩy ra khỏi 5 dòng cuối và biến mất khỏi hộp thoại `Chi tiết nhân viên`. Đã sửa để hiển thị **đầy đủ tất cả ca sắp tới** (`shift.date >= data.today`, sắp tăng dần theo `startsAt`) + tối đa 5 ca đã qua gần nhất (`< data.today`) và hiển thị badge `WAITING` khi đang chờ.
+  - **Backend ca & danh sách chờ (`apps/api/src/services.ts`)**:
+    - `DELETE /api/v1/shifts/:id`: hủy cả đăng ký `WAITING` (không chỉ `CONFIRMED`), xóa sạch `cancelStatus`/`cancelReviewedBy`/`cancelReason` và gửi thông báo hủy ca.
+    - `PATCH /api/v1/shifts/:id`: tự động đôn nhân viên `WAITING` hợp lệ theo FIFO khi tăng `capacity` qua helper `promoteWaitlist`.
+    - `POST /api/v1/shift-registrations`: khi điều phối nhân viên đang `WAITING` mà ca còn suất, tự động đôn lên `CONFIRMED` thay vì giữ `WAITING`.
+  - **UI Điều phối (`apps/web/src/features/operations.tsx`)**: Hiển thị nhãn `(Đang chờ)` cho các đăng ký `WAITING` trong danh sách quản lý đăng ký hiện có.
+  - **Kiểm thử mới**: `tests/business.test.ts` (+4 case `T62`) và `tests/shift-week.spec.ts` (+1 E2E tái hiện xóa ca → tạo lại → điều phối giữ đủ ca ngày kế tiếp).
+- Dọn dữ liệu kiểm thử DB vận hành (`1PHZRLeU7AUXnozEFIdyzail7oMsQp9YJwVFMs0JMYz8`):
+  - Đã sao lưu toàn bộ trước khi dọn tại `https://docs.google.com/spreadsheets/d/12lTYtb_kBrQzCtjLa6jeLAfER2tKbMi07_-Hb_IkM2k/edit`.
+  - Đã xóa sạch 4 nhân viên kiểm thử (`NV003`, `NV005`, `NV006`, `NV007`), mẫu ca `KIỂM THỬ T57`, 6 đăng ký kiểm thử, checklist `KIỂM THỬ T57`, 1 kết quả checklist thử, nguyên liệu `KIỂM THỬ T57 - không sử dụng`, 84 thông báo kiểm thử và 119 log `System` kiểm thử; chuyển bản ghi `WAITING` mồ côi `763c2aa0` sang `CANCELLED`; giữ nguyên toàn bộ 5 nhân viên thật, 9 nguyên liệu thật, `Check list đầu ca`, lịch/đăng ký thật và `system_sheet_commit`.
+- Kiểm chứng sau chỉnh sửa cuối: `pnpm lint` (117 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm test` (**153/153** Vitest trên 17 tệp), `pnpm build` (đạt), `pnpm exec wrangler deploy --env production --dry-run` (1093.59 KiB / gzip 198.85 KiB), Playwright (`tests/shift-week.spec.ts` **4/4**, `tests/admin-mobile-v3.spec.ts` **3/3**, `tests/admin-mobile-v5.spec.ts` **2/2**), `git diff --check` (sạch).
+- Lưu ý vận hành: mẫu `Ca chiều` trên DB hiện đặt `16:15 – 10:30` (qua đêm 18,25 giờ, cần kiểm tra nếu muốn `22:30`); ca ngày `14/12/2026` đã bị xóa trong lúc thao tác thử trước đó.
+
 ## T60 — Tích hợp T58 và T59, triển khai production, 08/12/2026
 
 - Phụ trách: Codex; trạng thái: đã triển khai, còn UAT điện thoại và email thật. Worktree `E:/cungteamanager-t60`, nhánh `codex/t60-integrate-release` đã push; commit mã `5df00da`, gồm T58 `80ccd2e` và thay đổi T59.

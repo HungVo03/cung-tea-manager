@@ -2008,7 +2008,7 @@ export function ShiftAssignment({
               <select name="employee" required>
                 {roster.map((r) => (
                   <option key={r.id} value={r.employeeId}>
-                    {staffName(data, r.employeeId)}
+                    {`${staffName(data, r.employeeId)}${r.status === 'WAITING' ? ' (Đang chờ)' : ''}`}
                   </option>
                 ))}
               </select>

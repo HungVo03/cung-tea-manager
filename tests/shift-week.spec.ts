@@ -102,3 +102,103 @@ test('bốn ca hiển thị đủ và lỗi hủy được thông báo', async (
   await card.getByRole('button', { name: 'Xác nhận' }).click()
   await expect(card.getByText('Đã hủy')).toBeVisible()
 })
+
+test('xóa ca hôm nay, tạo lại và điều phối NV vẫn hiển thị đủ ca ngày mai trong Lịch làm cá nhân', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('cung-tea-session') === null)
+      sessionStorage.setItem('cung-tea-session', 'demo-owner')
+  })
+  const headers = { Authorization: 'Bearer demo-owner' }
+  await request.post('/api/v1/demo-reset', { headers, data: {} })
+
+  const wsRes = await request.get('/api/v1/workspace', { headers })
+  const ws = (await wsRes.json()).data as {
+    today: string
+    shifts: { id: string; date: string; templateId: string; name: string; version: number }[]
+    templates: { id: string; name: string }[]
+    employees: { id: string; name: string; active: boolean; role: string }[]
+  }
+  const staff =
+    ws.employees.find((e) => e.id === 'employee-1') ?? ws.employees.find((e) => e.role === 'EMPLOYEE')
+  expect(staff).toBeDefined()
+  if (!staff) return
+
+  // Chọn 6 ngày liên tiếp từ ngày mai (chưa có chấm công) trên cùng 1 template
+  const tplId = ws.templates[0].id
+  const targetDays = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(`${ws.today}T00:00:00Z`)
+    d.setUTCDate(d.getUTCDate() + i + 1)
+    return d.toISOString().slice(0, 10)
+  })
+  const pickedShifts: { id: string; date: string; name: string; version: number }[] = []
+  for (const day of targetDays) {
+    let shift = ws.shifts.find((s) => s.date === day && s.templateId === tplId)
+    if (!shift) {
+      const created = await request.post('/api/v1/shifts', {
+        headers,
+        data: {
+          templateId: tplId,
+          date: day,
+          name: 'Ca chiều test',
+          start: '13:00',
+          end: '17:00',
+          capacity: 3,
+        },
+      })
+      shift = (await created.json()).data
+    }
+    if (shift) pickedShifts.push(shift)
+  }
+  expect(pickedShifts).toHaveLength(6)
+
+  // Điều phối NV vào cả 6 ca
+  for (const shift of pickedShifts) {
+    await request.post('/api/v1/shift-registrations', {
+      headers,
+      data: { shiftId: shift.id, employeeId: staff.id, cancel: false },
+    })
+  }
+
+  // Xóa ca đầu tiên, tạo lại ca và điều phối lại NV vào ca đó
+  const firstShift = pickedShifts[0]
+  const secondShift = pickedShifts[1]
+  const delRes = await request.delete(`/api/v1/shifts/${firstShift.id}`, {
+    headers,
+    data: { version: firstShift.version },
+  })
+  expect(delRes.status()).toBe(200)
+  const recreatedRes = await request.post('/api/v1/shifts', {
+    headers,
+    data: {
+      templateId: tplId,
+      date: firstShift.date,
+      name: 'Ca tái tạo hôm nay',
+      start: '13:00',
+      end: '17:00',
+      capacity: 3,
+    },
+  })
+  expect(recreatedRes.status()).toBe(200)
+  const recreated = (await recreatedRes.json()).data as { id: string }
+  await request.post('/api/v1/shift-registrations', {
+    headers,
+    data: { shiftId: recreated.id, employeeId: staff.id, cancel: false },
+  })
+
+  // Mở Nhân viên -> Chi tiết nhân viên -> Lịch làm cá nhân: phải thấy cả ca tái tạo hôm nay lẫn ca ngày mai
+  await page.goto('/#employees')
+  await page.getByRole('button', { name: staff.name }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Chi tiết nhân viên' })
+  await expect(dialog).toBeVisible()
+  const scheduleHeading = dialog.getByRole('heading', { name: 'Lịch làm cá nhân' })
+  const scheduleList = scheduleHeading.locator('+ .list')
+  await expect(scheduleList).toContainText('Ca tái tạo hôm nay')
+  await expect(scheduleList).toContainText(secondShift.name)
+  const formatDdMm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`
+  await expect(scheduleList).toContainText(formatDdMm(firstShift.date))
+  await expect(scheduleList).toContainText(formatDdMm(secondShift.date))
+})

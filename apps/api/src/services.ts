@@ -302,6 +302,23 @@ export function mutate(db: Tables, input: Mutation): unknown {
         r.status === 'CONFIRMED' &&
         db.Shifts.some((s) => s.id === r.shiftId && overlap(s, shift)),
     )
+  const canTakeShift = (employee: Tables['Employees'][number], shift: Tables['Shifts'][number]) => {
+    const tpl = db.ShiftTemplates.find((t) => t.id === shift.templateId)
+    return !tpl?.allowedRoles?.length || tpl.allowedRoles.includes(employee.role)
+  }
+  const promoteWaitlist = (shift: Tables['Shifts'][number]) => {
+    while (activeRegistrations(db, shift.id).length < shift.capacity) {
+      const next = db.ShiftRegistrations.filter((r) => r.shiftId === shift.id && r.status === 'WAITING')
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+        .find((r) => {
+          const emp = db.Employees.find((e) => e.id === r.employeeId && e.active)
+          return !!emp && canTakeShift(emp, shift) && !overlapFor(r.employeeId, shift)
+        })
+      if (!next) break
+      update(next, { status: 'CONFIRMED' }, false)
+      notify(db, next.employeeId, 'Đã có suất trống', `${shift.name} · ${shift.date}`, 'shifts', now)
+    }
+  }
   if (resource === 'demo-reset') {
     owner()
     requireThat(mode === 'demo', 'Chức năng chỉ khả dụng trong demo.', 404)
@@ -579,8 +596,19 @@ export function mutate(db: Tables, input: Mutation): unknown {
         !db.Attendance.some((a) => a.shiftId === row.id),
         'Ca đã có dữ liệu chấm công, không thể xóa.',
       )
-      for (const reg of activeRegistrations(db, row.id)) {
-        update(reg, { status: 'CANCELLED' }, false)
+      for (const reg of db.ShiftRegistrations.filter(
+        (r) => r.shiftId === row.id && r.status !== 'CANCELLED',
+      )) {
+        update(
+          reg,
+          {
+            status: 'CANCELLED',
+            cancelStatus: undefined,
+            cancelReviewedBy: undefined,
+            cancelReason: undefined,
+          },
+          false,
+        )
         notify(db, reg.employeeId, 'Ca làm đã bị hủy', `${row.name} · ${row.date}`, 'shifts', now)
       }
       db.Shifts = db.Shifts.filter((s) => s.id !== row.id)
@@ -635,13 +663,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
     ))
       notify(db, manager.id, 'Lịch làm đã thay đổi', `${payload.name} · ${payload.date}`, 'shifts', now)
     audit(row.id, `Cập nhật ca làm: ${payload.name} · ${payload.date}`)
-    return update(row, payload)
+    const saved = update(row, payload)
+    promoteWaitlist(saved)
+    return saved
   }
   if (resource === 'shift-registrations') {
-    const canTakeShift = (employee: Tables['Employees'][number], shift: Tables['Shifts'][number]) => {
-      const tpl = db.ShiftTemplates.find((t) => t.id === shift.templateId)
-      return !tpl?.allowedRoles?.length || tpl.allowedRoles.includes(employee.role)
-    }
     const cancel = (
       row: Tables['ShiftRegistrations'][number],
       shift: Tables['Shifts'][number],
@@ -658,18 +684,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         },
         false,
       )
-      if (wasConfirmed) {
-        const next = db.ShiftRegistrations.filter((r) => r.shiftId === shift.id && r.status === 'WAITING')
-          .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-          .find((r) => {
-            const emp = db.Employees.find((e) => e.id === r.employeeId && e.active)
-            return !!emp && canTakeShift(emp, shift) && !overlapFor(r.employeeId, shift)
-          })
-        if (next) {
-          update(next, { status: 'CONFIRMED' }, false)
-          notify(db, next.employeeId, 'Đã có suất trống', `${shift.name} · ${shift.date}`, 'shifts', now)
-        }
-      }
+      if (wasConfirmed) promoteWaitlist(shift)
       return row
     }
     if (method === 'PATCH') {
@@ -748,7 +763,23 @@ export function mutate(db: Tables, input: Mutation): unknown {
       }
       return cancel(row, shift)
     }
-    if (row && row.status !== 'CANCELLED') return row
+    if (row && row.status === 'CONFIRMED') return row
+    if (row && row.status === 'WAITING') {
+      if (activeRegistrations(db, shift.id).length >= shift.capacity) return row
+      requireThat(!overlapFor(employeeId, shift), 'Ca này trùng với ca đã đăng ký.')
+      update(
+        row,
+        {
+          status: 'CONFIRMED',
+          cancelStatus: undefined,
+          cancelReviewedBy: undefined,
+          cancelReason: undefined,
+        },
+        false,
+      )
+      notify(db, employeeId, 'Đăng ký ca thành công', `${shift.name} · ${shift.date}`, 'shifts', now)
+      return row
+    }
     requireThat(!overlapFor(employeeId, shift), 'Ca này trùng với ca đã đăng ký.')
     const status = activeRegistrations(db, shift.id).length >= shift.capacity ? 'WAITING' : 'CONFIRMED'
     row = row
