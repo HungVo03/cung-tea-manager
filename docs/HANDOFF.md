@@ -1,5 +1,27 @@
 # Bàn giao Cưng Tea Manager
 
+## T55 — Kiểm thử toàn dự án theo kế hoạch 50 kịch bản, 08/12/2026
+
+- Phụ trách: Antigravity; worktree `E:/cungteamanager-t55`, nhánh `antigravity/t55-full-qa` (**chưa push**, không push trực tiếp `main`), cơ sở `antigravity/t54-daily-staff-reset` (`16b5700`).
+- Phạm vi file (chỉ thêm kiểm thử & bàn giao, không sửa mã ứng dụng): `tests/qa-plan-api.test.ts`, `tests/qa-plan-e2e.spec.ts`, `docs/HANDOFF.md`.
+- Kiểm chứng tổng hợp:
+  - `pnpm lint`: **115 tệp, 0 lỗi**.
+  - `pnpm typecheck`: **0 lỗi**.
+  - `pnpm test:coverage`: **138/138** Vitest đạt trên 16 tệp (129 nền T54 + 9 mới trong `tests/qa-plan-api.test.ts`); độ phủ dòng **94,12%** (`apps/api/src`: 95,1%, `packages/contracts/src`: 100%).
+  - `pnpm build`: đạt (10,21s); `pnpm exec wrangler deploy --env production --dry-run`: đạt (1091,84 KiB / gzip 198,16 KiB).
+  - Playwright E2E (`PLAYWRIGHT_CHROMIUM_EXECUTABLE=chrome.exe`): **74/78** đạt (`65/69` bộ nền T54 + `9/9` `tests/qa-plan-e2e.spec.ts`), **4 lỗi thật** đều là tràn ngang mobile trên bản T54.
+  - Smoke production read-only (`https://cung-tea-manager.cung-tea.workers.dev`): `GET /` 200 (`app-splash`), `/manifest.webmanifest` 200, `/sw.js` 200, `/login-hero.webp` 200, `/api/v1/config` 200 (`mode: production`, Firebase & Push đã cấu hình), `/api/v1/workspace` chưa đăng nhập 401.
+- Tổng kết 50 kịch bản trên Google Sheet (`Kịch bản kiểm thử` — `1KuXOHI_IKefyN5k9SwI_XuYphohI4bbjQ0FohKZ3Veo`): **35 Đạt · 11 Cần kiểm tra lại · 4 Chưa đạt**:
+  - **4 TC `Chưa đạt`**:
+    1. `TC-02`: Thiếu luồng & nút `Từ chối` yêu cầu tự đăng ký `PENDING` (`PATCH /employees/:id` trả HTTP 409 tại `apps/api/src/services.ts:388-394`; `#employees` chỉ có nút `Duyệt`).
+    2. `TC-11`: Ẩn/hiện thu nhập đạt, nhưng tab `#profile` (`apps/web/src/features/profile.tsx:108`) chưa hiển thị `avatarUrl` và chưa có chức năng cho nhân viên tự tải ảnh đại diện (`input[type=file]` = 0).
+    3. `TC-45`: Tương tác Tổng quan/Lịch sử đạt, nhưng màn `#history` trên mobile `390px` bị tràn ngang `scrollWidth = 402 > 390` (+12px, `tests/website.spec.ts:641` fail).
+    4. `TC-50`: Banner offline & khóa 503 đạt, nhưng 4 bài E2E responsive mobile fail do tràn ngang: `#shifts/requests` +12px ở `360px`/`390px` (`tests/ui-overlap-motion.spec.ts:83`), `#history` +12px ở `390px` (`tests/website.spec.ts:641`), `#shifts` +1px ở `375px` (`tests/website.spec.ts:690`) — nguyên nhân gốc từ hoạt ảnh chuyển trang `transform: translateX(12px)` tại `apps/web/src/style.css:326`.
+  - **11 TC `Cần kiểm tra lại`** (tự động/Demo/Worker đạt 100%, chờ UAT trên dịch vụ thật/điện thoại thật): `TC-01`, `TC-03`, `TC-04`, `TC-10`, `TC-21`, `TC-22`, `TC-31`, `TC-44`, `TC-47`, `TC-48`, `TC-49`.
+- Tiếp theo:
+  1. Mở nhánh sửa lỗi riêng cho 4 TC `Chưa đạt` (`TC-02`, `TC-11`, và tràn ngang `TC-45`/`TC-50` ở `style.css:326` + `#shifts` 375px).
+  2. Thực hiện UAT thực tế 11 TC trên production & điện thoại thật tại quán, rồi cập nhật lại cột trạng thái trên Google Sheet.
+
 ## T54 — Tách mẻ nhập kho của chủ quán khỏi báo cáo ca nhân viên & đảm bảo reset hằng ngày trang Nhân viên, 08/12/2026
 
 - Phụ trách: Antigravity; worktree `E:/cungteamanager-t54`, nhánh `antigravity/t54-daily-staff-reset` (đã push lên `origin/antigravity/t54-daily-staff-reset`), gốc `origin/main` `717558c`, commit mã `1cdba58`.
