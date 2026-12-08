@@ -561,7 +561,10 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number], heade
     return headers.map((col) => {
       if (table === 'StockReportDetails' && col === 'quantityStatus') {
         const detail = row as Tables['StockReportDetails'][number]
-        return detail.quantityStatus ?? (detail.status === 'BAD' ? 'ENOUGH' : detail.status)
+        return (
+          detail.quantityStatus ??
+          (detail.status === 'BAD' ? (detail.quantity === 0 ? 'OUT' : 'ENOUGH') : detail.status)
+        )
       }
       const value = Reflect.get(row, col)
       if (
@@ -721,12 +724,14 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet
       if (table === 'StockReportDetails' && column === 'status') continue
       const idx = headers.indexOf(column)
       const value = idx >= 0 ? cells[idx] : undefined
-      if (
-        column === 'allowedIps' ||
-        column === 'weekdays' ||
-        column === 'allowedRoles' ||
-        (table === 'Operations' && column === 'result')
-      ) {
+      if (table === 'Operations' && column === 'result') {
+        row[column] =
+          value === undefined || value === ''
+            ? null
+            : typeof value === 'string'
+              ? (parseCell(value) ?? null)
+              : value
+      } else if (column === 'allowedIps' || column === 'weekdays' || column === 'allowedRoles') {
         row[column] = typeof value === 'string' ? parseCell(value) : value
       } else if (column === 'uid' && value === '""') {
         row[column] = ''

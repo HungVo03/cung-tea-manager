@@ -27,6 +27,7 @@ import {
   normalizeIp,
   overlap,
   shiftBounds,
+  stockStatusFromQuantity,
   tasksFor,
   vietnamDay,
 } from './domain.ts'
@@ -365,6 +366,16 @@ export function mutate(db: Tables, input: Mutation): unknown {
         new Set(restored[key].map((x) => x.id)).size === restored[key].length,
         'Bản sao lưu có mã bản ghi bị trùng.',
       )
+    const ingMap = new Map(restored.Ingredients.map((i) => [i.id, i]))
+    for (const detail of restored.StockReportDetails) {
+      if (!detail.quantityStatus) {
+        const ing = ingMap.get(detail.ingredientId)
+        if (ing) {
+          detail.quantityStatus = classify(detail.quantity, ing.minimum, true) as 'ENOUGH' | 'LOW' | 'OUT'
+          detail.status = stockStatusFromQuantity(detail.good, detail.quantityStatus)
+        }
+      }
+    }
     Object.assign(db, restored)
     audit(me.id, 'Khôi phục bản sao lưu')
     return { restored: true }

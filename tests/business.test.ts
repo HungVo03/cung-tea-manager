@@ -2211,4 +2211,18 @@ describe('T62 — Đăng ký ca, danh sách chờ và điều phối ca', () => 
     expect(regs.filter((r) => r.status === 'CONFIRMED')).toHaveLength(1)
     expect(regs.filter((r) => r.status === 'WAITING')).toHaveLength(1)
   })
+
+  it('POST /restore tự tính lại quantityStatus khi bản backup cũ thiếu trường này', async () => {
+    const { call, db } = fixture()
+    const backup = structuredClone(db())
+    backup.StockReportDetails[0].quantity = 0
+    backup.StockReportDetails[0].good = false
+    backup.StockReportDetails[0].status = 'BAD'
+    delete backup.StockReportDetails[0].quantityStatus
+
+    const res = await call('restore', backup, 'owner')
+    expect(res.status).toBe(200)
+    expect(db().StockReportDetails[0].quantityStatus).toBe('OUT')
+    expect(db().StockReportDetails[0].status).toBe('BAD')
+  })
 })

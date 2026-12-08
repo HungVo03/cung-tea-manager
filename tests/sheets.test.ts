@@ -995,6 +995,16 @@ it('nhận diện v4Sheets và round-trip Settings dọc, StockReportDetails.qua
       request: 'hash-1',
       result: null,
     },
+    {
+      id: 'op-empty',
+      version: 1,
+      createdAt: '2026-12-04T03:00:00.000Z',
+      updatedAt: '2026-12-04T03:00:00.000Z',
+      employeeId: 'owner',
+      action: 'POST shifts',
+      request: 'hash-2',
+      result: null,
+    },
   ]
 
   // Đảo thứ tự cột bảng Shifts để kiểm chứng ánh xạ theo header
@@ -1033,6 +1043,10 @@ it('nhận diện v4Sheets và round-trip Settings dọc, StockReportDetails.qua
     }
   }
 
+  const opRows = tableData.get('Operations')
+  const opResultIdx = v4Sheets.find((s) => s.title === 'Operations')?.headers.indexOf('result') ?? -1
+  if (opRows?.[2] && opResultIdx >= 0) opRows[2][opResultIdx] = ''
+
   const client = new GoogleClient({ SHEETS_ID: 'v4-fake', GOOGLE_CLIENT_EMAIL: 'e', GOOGLE_PRIVATE_KEY: 'k' })
   client.read = async <T>(url: string) => {
     if (!url.includes('batchGet')) {
@@ -1070,6 +1084,7 @@ it('nhận diện v4Sheets và round-trip Settings dọc, StockReportDetails.qua
   expect(loaded.StockReportDetails[0].status).toBe('BAD')
   expect(loaded.StockReportDetails[0].quantityStatus).toBe('OUT')
   expect(loaded.Operations[0].result).toBeNull()
+  expect(loaded.Operations[1].result).toBeNull()
   expect(loaded.Settings[0]).toEqual(db.Settings[0])
 
   const next = structuredClone(loaded)
