@@ -4,7 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { createApi } from './api.ts'
 import { vietnamDay } from './domain.ts'
 import { GoogleClient, SheetsStore, type GoogleConfig } from './infrastructure/google.ts'
-import { drivePhotos } from './infrastructure/drive-photos.ts'
+import { driveBackup, drivePhotos } from './infrastructure/drive-photos.ts'
 import { backupToR2, r2Uploads } from './infrastructure/r2.ts'
 import { coordinated, type Repository } from './repository.ts'
 import { seed } from './seed.ts'
@@ -27,6 +27,7 @@ type Env = Partial<GoogleConfig> & {
   DRIVE_PHOTOS_REFRESH_TOKEN?: string
   DRIVE_PHOTOS_FOLDER_ID?: string
   DRIVE_PHOTOS_WRITE_ENABLED?: string
+  DRIVE_BACKUP_FOLDER_ID?: string
 }
 const jwks = createRemoteJWKSet(
   new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
@@ -44,6 +45,7 @@ const fail = () =>
 export class TeaStore extends DurableObject<Env> {
   private repository?: Repository
   private google?: GoogleClient
+  private driveBackup?: ReturnType<typeof driveBackup>
   private handler?: ReturnType<typeof createApi>
   private pushQueue = Promise.resolve()
   constructor(
@@ -107,6 +109,18 @@ export class TeaStore extends DurableObject<Env> {
               clientSecret: config.DRIVE_PHOTOS_CLIENT_SECRET,
               refreshToken: config.DRIVE_PHOTOS_REFRESH_TOKEN,
               folderId: config.DRIVE_PHOTOS_FOLDER_ID,
+            })
+          : undefined
+      this.driveBackup =
+        config.DRIVE_PHOTOS_CLIENT_ID &&
+        config.DRIVE_PHOTOS_CLIENT_SECRET &&
+        config.DRIVE_PHOTOS_REFRESH_TOKEN &&
+        config.DRIVE_BACKUP_FOLDER_ID
+          ? driveBackup({
+              clientId: config.DRIVE_PHOTOS_CLIENT_ID,
+              clientSecret: config.DRIVE_PHOTOS_CLIENT_SECRET,
+              refreshToken: config.DRIVE_PHOTOS_REFRESH_TOKEN,
+              folderId: config.DRIVE_BACKUP_FOLDER_ID,
             })
           : undefined
       const sheets = new SheetsStore(this.google, {
@@ -250,21 +264,34 @@ export class TeaStore extends DurableObject<Env> {
     const url = new URL(request.url)
     if (url.pathname === '/_cron' && request.method === 'POST') {
       if (!this.repository) return fail()
+      const repository = this.repository
       const now = new Date()
-      await this.repository.run(true, (db) => runJobs(db, now))
+      await repository.run(true, (db) => runJobs(db, now))
       this.queuePush()
-      if (
-        this.config.MODE === 'production' &&
-        (this.config.STORAGE || (this.google && this.config.DRIVE_FOLDER_ID))
-      ) {
+      if (this.config.MODE === 'production') {
         const slot = vietnamDay(now)
-        const marker = this.config.STORAGE ? 'backup-r2-day' : 'backup-day'
-        const previous = await this.state.storage.get<string>(marker)
-        if (previous !== slot) {
-          const db = await this.repository.run(false, (db) => structuredClone(db))
-          if (this.config.STORAGE) await backupToR2(this.config.STORAGE, db, slot)
-          else if (this.google) await this.google.backup(db, slot)
-          await this.state.storage.put(marker, slot)
+        let snapshot: Tables | undefined
+        const loadSnapshot = async () =>
+          (snapshot ??= await repository.run(false, (db) => structuredClone(db)))
+        if (this.config.STORAGE) {
+          const previous = await this.state.storage.get<string>('backup-r2-day')
+          if (previous !== slot) {
+            await backupToR2(this.config.STORAGE, await loadSnapshot(), slot)
+            await this.state.storage.put('backup-r2-day', slot)
+          }
+        }
+        if (this.driveBackup) {
+          const previous = await this.state.storage.get<string>('backup-drive-day')
+          if (previous !== slot) {
+            await this.driveBackup.save(await loadSnapshot(), slot)
+            await this.state.storage.put('backup-drive-day', slot)
+          }
+        } else if (!this.config.STORAGE && this.google && this.config.DRIVE_FOLDER_ID) {
+          const previous = await this.state.storage.get<string>('backup-day')
+          if (previous !== slot) {
+            await this.google.backup(await loadSnapshot(), slot)
+            await this.state.storage.put('backup-day', slot)
+          }
         }
       }
       return new Response(null, { status: 204 })

@@ -1,5 +1,17 @@
 # Bàn giao Cưng Tea Manager
 
+## T63 — Đồng bộ sao lưu hằng ngày lên Google Drive `Cungtea DB/backup`, 08/12/2026
+
+- Phụ trách: Antigravity; trạng thái: **Đã triển khai production và push nhánh lên GitHub**.
+- Nhánh & Git: Worktree `E:/cungteamanager-t63`, nhánh `antigravity/t63-drive-backup-folder` từ `antigravity/t62-shift-dispatch-fix` (`584f3c4`).
+- Production: Worker `cung-tea-manager` tại `https://cung-tea-manager.cung-tea.workers.dev`, phiên bản **`333f92a6-23b2-4989-8d3f-43b9fe45c58f`** (triển khai với `--keep-vars`, secret `DRIVE_BACKUP_FOLDER_ID` trỏ vào `Cungtea DB/backup` `1XHQy1qKZEyxE6iUDQCSSSmjdyMVeXGXj`).
+- Thay đổi:
+  - `apps/api/src/infrastructure/drive-photos.ts`: Tách helper `driveToken` và bổ sung `driveBackup` dùng chung OAuth2 (`DRIVE_PHOTOS_CLIENT_ID`, `DRIVE_PHOTOS_CLIENT_SECRET`, `DRIVE_PHOTOS_REFRESH_TOKEN`) để ghi bản sao lưu hằng ngày `cung-tea-YYYY-MM-DD.json` (loại `Devices`, tránh ghi trùng) vào `DRIVE_BACKUP_FOLDER_ID`.
+  - `apps/api/src/worker.ts`: Chạy `driveBackup` hằng ngày (`backup-drive-day`) song song với R2 (`backup-r2-day`) trong `/_cron`. Thư mục ảnh checklist (`DRIVE_PHOTOS_FOLDER_ID`) giữ nguyên ID sau khi chuyển vào `Cungtea Manager`.
+  - `tests/drive-photos.test.ts`: Bổ sung 3 unit test cho `driveBackup`.
+- Kiểm chứng: `pnpm lint` (117 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm test` (**156/156** Vitest trên 17 tệp), `pnpm build` (đạt), `git diff --check` (sạch). Smoke test production: `GET /` 200, `GET /api/v1/config` 200, `GET /api/v1/openapi.json` 200, `GET /api/v1/workspace` chưa đăng nhập 401.
+- Lưu ý: Cron `*/15 * * * *` sẽ tự động ghi `cung-tea-2026-12-08.json` vào `Cungtea DB/backup` ở lượt chạy kế tiếp (trễ nhất 15 phút); có thể kiểm tra trực tiếp thư mục `backup` trên Drive sau 15 phút.
+
 ## T62 — Sửa lỗi hiển thị Lịch làm cá nhân, đồng bộ danh sách chờ ca & Dọn dữ liệu kiểm thử DB, 08/12/2026
 
 - Phụ trách: Antigravity (`superpowers:systematic-debugging` + `test-driven-development` + `verification-before-completion`); trạng thái: **Đã triển khai production và push nhánh lên GitHub**.

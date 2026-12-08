@@ -1,9 +1,10 @@
-type DrivePhotosConfig = { clientId: string; clientSecret: string; refreshToken: string; folderId: string }
+import type { Tables } from '../../../../packages/contracts/src/index.ts'
 
-/** Private Drive image storage, authenticated as the folder owner. */
-export function drivePhotos(config: DrivePhotosConfig) {
+type DriveOAuthConfig = { clientId: string; clientSecret: string; refreshToken: string; folderId: string }
+
+function driveToken(config: Pick<DriveOAuthConfig, 'clientId' | 'clientSecret' | 'refreshToken'>) {
   let bearer: { value: string; expires: number } | undefined
-  async function token() {
+  return async () => {
     const now = Date.now()
     if (bearer && bearer.expires > now + 120_000) return bearer.value
     const response = await fetch('https://oauth2.googleapis.com/token', {
@@ -23,6 +24,11 @@ export function drivePhotos(config: DrivePhotosConfig) {
     bearer = { value: data.access_token, expires: now + data.expires_in * 1000 }
     return bearer.value
   }
+}
+
+/** Private Drive image storage, authenticated as the folder owner. */
+export function drivePhotos(config: DriveOAuthConfig) {
+  const token = driveToken(config)
   return {
     async save(filename: string, contentType: string, bytes: Uint8Array) {
       const boundary = `cungtea-${crypto.randomUUID()}`
@@ -73,6 +79,40 @@ export function drivePhotos(config: DrivePhotosConfig) {
         bytes: new Uint8Array(await response.arrayBuffer()),
         contentType: response.headers.get('Content-Type') ?? 'application/octet-stream',
       }
+    },
+  }
+}
+
+/** Daily JSON backup writer to the owner's Google Drive backup folder. */
+export function driveBackup(config: DriveOAuthConfig) {
+  const token = driveToken(config)
+  return {
+    async save(db: Tables, day: string) {
+      const name = `cung-tea-${day}.json`
+      const accessToken = await token()
+      const query = new URLSearchParams({
+        q: `trashed = false and name = '${name}' and '${config.folderId}' in parents`,
+        fields: 'files(id)',
+      })
+      const existingResponse = await fetch(`https://www.googleapis.com/drive/v3/files?${query}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(8000),
+      })
+      if (!existingResponse.ok) throw new Error('Không thể kiểm tra bản sao lưu trên Google Drive.')
+      const existing = (await existingResponse.json()) as { files?: { id: string }[] }
+      if (existing.files?.length) return
+      const boundary = `cungtea-${crypto.randomUUID()}`
+      const content = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [config.folderId] })}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ ...db, Devices: [] })}\r\n--${boundary}--`
+      const response = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: content,
+        signal: AbortSignal.timeout(12000),
+      })
+      if (!response.ok) throw new Error('Không thể tạo bản sao lưu trên Google Drive.')
     },
   }
 }

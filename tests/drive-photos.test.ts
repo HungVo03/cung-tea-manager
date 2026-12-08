@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { drivePhotos } from '../apps/api/src/infrastructure/drive-photos'
+import { driveBackup, drivePhotos } from '../apps/api/src/infrastructure/drive-photos'
+import { seed } from '../apps/api/src/seed'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -62,5 +63,75 @@ describe('Google Drive photo storage', () => {
       folderId: 'folder',
     })
     await expect(photos.save('a.png', 'image/png', new Uint8Array([1]))).rejects.toThrow()
+  })
+})
+
+describe('Google Drive daily DB backup', () => {
+  it('uploads dated JSON backup without device tokens when missing', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ access_token: 'access', expires_in: 3600 }))
+      .mockResolvedValueOnce(Response.json({ files: [] }))
+      .mockResolvedValueOnce(Response.json({ id: 'backup123' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const db = seed()
+    db.Devices.push({
+      id: 'd1',
+      employeeId: db.Employees[0].id,
+      label: 'Chrome',
+      token: 'secret-push-token',
+      active: true,
+      version: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      updatedAt: '2026-12-08T00:00:00.000Z',
+    })
+    const backup = driveBackup({
+      clientId: 'id',
+      clientSecret: 'secret',
+      refreshToken: 'refresh',
+      folderId: 'backup-folder',
+    })
+    await backup.save(db, '2026-12-08')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    const init = fetchMock.mock.calls[2][1] as RequestInit
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer access')
+    expect(String(init.body)).toContain('"name":"cung-tea-2026-12-08.json"')
+    expect(String(init.body)).toContain('"parents":["backup-folder"]')
+    expect(String(init.body)).toContain('"Devices":[]')
+    expect(String(init.body)).not.toContain('secret-push-token')
+  })
+
+  it('skips upload when dated backup already exists in Drive folder', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ access_token: 'access', expires_in: 3600 }))
+      .mockResolvedValueOnce(Response.json({ files: [{ id: 'existing-id' }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const backup = driveBackup({
+      clientId: 'id',
+      clientSecret: 'secret',
+      refreshToken: 'refresh',
+      folderId: 'backup-folder',
+    })
+    await backup.save(seed(), '2026-12-08')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('throws when Drive rejects backup upload', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ access_token: 'access', expires_in: 3600 }))
+        .mockResolvedValueOnce(Response.json({ files: [] }))
+        .mockResolvedValueOnce(new Response('', { status: 403 })),
+    )
+    const backup = driveBackup({
+      clientId: 'id',
+      clientSecret: 'secret',
+      refreshToken: 'refresh',
+      folderId: 'backup-folder',
+    })
+    await expect(backup.save(seed(), '2026-12-08')).rejects.toThrow()
   })
 })
