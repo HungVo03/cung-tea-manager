@@ -2,8 +2,9 @@
 
 ## T62 — Sửa lỗi hiển thị Lịch làm cá nhân, đồng bộ danh sách chờ ca & Dọn dữ liệu kiểm thử DB, 08/12/2026
 
-- Phụ trách: Antigravity (`superpowers:systematic-debugging` + `test-driven-development` + `verification-before-completion`); trạng thái: **Hoàn tất mã, kiểm thử cục bộ & dọn dữ liệu kiểm thử DB vận hành (nhánh chưa push, chưa deploy production)**.
-- Nhánh & Git: Worktree `E:/cungteamanager-t62`, nhánh `antigravity/t62-shift-dispatch-fix` từ `origin/codex/t60-integrate-release` (`6d33089`). Không sửa checkout chính `E:/cungteamanager` hay `E:/cungteamanager-t61`.
+- Phụ trách: Antigravity (`superpowers:systematic-debugging` + `test-driven-development` + `verification-before-completion`); trạng thái: **Đã triển khai production và push nhánh lên GitHub**.
+- Nhánh & Git: Worktree `E:/cungteamanager-t62`, nhánh `antigravity/t62-shift-dispatch-fix` từ `origin/codex/t60-integrate-release` (`6d33089`), đã push lên `origin/antigravity/t62-shift-dispatch-fix`. Không sửa checkout chính `E:/cungteamanager` hay `E:/cungteamanager-t61`.
+- Production: Worker `cung-tea-manager` tại `https://cung-tea-manager.cung-tea.workers.dev`, phiên bản **`5c8f72aa-8d7b-4a2e-855c-27f79d9125d3`** (triển khai bằng `--keep-vars`, bundle `index-BVQShleJ.js` / `operations-DPrKwlxG.js`, cron `*/15 * * * *`). Smoke test: `GET /` HTTP 200 (chứa `index-BVQShleJ.js`), `GET /api/v1/config` HTTP 200 (`mode: production`, có push), `GET /api/v1/openapi.json` HTTP 200, `GET /api/v1/workspace` chưa đăng nhập HTTP 401.
 - Nguyên nhân gốc & thay đổi:
   - **UI `Lịch làm cá nhân` (`apps/web/src/features/admin-mobile-ui.tsx`)**: Trước đây dùng `.filter(...).slice(-5).reverse()` theo thứ tự ghi thô, nên khi xóa ca hôm nay → tạo lại → điều phối nhân viên vào ca mới (bản ghi mới append cuối bảng), ca ngày mai bị đẩy ra khỏi 5 dòng cuối và biến mất khỏi hộp thoại `Chi tiết nhân viên`. Đã sửa để hiển thị **đầy đủ tất cả ca sắp tới** (`shift.date >= data.today`, sắp tăng dần theo `startsAt`) + tối đa 5 ca đã qua gần nhất (`< data.today`) và hiển thị badge `WAITING` khi đang chờ.
   - **Backend ca & danh sách chờ (`apps/api/src/services.ts`)**:
