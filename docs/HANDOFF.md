@@ -2,13 +2,14 @@
 
 ## T54 — Tách mẻ nhập kho của chủ quán khỏi báo cáo ca nhân viên & đảm bảo reset hằng ngày trang Nhân viên, 08/12/2026
 
-- Phụ trách: Antigravity; worktree `E:/cungteamanager-t54`, nhánh `antigravity/t54-daily-staff-reset` (chưa push), gốc `origin/main` `717558c`.
+- Phụ trách: Antigravity; worktree `E:/cungteamanager-t54`, nhánh `antigravity/t54-daily-staff-reset` (đã push lên `origin/antigravity/t54-daily-staff-reset`), gốc `origin/main` `717558c`, commit mã `1cdba58`.
+- Production: đã triển khai Cloudflare Workers `cung-tea-manager` tại `https://cung-tea-manager.cung-tea.workers.dev` bằng `--keep-vars`, phiên bản **`9970745a-6de1-462f-a4e6-d88f8541d3d8`** (bundle `index-DZYn6Z-n.js`). Smoke test: `/` HTTP 200 có bundle mới, `/api/v1/config` HTTP 200 (`mode: production`, push đã cấu hình), `/api/v1/workspace` chưa đăng nhập trả HTTP 401.
 - Phạm vi file: `packages/contracts/src/index.ts`, `apps/api/src/services.ts`, `apps/api/src/views.ts`, `apps/web/src/features/dashboard.tsx`, `apps/web/src/features/operations.tsx`, `tests/business.test.ts`, `tests/ui-brand-sound-batch.spec.ts`, `docs/HANDOFF.md`.
 - Tóm tắt thay đổi:
   - **Tách `POST /api/v1/stock-batches` khỏi `shiftId` của ca nhân viên**: thêm helper `stockBatchShiftId` / `isStockBatchShiftId` (`batch:YYYY-MM-DD`, không đổi schema 15 tab Google Sheets). Khi chủ quán chuẩn bị nguyên liệu mới và cập nhật số lượng qua `Nhập mẻ mới`, hệ thống lưu riêng vào `batch:YYYY-MM-DD`, giữ nguyên báo cáo gốc của nhân viên, cập nhật cảnh báo kho mới nhất trên Dashboard (`views.ts`, `dashboard.tsx`) và `Công việc → Nguyên liệu` (`StockReports` hiển thị nhãn `Nhập mẻ mới (Chủ quán)`), đồng thời **không bao giờ khóa hoặc chặn ca làm của nhân viên** gửi báo cáo nguyên liệu hằng ngày.
   - **Đảm bảo reset hằng ngày trên trang Nhân viên (`#today`)**: ưu tiên chọn ca của `data.today` trước các ca tồn đọng chưa chấm công ra từ hôm trước (vẫn giữ ca cũ trong dropdown kèm ngày nếu cần tan ca), và tự reset `choice`/bộ lọc/bản nháp khi đổi ngày `data.today` hoặc đổi `shift.id`, đảm bảo sang ngày hôm sau mọi mục checklist và nguyên liệu đều trở về trạng thái chưa kiểm để nhân viên kiểm tra lại từ đầu.
 - Kiểm chứng: `pnpm lint` (113 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm test` (**129/129** Vitest trên 15 tệp), `pnpm build` (đạt), Playwright E2E (**12/12** đạt trên `tests/ui-brand-sound-batch.spec.ts`, `tests/staff-v3.spec.ts`, `tests/today-mobile.spec.ts`).
-- Lưu ý / Tiếp theo: Nhánh cục bộ chưa push và chưa deploy production; chưa cập nhật bảng tiến độ Google Sheets. Nếu duyệt có thể push nhánh, mở PR vào `main` và deploy Cloudflare Workers production (`--keep-vars`).
+- Lưu ý / Tiếp theo: Chưa đăng nhập production trên điện thoại thật sau triển khai; chưa cập nhật bảng tiến độ Google Sheets. Mở PR từ `antigravity/t54-daily-staff-reset` vào `main` để đồng bộ nhánh chính.
 
 ## T53 — Hiệu ứng mở ứng dụng, chuyển trang, thông báo và tab, 08/12/2026
 
