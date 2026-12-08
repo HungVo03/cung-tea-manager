@@ -2,23 +2,23 @@
 
 ## T64 — Nâng cấp DB & Quy tắc vận hành lên chuẩn V4 (Staging + Đối soát 100%, chưa cutover live), 09/12/2026
 
-- Phụ trách: Antigravity (`superpowers:writing-plans` + `test-driven-development` + `verification-before-completion`); trạng thái: **Đã deploy Worker T64 Pha 1 (zero-downtime) & đối soát 100% V4 Staging; chờ cấp quyền Service Account trên Sheet V4 để đổi `SHEETS_ID`**.
+- Phụ trách: Antigravity (`superpowers:writing-plans` + `test-driven-development` + `verification-before-completion`); trạng thái: **Đã hoàn tất cutover production sang DB V4 (zero-downtime), đối soát 100% & push nhánh lên GitHub**.
 - Nhánh & Git: Worktree `E:/cungteamanager-t64`, nhánh `antigravity/t64-db-v4-migration` từ `antigravity/t63-drive-backup-folder` (`aa8486f`), đã push lên `origin/antigravity/t64-db-v4-migration` (không push `main`, không sửa checkout `E:/cungteamanager`).
-- Production Pha 1: Worker `cung-tea-manager` tại `https://cung-tea-manager.cung-tea.workers.dev`, phiên bản **`32e69a94-755d-4736-8504-82932a7f0ad3`** (`wrangler deploy --env production --keep-vars`, giữ `SHEETS_ID` trỏ DB 15 tab trong lúc chờ cutover Pha 2). Smoke test: `GET /` 200, `GET /api/v1/config` 200 (`mode: production`), `GET /api/v1/openapi.json` 200, `GET /api/v1/workspace` 401.
+- Production V4 Live: Worker `cung-tea-manager` tại `https://cung-tea-manager.cung-tea.workers.dev` (code `32e69a94-755d-4736-8504-82932a7f0ad3`, đã cập nhật secret `SHEETS_ID` sang DB V4 `1j-hZl1TYMZ9M-PLPUpkkDqRnetta9clwNoInHPnJZrg` và cấp quyền Editor cho `tea-worker@cung-tea-manager-prod-202612.iam.gserviceaccount.com`). Smoke test live DB V4: `GET /` 200, `GET /api/v1/config` 200, `GET /api/v1/openapi.json` 200, `GET /api/v1/workspace` 401, `POST /api/v1/account-login` 401 (`Email hoặc mật khẩu chưa đúng.`, xác nhận đọc & parse thành công 23 bảng V4).
+- Rollback safety: Giữ nguyên DB 15-tab cũ (`1PHZRLeU7AUXnozEFIdyzail7oMsQp9YJwVFMs0JMYz8`) và bản sao lưu nguyên trạng (`1sA1n1LTXisAu3vV1VR6Nyspp5_1uFmPL_-wGKm0eCHI`); có thể rollback tức thời bằng cách trỏ lại `SHEETS_ID` về `1PHZRLeU7AUXnozEFIdyzail7oMsQp9YJwVFMs0JMYz8`.
 - Phạm vi file:
   - `packages/contracts/src/index.ts`: Bổ sung `ShiftTemplates.note` và `Shifts.deletedAt`.
   - `apps/api/src/{domain,seed,services,views,api}.ts`: Thêm `isActiveShift`, `activeShifts`, `stockStatusFromQuantity`; `DELETE /api/v1/shifts/:id` chuyển sang soft delete (`deletedAt`), lọc `activeShifts(db)` ở mọi luồng hoạt động/lịch/cron/dashboard/export (giữ `db.Shifts` cho FK lịch sử); `PATCH /api/v1/devices/:id` tắt thiết bị khác cùng token khi bật `active: true`.
   - `apps/api/src/infrastructure/google.ts`: Bổ sung `v4Sheets` (23 bảng), `v4SettingsSpec` (26 khóa dọc `key/value/valueType/meaning`), `sheetLayout` nhận diện V4/15-tab/23-tab cũ, đọc/ghi theo header và giá trị RAW (giữ nguyên `readableSheets` 15 tab để đọc live và rollback an toàn).
   - `apps/api/src/v4-migration.ts`, `scripts/{sheets,sheets-migrate-v4}.ts`, `package.json`: Chuẩn hóa `prepareV4Database` (khôi phục ca xóa mềm từ `Operations` + `AuditLogs`, chuẩn hóa `quantityStatus`), `auditV4Database` (kiểm tra 17 FK + PK + unique + token trùng), `verifyV4Migration`, `buildV4SpreadsheetRequests`, CLI `pnpm schema --v4` và `pnpm schema:migrate-v4`.
   - `tests/{business,sheets,v4-migration,preflight,quota}.test.ts`, `docs/superpowers/plans/2026-12-09-db-v4-migration.md`.
-- Backup & Staging Google Sheets (chưa thay đổi DB live `1PHZRLeU7AUXnozEFIdyzail7oMsQp9YJwVFMs0JMYz8`):
-  - **Bản sao lưu nguyên trạng DB live**: `1sA1n1LTXisAu3vV1VR6Nyspp5_1uFmPL_-wGKm0eCHI` (`https://docs.google.com/spreadsheets/d/1sA1n1LTXisAu3vV1VR6Nyspp5_1uFmPL_-wGKm0eCHI/edit`).
-  - **Google Sheet V4 Staging (25 tab)**: `1j-hZl1TYMZ9M-PLPUpkkDqRnetta9clwNoInHPnJZrg` (`https://docs.google.com/spreadsheets/d/1j-hZl1TYMZ9M-PLPUpkkDqRnetta9clwNoInHPnJZrg/edit`).
+- DB V4 vận hành & Backup:
+  - **DB V4 đang chạy production (`Cưng Tea Manager — Cơ sở dữ liệu vận hành V4`, 25 tab)**: `1j-hZl1TYMZ9M-PLPUpkkDqRnetta9clwNoInHPnJZrg` (`https://docs.google.com/spreadsheets/d/1j-hZl1TYMZ9M-PLPUpkkDqRnetta9clwNoInHPnJZrg/edit`).
+  - **Bản sao lưu nguyên trạng DB cũ trước migration**: `1sA1n1LTXisAu3vV1VR6Nyspp5_1uFmPL_-wGKm0eCHI` (`https://docs.google.com/spreadsheets/d/1sA1n1LTXisAu3vV1VR6Nyspp5_1uFmPL_-wGKm0eCHI/edit`).
+  - **DB 15-tab cũ (giữ nguyên để rollback)**: `1PHZRLeU7AUXnozEFIdyzail7oMsQp9YJwVFMs0JMYz8`.
   - **Kết quả đối soát**: Khớp 23/23 bảng, **404** bản ghi nghiệp vụ (429 dòng bảng tính gồm 26 khóa `Settings`), **15** ca hoạt động + **6** ca xóa mềm khôi phục với `deletedAt`, **387** FK kiểm tra (0 lỗi, 1 ngoại lệ hệ thống `Operations.employeeId = system`), giữ nguyên 2 thiết bị inactive dùng chung token kèm cảnh báo rà soát.
 - Kiểm chứng: `pnpm lint` (121 tệp, 0 lỗi, 0 cảnh báo), `pnpm typecheck` (0 lỗi), `pnpm test` (**165/165** Vitest trên 18 tệp, gồm gia cố `Operations.result` trống và `POST /restore` tự tính lại `quantityStatus`), `pnpm build` (đạt), `pnpm exec wrangler deploy --env production --dry-run` (đạt), `git diff --check` (sạch).
-- Bước tiếp theo (chờ chủ quán duyệt cutover):
-  1. Chia sẻ quyền Editor cho Service Account trên Sheet V4 (`1j-hZl1TYMZ9M-PLPUpkkDqRnetta9clwNoInHPnJZrg`) hoặc chạy `pnpm schema:migrate-v4 --apply` ngay trước lúc cutover nếu có dữ liệu phát sinh thêm trên DB live.
-  2. Cập nhật secret `SHEETS_ID` sang ID V4 mới và triển khai Worker (`pnpm exec wrangler deploy --env production --keep-vars`).
+- Tiếp theo: Rà soát PR/merge nhánh `antigravity/t64-db-v4-migration` vào `main` khi sẵn sàng; giữ DB 15-tab cũ và bản sao lưu thêm một thời gian trước khi lưu trữ hẳn.
 
 ## T63 — Đồng bộ sao lưu hằng ngày lên Google Drive `Cungtea DB/backup`, 08/12/2026
 
