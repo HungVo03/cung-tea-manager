@@ -59,6 +59,8 @@ it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
       'stockReminderMinutes',
       'checklistReminderMinutes',
       'checkInEarlyMinutes',
+      'openTime',
+      'closeTime',
     ],
   }
   const data = empty()
@@ -954,4 +956,14 @@ it('hỗ trợ endColumn > 26 cột và nâng cấp từ schema 85374ab cùng ro
     clear: async () => {},
   })
   expect((await store.load()).ShiftTemplates[0]).toMatchObject(tpl)
+})
+
+it('nâng cấp schema từ bản T54 lên T58 cho Settings và ShiftRegistrations', () => {
+  const settingsSheet = readableSheets.find((x) => x.title === 'Settings')
+  const regSheet = readableSheets.find((x) => x.title === 'ShiftRegistrations')
+  if (!settingsSheet || !regSheet) throw new Error('Missing sheets')
+  const oldSettings = settingsSheet.headers.filter((h) => h !== 'openTime' && h !== 'closeTime')
+  const oldReg = regSheet.headers.filter((h) => h !== 'cancelReason')
+  expect(upgradeHeaders(settingsSheet, oldSettings)).toEqual(settingsSheet.headers)
+  expect(upgradeHeaders(regSheet, oldReg)).toEqual(regSheet.headers)
 })

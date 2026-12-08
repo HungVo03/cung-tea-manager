@@ -6,9 +6,9 @@ import { BrandSoundPreviewCard } from '../components/brand-sound-card'
 import { SwitchControl } from '../components/lucian'
 import { ConfirmDialog } from '../components/staff-ui'
 import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, values } from '../components/ui'
-import { api, firebaseAuth, initials, isStaff, roleLabels } from '../lib/client'
+import { api, firebaseAuth, initials, isStaff, roleLabels, uploadImage } from '../lib/client'
 import type { PushConfig } from '../lib/push'
-import type { PageProps } from './operations'
+import type { PageProps, Save } from './operations'
 
 export function usePushDevice(
   token: string,
@@ -70,12 +70,14 @@ export function usePushDevice(
 
 export function Profile({
   data,
+  save,
   token,
   identity,
   flash,
   onLogout,
 }: {
   data: Workspace
+  save: Save
   token: string
   identity?: { apiKey: string; push?: PushConfig }
   flash: PageProps['flash']
@@ -84,6 +86,7 @@ export function Profile({
   const staff = isStaff(data)
   const [logoutChoice, setLogoutChoice] = useState<'current' | 'all'>()
   const [logoutBusy, setLogoutBusy] = useState(false)
+  const [avatarBusy, setAvatarBusy] = useState(false)
   const [password, setPassword] = useState(false)
   const push = identity?.push
   const { devices, currentDevice, pushBusy, pushHelp, togglePush } = usePushDevice(token, push, flash, true)
@@ -105,7 +108,13 @@ export function Profile({
       <Panel className={staff ? 'staff-reference-header' : undefined}>
         {staff && <h1>Cá nhân</h1>}
         <div className="profile-head">
-          <span className="avatar">{initials(data.me.name)}</span>
+          <span className="avatar">
+            {employee?.avatarUrl ? (
+              <img src={employee.avatarUrl} alt={data.me.name} decoding="async" />
+            ) : (
+              initials(data.me.name)
+            )}
+          </span>
           <div>
             <h2>{data.me.name}</h2>
             <span>
@@ -114,6 +123,25 @@ export function Profile({
                 data.me.role}
             </span>
           </div>
+          <label className="btn btn-secondary">
+            {avatarBusy ? 'Đang tải ảnh…' : 'Đổi ảnh đại diện'}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              hidden
+              disabled={avatarBusy}
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.currentTarget.value = ''
+                if (!file) return
+                setAvatarBusy(true)
+                void uploadImage(file, token)
+                  .then((url) => save('me', { avatarUrl: url }, 'PATCH'))
+                  .catch((err) => flash((err as Error).message, true))
+                  .finally(() => setAvatarBusy(false))
+              }}
+            />
+          </label>
         </div>
         <dl className="definition">
           <dt>Email tài khoản</dt>

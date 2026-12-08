@@ -86,6 +86,16 @@ let unauthorizedHandler: (() => Promise<string | null>) | null = null
 export function setUnauthorizedHandler(handler: (() => Promise<string | null>) | null) {
   unauthorizedHandler = handler
 }
+let sessionExpiredHandler: ((message?: string) => void) | null = null
+export function setSessionExpiredHandler(handler: ((message?: string) => void) | null) {
+  sessionExpiredHandler = handler
+}
+async function readUnauthorizedError(response: Response) {
+  return (await response
+    .clone()
+    .json()
+    .catch(() => null)) as { error?: { code?: string; message?: string } } | null
+}
 export async function api<T>(
   path: string,
   token?: string,
@@ -108,9 +118,26 @@ export async function api<T>(
   }
   let response = await send(token)
   const refreshHandler = refresh ?? unauthorizedHandler
-  if (response.status === 401 && refreshHandler) {
-    const next = await refreshHandler()
-    if (next) response = await send(next)
+  if (response.status === 401) {
+    const errPayload = await readUnauthorizedError(response)
+    if (errPayload?.error?.code === 'SESSION_REVOKED') {
+      sessionExpiredHandler?.(errPayload.error.message)
+      throw new ApiError(
+        401,
+        'SESSION_REVOKED',
+        errPayload.error.message ?? 'Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại.',
+      )
+    }
+    if (refreshHandler) {
+      const next = await refreshHandler()
+      if (next) {
+        response = await send(next)
+        if (response.status === 401) {
+          const retryErr = await readUnauthorizedError(response)
+          sessionExpiredHandler?.(retryErr?.error?.message)
+        }
+      }
+    }
   }
   const text = await response.text()
   let result: ApiResult<T> | undefined
@@ -127,9 +154,26 @@ export async function download(path: string, token: string, refresh?: () => Prom
     fetch(`/api/v1/exports/${path}`, { headers: { Authorization: `Bearer ${authToken}` } })
   let response = await send(token)
   const refreshHandler = refresh ?? unauthorizedHandler
-  if (response.status === 401 && refreshHandler) {
-    const next = await refreshHandler()
-    if (next) response = await send(next)
+  if (response.status === 401) {
+    const errPayload = await readUnauthorizedError(response)
+    if (errPayload?.error?.code === 'SESSION_REVOKED') {
+      sessionExpiredHandler?.(errPayload.error.message)
+      throw new ApiError(
+        401,
+        'SESSION_REVOKED',
+        errPayload.error.message ?? 'Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại.',
+      )
+    }
+    if (refreshHandler) {
+      const next = await refreshHandler()
+      if (next) {
+        response = await send(next)
+        if (response.status === 401) {
+          const retryErr = await readUnauthorizedError(response)
+          sessionExpiredHandler?.(retryErr?.error?.message)
+        }
+      }
+    }
   }
   if (!response.ok) {
     const result = (await response.json().catch(() => ({}))) as Partial<{ error: { message: string } }>

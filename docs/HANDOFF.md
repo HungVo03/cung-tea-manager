@@ -1,5 +1,32 @@
 # Bàn giao Cưng Tea Manager
 
+## T58 — Sửa toàn bộ 10 lỗi theo báo cáo tab Kịch bản kiểm thử, 08/12/2026
+
+- Phụ trách: Antigravity; worktree `E:/cungteamanager-t58`, nhánh `antigravity/t58-qa-fixes` (**cục bộ, chưa push, chưa deploy production**), cơ sở `antigravity/t55-full-qa` (`665c0e0`, trên nền production T54 `16b5700`). Không sửa checkout chính `E:/cungteamanager`.
+- Phạm vi file:
+  - `packages/contracts/src/index.ts`, `apps/api/src/{api,openapi,seed,services}.ts`, `apps/api/src/infrastructure/google.ts`.
+  - `apps/web/src/{main.tsx,style.css}`, `apps/web/src/lib/client.ts`, `apps/web/src/components/{lucian.tsx,lucian-408.css}`, `apps/web/src/features/{admin,operations,profile}.tsx`.
+  - `tests/{client.test.ts,qa-plan-api.test.ts,qa-plan-e2e.spec.ts,sheets.test.ts,website.spec.ts}`, `docs/HANDOFF.md`.
+- Các lỗi đã sửa theo báo cáo tab `Kịch bản kiểm thử`:
+  1. `TC-02`: Cho phép `PATCH /api/v1/employees/:id` từ chối hồ sơ `PENDING` sang `LOCKED`/`LEFT` (cần quyền `employees.lock`, giữ role `EMPLOYEE`), revokes session nếu bị từ chối và bổ sung nút `Từ chối` cạnh nút `Duyệt` tại `#employees`.
+  2. `TC-09`: Cho phép xóa trống `notes` của nhân viên (gửi chuỗi rỗng `""` để xóa sạch `notes` trên store và Google Sheets).
+  3. `TC-10`: Backend trả mã lỗi `SESSION_REVOKED` (HTTP 401) khi `authTime < sessionRevokedAt`; frontend `client.ts` + `main.tsx` không gọi refresh vòng lặp mà logout ngay và đưa về màn `Đăng nhập` (kèm tự reload 1 lần khi gặp `vite:preloadError` sau deploy).
+  4. `TC-11`: Bổ sung `PATCH /api/v1/me` cho nhân viên tự cập nhật `avatarUrl`, thêm nút `Đổi ảnh đại diện` & hiển thị `avatarUrl` trên `#profile`, `#employees`, sidebar và `AccountMenu`.
+  5. `TC-12`: Trả rõ thông báo Zod custom (`Giờ bắt đầu và giờ kết thúc phải khác nhau.`) ở `api.ts` và bổ sung cảnh báo trùng giờ / ghi chú ca qua đêm ngay trong form Mẫu ca & Ca làm.
+  6. `TC-19`: Bổ sung `ShiftRegistrations.cancelReason` (cộng `reason` ở `POST /api/v1/shift-registrations`), hộp thoại bắt buộc nhập lý do khi hủy ca sát giờ (`≤ lateCancelHours`), kèm hiển thị lý do trên thông báo và màn `Yêu cầu` của Admin.
+  7. `TC-32`: Hiển thị đúng ghi chú phản hồi `Yêu cầu làm lại: <note>` trên màn `#today` và trong hộp thoại nộp ảnh minh chứng; tự xóa ghi chú làm lại cũ khi nhân viên gửi lại kết quả mới.
+  8. `TC-47`: Bổ sung `openTime` & `closeTime` vào `Settings` (`settingsInput`, `seed.ts`, `services.ts` kiểm tra khác nhau) và giao diện `Cấu hình` (`#more/settings`), đồng thời cho phép xóa trống `contactPhone`.
+  9. `TC-45` & `TC-50`: Khắc phục triệt để 4 lỗi tràn ngang mobile (`#shifts/requests` 360px/390px, `#history` 390px, `#shifts` 375px) bằng `overflow-x: clip` trên `html`, `.shell`, `.main-area`, `.main` (giữ nguyên `sticky` và hoạt ảnh chuyển trang).
+- Kiểm chứng sau chỉnh sửa cuối:
+  - `pnpm lint`: **115 tệp, 0 lỗi**.
+  - `pnpm typecheck`: **0 lỗi**.
+  - `pnpm test` / `pnpm test:coverage`: **147/147** Vitest đạt trên 16 tệp (coverage dòng `apps/api/src` + `packages/contracts/src` đạt **94,18%**).
+  - `pnpm build` (đạt), `pnpm exec wrangler deploy --env production --dry-run` (đạt, 1091,64 KiB / gzip 198,55 KiB), `git diff --check` (sạch).
+  - Playwright E2E (`PLAYWRIGHT_CHROMIUM_EXECUTABLE=chrome.exe`): xác nhận **83/83** bài đạt (82/83 lượt chạy gộp + `website.spec.ts:123` sau cập nhật TC-19 + `website.spec.ts:18` chạy lại riêng; 0 lỗi tràn ngang trên 360/375/390/430/1280px).
+- Lưu ý quan trọng trước khi triển khai Production:
+  - **BẮT BUỘC chạy `pnpm schema:upgrade --apply`** trên Google Sheets production trước (hoặc ngay lúc) deploy Worker mới để nâng cấp thêm cột cho `Settings` (`openTime`, `closeTime`: 24 → 26 cột) và `ShiftRegistrations` (`cancelReason`: 10 → 11 cột).
+  - Sau khi deploy, thực hiện UAT lại 10 TC trên Production & điện thoại thật để xác nhận chuyển trạng thái từ `Cần kiểm tra lại` sang `Đạt`.
+
 ## T55 — Kiểm thử toàn dự án theo kế hoạch 50 kịch bản, 08/12/2026
 
 - Phụ trách: Antigravity; worktree `E:/cungteamanager-t55`, nhánh `antigravity/t55-full-qa` (**chưa push**, không push trực tiếp `main`), cơ sở `antigravity/t54-daily-staff-reset` (`16b5700`).

@@ -67,16 +67,25 @@ export function createApi(options: Options) {
   app.onError((error, c) => {
     if (error instanceof Problem)
       return c.json({ error: { code: error.code, message: error.message } }, error.status)
-    if (error instanceof z.ZodError)
+    if (error instanceof z.ZodError) {
+      const first = error.issues[0]
+      const customMsg =
+        first?.code === 'custom' && first.message
+          ? first.message.endsWith('.')
+            ? first.message
+            : `${first.message}.`
+          : undefined
       return c.json(
         {
           error: {
             code: 'VALIDATION',
-            message: `Dữ liệu không hợp lệ${error.issues[0]?.path.length ? ` (${error.issues[0].path.join('.')})` : ''}.`,
+            message:
+              customMsg ?? `Dữ liệu không hợp lệ${first?.path.length ? ` (${first.path.join('.')})` : ''}.`,
           },
         },
         400,
       )
+    }
     return c.json(
       { error: { code: 'UNAVAILABLE', message: 'Dịch vụ dữ liệu tạm thời không khả dụng. Hãy thử lại.' } },
       503,
@@ -232,7 +241,7 @@ export function createApi(options: Options) {
         authTime !== undefined &&
         authTime * 1000 < Date.parse(row.sessionRevokedAt)
       )
-        throw new Problem(401, 'TOKEN', 'Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại.')
+        throw new Problem(401, 'SESSION_REVOKED', 'Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại.')
     }
     const method = c.req.method
     const write = method === 'POST' || method === 'PATCH' || method === 'DELETE'

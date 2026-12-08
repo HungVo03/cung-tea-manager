@@ -90,7 +90,7 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
   if (JSON.stringify(current) === JSON.stringify(sheet.headers)) return null
   const addedFda71d5 =
     sheet.title === 'ShiftRegistrations'
-      ? ['cancelStatus', 'cancelReviewedBy']
+      ? ['cancelStatus', 'cancelReviewedBy', 'cancelReason']
       : sheet.title === 'Ingredients'
         ? ['order']
         : sheet.title === 'Employees'
@@ -109,6 +109,8 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
                     'stockReminderMinutes',
                     'checklistReminderMinutes',
                     'checkInEarlyMinutes',
+                    'openTime',
+                    'closeTime',
                   ]
                 : sheet.title === 'Timekeeping' || sheet.title === 'Attendance'
                   ? ['outstandingReason']
@@ -122,31 +124,41 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
                           ? ['evidenceUrl']
                           : []
   const added85374ab =
-    sheet.title === 'Employees'
-      ? ['code', 'sessionRevokedAt']
-      : sheet.title === 'ShiftTemplates' || sheet.title === 'ShiftSchedule'
-        ? ['allowedRoles', 'autoRepeat', 'note']
-        : sheet.title === 'Settings'
-          ? [
-              'contactPhone',
-              'logoUrl',
-              'shiftReminderMinutes',
-              'stockReminderMinutes',
-              'checklistReminderMinutes',
-              'checkInEarlyMinutes',
-            ]
-          : sheet.title === 'ChecklistTemplates'
-            ? ['requiresPhoto']
-            : sheet.title === 'Checklists' || sheet.title === 'ChecklistItems'
-              ? ['requiresPhoto', 'order']
-              : sheet.title === 'ChecklistResults'
-                ? ['evidenceUrl']
-                : []
+    sheet.title === 'ShiftRegistrations'
+      ? ['cancelReason']
+      : sheet.title === 'Employees'
+        ? ['code', 'sessionRevokedAt']
+        : sheet.title === 'ShiftTemplates' || sheet.title === 'ShiftSchedule'
+          ? ['allowedRoles', 'autoRepeat', 'note']
+          : sheet.title === 'Settings'
+            ? [
+                'contactPhone',
+                'logoUrl',
+                'shiftReminderMinutes',
+                'stockReminderMinutes',
+                'checklistReminderMinutes',
+                'checkInEarlyMinutes',
+                'openTime',
+                'closeTime',
+              ]
+            : sheet.title === 'ChecklistTemplates'
+              ? ['requiresPhoto']
+              : sheet.title === 'Checklists' || sheet.title === 'ChecklistItems'
+                ? ['requiresPhoto', 'order']
+                : sheet.title === 'ChecklistResults'
+                  ? ['evidenceUrl']
+                  : []
   const addedB0b4062 = sheet.title === 'Shifts' || sheet.title === 'ShiftSchedule' ? ['note'] : []
+  const addedT58 =
+    sheet.title === 'ShiftRegistrations'
+      ? ['cancelReason']
+      : sheet.title === 'Settings'
+        ? ['openTime', 'closeTime']
+        : []
   const matches = (added: string[]) =>
     added.length > 0 &&
     JSON.stringify(current) === JSON.stringify(sheet.headers.filter((header) => !added.includes(header)))
-  if (!matches(addedFda71d5) && !matches(added85374ab) && !matches(addedB0b4062))
+  if (!matches(addedFda71d5) && !matches(added85374ab) && !matches(addedB0b4062) && !matches(addedT58))
     throw new Error(`Tiêu đề bảng ${sheet.title} không khớp schema cũ đã biết.`)
   return sheet.headers
 }

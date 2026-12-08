@@ -50,6 +50,7 @@ export function requireThat(
 }
 const protectedFields = ['version', 'id', 'createdAt', 'updatedAt']
 export const writeRoutes = {
+  me: ['PATCH'],
   employees: ['POST', 'PATCH'],
   roles: ['POST', 'PATCH'],
   'shift-templates': ['POST', 'PATCH'],
@@ -345,6 +346,16 @@ export function mutate(db: Tables, input: Mutation): unknown {
     audit(me.id, 'Khôi phục bản sao lưu')
     return { restored: true }
   }
+  if (resource === 'me' && method === 'PATCH') {
+    const req = patchInputs.me.parse(body)
+    const target = byId(db.Employees, me.id)
+    const patch: Partial<Tables['Employees'][number]> = {}
+    if (req.avatarUrl !== undefined) patch.avatarUrl = req.avatarUrl ?? undefined
+    if (req.phone !== undefined) patch.phone = req.phone
+    const updated = update(target, patch, false)
+    audit(updated.id, 'Cập nhật hồ sơ cá nhân')
+    return updated
+  }
   if (resource === 'sessions' && id === 'revoke' && method === 'POST') {
     const req = extraInputs['sessions/revoke'].parse(body)
     const targetId = req.employeeId ?? me.id
@@ -385,13 +396,19 @@ export function mutate(db: Tables, input: Mutation): unknown {
       'Trạng thái tài khoản không hợp lệ.',
     )
     if (existing && existing.active !== item.active) right('employees.lock')
-    requireThat(
-      item.employmentStatus !== 'PENDING' &&
-        (existing?.employmentStatus !== 'PENDING' ||
-          (item.employmentStatus === 'ACTIVE' && item.role === 'EMPLOYEE')),
-      'Hồ sơ đang chờ duyệt chỉ có thể được duyệt với chức vụ Nhân viên.',
-      409,
-    )
+    if (existing?.employmentStatus === 'PENDING') {
+      right('employees.lock')
+      requireThat(
+        item.role === 'EMPLOYEE' &&
+          (item.employmentStatus === 'ACTIVE' ||
+            item.employmentStatus === 'LOCKED' ||
+            item.employmentStatus === 'LEFT'),
+        'Hồ sơ đang chờ duyệt chỉ có thể được duyệt hoặc từ chối với chức vụ Nhân viên.',
+        409,
+      )
+    } else {
+      requireThat(item.employmentStatus !== 'PENDING', 'Trạng thái tài khoản không hợp lệ.', 409)
+    }
     requireThat(
       db.Roles.some((r) => r.code === item.role),
       'Chức vụ không tồn tại.',
@@ -440,14 +457,24 @@ export function mutate(db: Tables, input: Mutation): unknown {
     }
     const payload = {
       ...item,
+      ...(item.notes !== undefined ? { notes: item.notes.trim() || undefined } : {}),
       code: item.code || existing?.code || nextCode(),
-      ...(existing?.active && !item.active ? { sessionRevokedAt: now } : {}),
+      ...((existing?.active && !item.active) || (existing?.employmentStatus === 'PENDING' && !item.active)
+        ? { sessionRevokedAt: now }
+        : {}),
     }
     const result = existing ? update(existing, payload) : insert(db.Employees, payload)
     if (existing?.active && !item.active)
       for (const device of db.Devices.filter((d) => d.employeeId === result.id && d.active))
         update(device, { active: false }, false)
-    audit(result.id, 'Cập nhật hồ sơ nhân viên')
+    audit(
+      result.id,
+      existing?.employmentStatus === 'PENDING'
+        ? item.active
+          ? 'Duyệt yêu cầu đăng ký'
+          : 'Từ chối yêu cầu đăng ký'
+        : 'Cập nhật hồ sơ nhân viên',
+    )
     return result
   }
   if (resource === 'roles') {
@@ -611,6 +638,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
           status: 'CANCELLED',
           cancelStatus: reviewedBy ? 'APPROVED' : undefined,
           cancelReviewedBy: reviewedBy,
+          ...(reviewedBy ? {} : { cancelReason: undefined }),
         },
         false,
       )
@@ -687,11 +715,19 @@ export function mutate(db: Tables, input: Mutation): unknown {
         Date.parse(shift.startsAt) - clock.getTime() <= (db.Settings[0]?.lateCancelHours ?? 2) * 3600000
       ) {
         if (row.cancelStatus === 'PENDING') return row
-        update(row, { cancelStatus: 'PENDING', cancelReviewedBy: undefined }, false)
+        const cancelReason = req.reason?.trim() || undefined
+        update(row, { cancelStatus: 'PENDING', cancelReviewedBy: undefined, cancelReason }, false)
         for (const person of db.Employees.filter(
           (e) => e.active && e.id !== me.id && allowed(db, e, 'shifts.assign'),
         ))
-          notify(db, person.id, 'Yêu cầu hủy ca sát giờ', `${shift.name} · ${me.name}`, 'shifts', now)
+          notify(
+            db,
+            person.id,
+            'Yêu cầu hủy ca sát giờ',
+            cancelReason ? `${shift.name} · ${me.name} · ${cancelReason}` : `${shift.name} · ${me.name}`,
+            'shifts',
+            now,
+          )
         return row
       }
       return cancel(row, shift)
@@ -700,7 +736,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
     requireThat(!overlapFor(employeeId, shift), 'Ca này trùng với ca đã đăng ký.')
     const status = activeRegistrations(db, shift.id).length >= shift.capacity ? 'WAITING' : 'CONFIRMED'
     row = row
-      ? update(row, { status, cancelStatus: undefined, cancelReviewedBy: undefined }, false)
+      ? update(
+          row,
+          { status, cancelStatus: undefined, cancelReviewedBy: undefined, cancelReason: undefined },
+          false,
+        )
       : insert(db.ShiftRegistrations, { shiftId: shift.id, employeeId, status })
     notify(
       db,
@@ -1396,13 +1436,20 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'settings') {
     right('settings')
     const parsed = inputs.settings.parse(body)
+    if (parsed.openTime && parsed.closeTime) {
+      requireThat(parsed.openTime !== parsed.closeTime, 'Giờ mở cửa và giờ đóng cửa phải khác nhau.', 400)
+    }
     const allowedIps = Array.from(new Set(parsed.allowedIps.map((x) => normalizeIp(x))))
     requireThat(
       !parsed.networkEnabled || allowedIps.length > 0,
       'Cần nhập ít nhất một địa chỉ IP của mạng cửa hàng khi bật giới hạn mạng.',
       400,
     )
-    return update(byId(db.Settings, 'store'), { ...parsed, allowedIps })
+    return update(byId(db.Settings, 'store'), {
+      ...parsed,
+      ...(parsed.contactPhone !== undefined ? { contactPhone: parsed.contactPhone.trim() || undefined } : {}),
+      allowedIps,
+    })
   }
   throw new Problem(404, 'NOT_FOUND', 'Không tìm thấy thao tác.')
 }

@@ -39,6 +39,7 @@ import {
   randomId,
   roleLabels,
   refreshFirebaseToken,
+  setSessionExpiredHandler,
   setUnauthorizedHandler,
   time,
 } from './lib/client'
@@ -240,9 +241,18 @@ function App() {
   }
   const refreshSessionRef = useRef(refreshSession)
   refreshSessionRef.current = refreshSession
+  const sessionExpiredRef = useRef<(message?: string) => void>(() => undefined)
+  sessionExpiredRef.current = (message?: string) => {
+    logout()
+    if (message) flash(message, true)
+  }
   useEffect(() => {
     setUnauthorizedHandler(() => refreshSessionRef.current())
-    return () => setUnauthorizedHandler(null)
+    setSessionExpiredHandler((message) => sessionExpiredRef.current(message))
+    return () => {
+      setUnauthorizedHandler(null)
+      setSessionExpiredHandler(null)
+    }
   }, [])
   useEffect(() => {
     const syncLogout = (event: StorageEvent) => {
@@ -260,9 +270,18 @@ function App() {
     queryKey: ['workspace', active],
     queryFn: () => api<Workspace>('workspace', active, undefined, refreshSession),
     enabled: !!active && !!config.data,
+    retry: (count, error) =>
+      !(error instanceof ApiError && (error.status === 401 || error.status === 403)) && count < 1,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   })
+  useEffect(() => {
+    if (!active || !info.isError) return
+    if (info.error instanceof ApiError && info.error.status === 401) {
+      logout()
+      flash(info.error.message, true)
+    }
+  }, [active, info.isError, info.error])
   useEffect(() => {
     const onOnline = () => setOnline(true)
     const onOffline = () => setOnline(false)
@@ -495,6 +514,7 @@ function App() {
     )
   }
   const data = info.data
+  const meEmployee = data?.employees.find((e) => e.id === data.me.id)
   const staff = data ? isStaff(data) : false
   const authorizedPage = data ? resolveAuthorizedRoute(data, page) : page
   const navIds = data ? visibleNavIds(data) : undefined
@@ -607,7 +627,13 @@ function App() {
             className="sidebar-profile"
             onClick={() => setPopup(popup === 'account' ? undefined : 'account')}
           >
-            <span className="avatar">{initials(data?.me.name ?? 'Cưng Tea')}</span>
+            <span className="avatar">
+              {meEmployee?.avatarUrl ? (
+                <img src={meEmployee.avatarUrl} alt="" decoding="async" />
+              ) : (
+                initials(data?.me.name ?? 'Cưng Tea')
+              )}
+            </span>
             <span>
               <strong>{data?.me.name ?? 'Cưng Tea'}</strong>
               <small>
@@ -641,7 +667,13 @@ function App() {
           </a>
           {staff && current.id === 'today' && (
             <div className="staff-today-identity">
-              <span className="avatar">{initials(data?.me.name ?? 'Cưng Tea')}</span>
+              <span className="avatar">
+                {meEmployee?.avatarUrl ? (
+                  <img src={meEmployee.avatarUrl} alt="" decoding="async" />
+                ) : (
+                  initials(data?.me.name ?? 'Cưng Tea')
+                )}
+              </span>
               <div>
                 <h1 aria-label="Hôm nay">Chào {data?.me.name ?? 'bạn'},</h1>
                 <span>
@@ -688,6 +720,7 @@ function App() {
                   data.me.role
                 }
                 initialsText={initials(data.me.name)}
+                avatarUrl={meEmployee?.avatarUrl}
                 showMyShifts={!staff && data.me.role !== 'OWNER'}
                 demoAccounts={data.mode === 'demo' ? accounts : undefined}
                 activeToken={active}
@@ -792,6 +825,7 @@ function App() {
                 {current.id === 'profile' && (
                   <Profile
                     data={props.data}
+                    save={save}
                     token={active}
                     identity={config.data?.identity}
                     flash={flash}
@@ -874,6 +908,16 @@ if (splash) {
       root?.removeAttribute('inert')
     }, 200)
   }, 900)
+}
+if (import.meta.env.PROD) {
+  window.addEventListener('vite:preloadError', (event) => {
+    const last = Number(sessionStorage.getItem('cung-tea-chunk-reload') ?? '0')
+    if (Date.now() - last > 15_000) {
+      sessionStorage.setItem('cung-tea-chunk-reload', String(Date.now()))
+      event.preventDefault()
+      window.location.reload()
+    }
+  })
 }
 if (import.meta.env.PROD && 'serviceWorker' in navigator)
   window.addEventListener('load', () => {

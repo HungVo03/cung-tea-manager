@@ -1367,8 +1367,10 @@ export function More(
         radius: Number(v.radius),
         gpsAccuracy: Number(v.gpsAccuracy),
         lateCancelHours: v.lateCancelHours ? Number(v.lateCancelHours) : undefined,
-        contactPhone: v.contactPhone ? String(v.contactPhone) : undefined,
+        contactPhone: String(v.contactPhone ?? ''),
         logoUrl: logoUrl || undefined,
+        openTime: v.openTime ? String(v.openTime) : undefined,
+        closeTime: v.closeTime ? String(v.closeTime) : undefined,
         shiftReminderMinutes: v.shiftReminderMinutes ? Number(v.shiftReminderMinutes) : undefined,
         stockReminderMinutes: v.stockReminderMinutes ? Number(v.stockReminderMinutes) : undefined,
         checklistReminderMinutes: v.checklistReminderMinutes ? Number(v.checklistReminderMinutes) : undefined,
@@ -1675,6 +1677,14 @@ export function More(
             </section>
             <section className="settings-section">
               <h3>Chấm công & lịch</h3>
+              <div className="form-grid">
+                <Field label="Giờ mở cửa">
+                  <input type="time" name="openTime" defaultValue={settings.openTime ?? '08:00'} />
+                </Field>
+                <Field label="Giờ đóng cửa">
+                  <input type="time" name="closeTime" defaultValue={settings.closeTime ?? '22:00'} />
+                </Field>
+              </div>
               <Field label="Dung sai đi muộn (phút)">
                 <span className="admin-v5-unit">
                   <input
@@ -2049,7 +2059,14 @@ export function More(
         </>
       )}
       {activeTab === 'Tài khoản' && (
-        <Profile data={data} token={token} identity={identity} flash={flash} onLogout={onLogout} />
+        <Profile
+          data={data}
+          save={save}
+          token={token}
+          identity={identity}
+          flash={flash}
+          onLogout={onLogout}
+        />
       )}
       {activeTab === 'Hệ thống' && (
         <Panel>

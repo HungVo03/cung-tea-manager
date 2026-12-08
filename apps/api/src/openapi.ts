@@ -196,7 +196,10 @@ export function openapi() {
   const register = write(accountRegistration, z.object({ pending: z.literal(true) }))
   const login = write(accountLogin, z.object({ idToken: z.string(), refreshToken: z.string() }))
   Object.assign(paths, {
-    [`${prefix}/me`]: { get: read(resourceSchemas.me) },
+    [`${prefix}/me`]: {
+      get: read(resourceSchemas.me),
+      patch: write(patchInputs.me, entities.Employees),
+    },
     [`${prefix}/workspace`]: { get: read(workspaceSchema) },
     [`${prefix}/config`]: { get: read(configSchema, [], []) },
     [`${prefix}/account-registration`]: {

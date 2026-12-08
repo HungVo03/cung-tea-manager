@@ -31,6 +31,8 @@ export function seed(clock = new Date()): Tables {
     radius: 50,
     allowedIps: [],
     lateCancelHours: 2,
+    openTime: '08:00',
+    closeTime: '22:00',
   })
   db.Roles.push(
     ...(['OWNER', 'MANAGER', 'EMPLOYEE'] as const).map((code, index) => ({

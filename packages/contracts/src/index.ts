@@ -97,6 +97,8 @@ export const settingsInput = z.object({
   stockReminderMinutes: count.max(240).optional(),
   checklistReminderMinutes: count.max(240).optional(),
   checkInEarlyMinutes: count.max(240).optional(),
+  openTime: clock.optional(),
+  closeTime: clock.optional(),
 })
 export const detailInput = z.object({
   ingredientId: id,
@@ -143,6 +145,7 @@ export const entities = {
     status: z.enum(['CONFIRMED', 'WAITING', 'CANCELLED']),
     cancelStatus: z.enum(['PENDING', 'APPROVED', 'REJECTED']).optional(),
     cancelReviewedBy: id.optional(),
+    cancelReason: note.optional(),
   }),
   Attendance: base.extend({
     shiftId: id,
@@ -381,7 +384,12 @@ export const inputs = {
       note: note.optional(),
     })
     .refine((v) => !v.start || !v.end || v.start !== v.end, 'Giờ bắt đầu và kết thúc phải khác nhau'),
-  'shift-registrations': z.object({ shiftId: id, employeeId: id.optional(), cancel: z.boolean().optional() }),
+  'shift-registrations': z.object({
+    shiftId: id,
+    employeeId: id.optional(),
+    cancel: z.boolean().optional(),
+    reason: note.optional(),
+  }),
   'attendance-events': z.object({
     shiftId: id,
     action: z.enum(['in', 'out']),
@@ -468,6 +476,10 @@ const payrollPatch = z.union([
   version.extend({ ...payrollAmounts, status: z.never().optional(), attendanceId: z.string().min(1) }),
 ])
 export const patchInputs = {
+  me: z.object({
+    avatarUrl: mediaUrl.nullable().optional(),
+    phone: z.string().max(30).optional(),
+  }),
   employees: employeeInput.extend(version.shape),
   roles: z.object({ permissions: z.array(z.enum(permissions)) }),
   'shift-registrations': version.extend({ status: review }),

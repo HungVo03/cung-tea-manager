@@ -139,7 +139,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
   const [employeeStatus, setEmployeeStatus] = useState(workingOnly ? 'WORKING' : 'ALL')
   const [roleFilter, setRoleFilter] = useState('ALL')
   const [editing, setEditing] = useState<Tables['Employees'][number] | 'new'>()
-  const [approving, setApproving] = useState<string>()
+  const [pendingAction, setPendingAction] = useState<{ id: string; status: 'ACTIVE' | 'LOCKED' }>()
   const [avatarUrl, setAvatarUrl] = useState('')
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [detail, setDetail] = useState<Tables['Employees'][number]>()
@@ -303,21 +303,43 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                   {canEdit && (
                     <td className="table-actions-cell">
                       {e.employmentStatus === 'PENDING' && canApprove && (
-                        <Button
-                          size="sm"
-                          disabled={Boolean(approving)}
-                          aria-label={`Duyệt ${e.name}`}
-                          onClick={() => {
-                            setApproving(e.id)
-                            void save(
-                              `employees/${e.id}`,
-                              { ...e, active: true, employmentStatus: 'ACTIVE' },
-                              'PATCH',
-                            ).finally(() => setApproving(undefined))
-                          }}
-                        >
-                          {approving === e.id ? 'Đang duyệt…' : 'Duyệt'}
-                        </Button>
+                        <div className="actions">
+                          <Button
+                            size="sm"
+                            disabled={Boolean(pendingAction)}
+                            aria-label={`Duyệt ${e.name}`}
+                            onClick={() => {
+                              setPendingAction({ id: e.id, status: 'ACTIVE' })
+                              void save(
+                                `employees/${e.id}`,
+                                { ...e, active: true, employmentStatus: 'ACTIVE' },
+                                'PATCH',
+                              ).finally(() => setPendingAction(undefined))
+                            }}
+                          >
+                            {pendingAction?.id === e.id && pendingAction.status === 'ACTIVE'
+                              ? 'Đang duyệt…'
+                              : 'Duyệt'}
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={Boolean(pendingAction)}
+                            aria-label={`Từ chối ${e.name}`}
+                            onClick={() => {
+                              setPendingAction({ id: e.id, status: 'LOCKED' })
+                              void save(
+                                `employees/${e.id}`,
+                                { ...e, active: false, employmentStatus: 'LOCKED' },
+                                'PATCH',
+                              ).finally(() => setPendingAction(undefined))
+                            }}
+                          >
+                            {pendingAction?.id === e.id && pendingAction.status === 'LOCKED'
+                              ? 'Đang từ chối…'
+                              : 'Từ chối'}
+                          </Button>
+                        </div>
                       )}
                       {e.employmentStatus !== 'PENDING' &&
                         (e.role !== 'OWNER' || data.me.role === 'OWNER') && (
@@ -360,7 +382,7 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
                   employmentStatus,
                   startedOn: v.startedOn || undefined,
                   avatarUrl: avatarUrl || undefined,
-                  notes: v.notes || undefined,
+                  notes: employee ? String(v.notes ?? '') : v.notes || undefined,
                   version: employee?.version,
                 },
                 employee ? 'PATCH' : 'POST',
@@ -505,6 +527,9 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
   const [expandedActions, setExpandedActions] = useState<string>()
   const [range, setRange] = useState('week')
   const [confirmCancel, setConfirmCancel] = useState<string>()
+  const [lateCancelShift, setLateCancelShift] = useState<ShiftView>()
+  const [cancelReason, setCancelReason] = useState('')
+  const [lateCancelBusy, setLateCancelBusy] = useState(false)
   const [registrationBusy, setRegistrationBusy] = useState<string[]>([])
   const [cancelBusy, setCancelBusy] = useState<string>()
   const [cancelledIds, setCancelledIds] = useState<string[]>([])
@@ -524,8 +549,20 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
     note: '',
   })
   const [editTemplate, setEditTemplate] = useState<Tables['ShiftTemplates'][number]>()
+  const [templateTime, setTemplateTime] = useState({ start: '08:00', end: '12:00' })
   const [assign, setAssign] = useState<ShiftView>()
   const localClock = (v: string) => new Date(Date.parse(v) + 7 * 3600000).toISOString().slice(11, 16)
+  const shiftDurationHours = (start: string, end: string) => {
+    const [sh, sm] = start.split(':').map(Number)
+    const [eh, em] = end.split(':').map(Number)
+    if ([sh, sm, eh, em].some((x) => !Number.isFinite(x))) return 0
+    return Number((((eh * 60 + em - (sh * 60 + sm) + 1440) % 1440) / 60).toFixed(1))
+  }
+  const lateCancelHours = data.settings?.lateCancelHours ?? 2
+  const isLateCancel = (s: ShiftView) =>
+    s.mine === 'CONFIRMED' &&
+    data.me.role !== 'OWNER' &&
+    Date.parse(s.startsAt) - Date.parse(data.now) <= lateCancelHours * 3600000
   const openShiftModal = (target?: ShiftView, day = selected) => {
     const tpl =
       (target ? data.templates.find((t) => t.id === target.templateId) : undefined) ??
@@ -862,7 +899,14 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                                 <Button
                                   variant="secondary"
                                   className="week-cancel"
-                                  onClick={() => setConfirmCancel(s.id)}
+                                  onClick={() => {
+                                    if (isLateCancel(s)) {
+                                      setCancelReason('')
+                                      setLateCancelShift(s)
+                                    } else {
+                                      setConfirmCancel(s.id)
+                                    }
+                                  }}
                                 >
                                   Hủy ca
                                 </Button>
@@ -1199,14 +1243,21 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                                   variant={
                                     s.mine === 'CONFIRMED' || s.mine === 'WAITING' ? 'secondary' : 'primary'
                                   }
-                                  onClick={() =>
-                                    isRegisterTab
-                                      ? void registerShift(s)
-                                      : void save('shift-registrations', {
-                                          shiftId: s.id,
-                                          cancel: s.mine === 'CONFIRMED' || s.mine === 'WAITING',
-                                        })
-                                  }
+                                  onClick={() => {
+                                    if (isRegisterTab) {
+                                      void registerShift(s)
+                                      return
+                                    }
+                                    if (isLateCancel(s)) {
+                                      setCancelReason('')
+                                      setLateCancelShift(s)
+                                      return
+                                    }
+                                    void save('shift-registrations', {
+                                      shiftId: s.id,
+                                      cancel: s.mine === 'CONFIRMED' || s.mine === 'WAITING',
+                                    })
+                                  }}
                                 >
                                   {registrationBusy.includes(s.id)
                                     ? 'Đang đăng ký…'
@@ -1261,7 +1312,13 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
           <SectionTitle
             title="Mẫu ca làm"
             action={
-              <Button onClick={() => setModal('template')}>
+              <Button
+                onClick={() => {
+                  setEditTemplate(undefined)
+                  setTemplateTime({ start: '08:00', end: '12:00' })
+                  setModal('template')
+                }}
+              >
                 <Plus size={16} /> Thêm mẫu
               </Button>
             }
@@ -1296,6 +1353,7 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                       variant="ghost"
                       onClick={() => {
                         setEditTemplate(t)
+                        setTemplateTime({ start: t.start, end: t.end })
                         setModal('template')
                       }}
                     >
@@ -1395,12 +1453,35 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
             </Field>
             <div className="form-grid">
               <Field label="Giờ bắt đầu">
-                <input name="start" type="time" defaultValue={editTemplate?.start ?? '08:00'} required />
+                <input
+                  name="start"
+                  type="time"
+                  value={templateTime.start}
+                  onChange={(e) => setTemplateTime((prev) => ({ ...prev, start: e.target.value }))}
+                  required
+                />
               </Field>
               <Field label="Giờ kết thúc">
-                <input name="end" type="time" defaultValue={editTemplate?.end ?? '12:00'} required />
+                <input
+                  name="end"
+                  type="time"
+                  value={templateTime.end}
+                  onChange={(e) => setTemplateTime((prev) => ({ ...prev, end: e.target.value }))}
+                  required
+                />
               </Field>
             </div>
+            {templateTime.start === templateTime.end && (
+              <p className="error-copy" role="alert">
+                Giờ bắt đầu và giờ kết thúc phải khác nhau.
+              </p>
+            )}
+            {templateTime.end < templateTime.start && (
+              <p className="dialog-hint">
+                Ca qua ngày hôm sau ({shiftDurationHours(templateTime.start, templateTime.end)} giờ — kết thúc
+                vào ngày kế tiếp).
+              </p>
+            )}
             <Field label="Số người">
               <input
                 type="number"
@@ -1560,6 +1641,17 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                 />
               </Field>
             </div>
+            {shiftForm.start === shiftForm.end && (
+              <p className="error-copy" role="alert">
+                Giờ bắt đầu và giờ kết thúc phải khác nhau.
+              </p>
+            )}
+            {shiftForm.end < shiftForm.start && (
+              <p className="dialog-hint">
+                Ca qua ngày hôm sau ({shiftDurationHours(shiftForm.start, shiftForm.end)} giờ — kết thúc vào
+                ngày kế tiếp).
+              </p>
+            )}
             <Field label="Số người">
               <input
                 type="number"
@@ -1626,6 +1718,52 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
           <ShiftAssignment data={data} save={save} shift={assign} close={close} />
         </Dialog>
       )}
+      {lateCancelShift && (
+        <Dialog
+          title="Yêu cầu hủy ca sát giờ"
+          onClose={() => !lateCancelBusy && setLateCancelShift(undefined)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const reason = cancelReason.trim()
+              if (!reason) return
+              setLateCancelBusy(true)
+              void save('shift-registrations', {
+                shiftId: lateCancelShift.id,
+                cancel: true,
+                reason,
+              })
+                .then((ok) => {
+                  if (ok) setLateCancelShift(undefined)
+                })
+                .finally(() => setLateCancelBusy(false))
+            }}
+          >
+            <p className="muted">
+              Ca <strong>{lateCancelShift.name}</strong> ({time(lateCancelShift.startsAt)} –{' '}
+              {time(lateCancelShift.endsAt)}) sắp bắt đầu trong vòng {lateCancelHours} giờ. Vui lòng nhập lý
+              do để quản lý xét duyệt.
+            </p>
+            <Field label="Lý do hủy ca">
+              <textarea
+                name="reason"
+                rows={3}
+                required
+                maxLength={1000}
+                placeholder="VD: Bận việc gia đình đột xuất, ốm…"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+              />
+            </Field>
+            <FormActions
+              busy={lateCancelBusy}
+              close={() => setLateCancelShift(undefined)}
+              label="Gửi yêu cầu hủy ca"
+            />
+          </form>
+        </Dialog>
+      )}
     </div>
   )
 }
@@ -1673,6 +1811,7 @@ export function CancellationRequests({
                     ? `${shift.name} · ${time(shift.startsAt)} – ${time(shift.endsAt)} · ${date(shift.date)}`
                     : 'Ca làm đã lưu trữ'}
                 </small>
+                {r.cancelReason && <small>Lý do: {r.cancelReason}</small>}
               </div>
               {swipe.queue?.contains(id) ? (
                 <UndoReview id={id} label="Duyệt hủy ca" />
@@ -3023,20 +3162,26 @@ export function Today({ data, save, token, flash }: PageProps) {
                   onClick={() => {
                     if (task.requiresPhoto ?? tpl?.requiresPhoto ?? false) {
                       setIssue(task.id)
-                      setEvidenceUrl(result?.evidenceUrl ?? '')
+                      setEvidenceUrl(result?.status === 'REWORK' ? '' : (result?.evidenceUrl ?? ''))
                       setModal('photo')
                     } else
                       void save('checklist-results', {
                         shiftId: shift.id,
                         itemId: task.id,
                         status: 'DONE',
-                        note: result?.note ?? '',
+                        note: result?.status === 'REWORK' ? '' : (result?.note ?? ''),
                       })
                   }}
                 >
                   <span>
                     {task.name}
-                    {result?.status === 'REWORK' && <small>Quản lý yêu cầu làm lại</small>}
+                    {result?.status === 'REWORK' && (
+                      <small className="rework-note">
+                        {result.note?.trim()
+                          ? `Yêu cầu làm lại: ${result.note.trim()}`
+                          : 'Quản lý yêu cầu làm lại'}
+                      </small>
+                    )}
                   </span>
                   <strong>
                     {completed ? (result?.status === 'REVIEW' ? 'Chờ duyệt' : '✓ Đã xong') : 'Hoàn thành'}
@@ -3151,6 +3296,12 @@ export function Today({ data, save, token, flash }: PageProps) {
               })
             }}
           >
+            {(() => {
+              const currentResult = data.results.find((x) => x.shiftId === shift.id && x.itemId === issue)
+              return currentResult?.status === 'REWORK' && currentResult.note?.trim() ? (
+                <p className="error-copy">Yêu cầu làm lại: {currentResult.note.trim()}</p>
+              ) : null
+            })()}
             <Field label="Chọn ảnh minh chứng">
               <input
                 type="file"

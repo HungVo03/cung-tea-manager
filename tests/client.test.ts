@@ -6,12 +6,14 @@ import {
   randomId,
   refreshFirebaseToken,
   sendPasswordReset,
+  setSessionExpiredHandler,
   setUnauthorizedHandler,
 } from '../apps/web/src/lib/client'
 
 describe('Client helpers and auth refresh', () => {
   afterEach(() => {
     setUnauthorizedHandler(null)
+    setSessionExpiredHandler(null)
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -267,5 +269,52 @@ describe('Client helpers and auth refresh', () => {
       requestType: 'PASSWORD_RESET',
       email: 'user@cungtea.vn',
     })
+  })
+
+  it('SESSION_REVOKED skips refresh handler and triggers sessionExpiredHandler immediately', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: { code: 'SESSION_REVOKED', message: 'Phiên đăng nhập đã bị thu hồi.' },
+            }),
+            { status: 401, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    )
+    const refresh = vi.fn(async () => 'new-token')
+    const expired = vi.fn()
+    setUnauthorizedHandler(refresh)
+    setSessionExpiredHandler(expired)
+
+    await expect(api('workspace', 'old-token')).rejects.toMatchObject({
+      status: 401,
+      code: 'SESSION_REVOKED',
+    })
+    expect(refresh).not.toHaveBeenCalled()
+    expect(expired).toHaveBeenCalledWith('Phiên đăng nhập đã bị thu hồi.')
+  })
+
+  it('triggers sessionExpiredHandler when retry after token refresh still returns 401', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: { code: 'TOKEN', message: 'Phiên hết hạn.' } }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    )
+    const refresh = vi.fn(async () => 'fresh-token')
+    const expired = vi.fn()
+    setUnauthorizedHandler(refresh)
+    setSessionExpiredHandler(expired)
+
+    await expect(api('workspace', 'old-token')).rejects.toMatchObject({ status: 401, code: 'TOKEN' })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(expired).toHaveBeenCalledWith('Phiên hết hạn.')
   })
 })

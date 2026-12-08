@@ -25,7 +25,9 @@ function createFixture(mode: 'demo' | 'production' = 'demo') {
     },
   )
   const provisionEmployee = vi.fn(async () => 'firebase-new-uid')
-  const signInEmployee = vi.fn(async () => null)
+  const signInEmployee = vi.fn<
+    () => Promise<{ idToken: string; refreshToken: string; localId: string } | null>
+  >(async () => null)
   const app = createApi({
     repository: store,
     mode,
@@ -79,7 +81,7 @@ async function createOpenTemplate(fx: ReturnType<typeof createFixture>) {
 }
 
 describe('Kịch bản kiểm thử QA Plan — API (TC-02..TC-46)', () => {
-  it('TC-02: tái hiện thiếu luồng từ chối tài khoản tự đăng ký PENDING (API trả 409)', async () => {
+  it('TC-02: từ chối tài khoản tự đăng ký PENDING chuyển LOCKED/LEFT và chặn đăng nhập', async () => {
     const fx = createFixture('production')
     const owner = fx.db().Employees.find((e) => e.role === 'OWNER')
     if (!owner) throw new Error('Missing owner')
@@ -95,21 +97,38 @@ describe('Kịch bản kiểm thử QA Plan — API (TC-02..TC-46)', () => {
     expect(pending?.employmentStatus).toBe('PENDING')
     if (!pending) throw new Error('Missing pending employee')
 
+    // Sai chức vụ hoặc giữ PENDING vẫn bị chặn 409
+    const badRole = await fx.call(
+      `employees/${pending.id}`,
+      { ...pending, role: 'MANAGER', active: false, employmentStatus: 'LOCKED' },
+      'owner-uid',
+      'PATCH',
+    )
+    expect(badRole.status).toBe(409)
+
+    // Từ chối hợp lệ sang LOCKED -> 200
     const lockRes = await fx.call(
       `employees/${pending.id}`,
       { ...pending, active: false, employmentStatus: 'LOCKED' },
       'owner-uid',
       'PATCH',
     )
-    expect(lockRes.status).toBe(409)
+    expect(lockRes.status).toBe(200)
+    const updated = fx.db().Employees.find((e) => e.id === pending.id)
+    expect(updated?.active).toBe(false)
+    expect(updated?.employmentStatus).toBe('LOCKED')
 
-    const leftRes = await fx.call(
-      `employees/${pending.id}`,
-      { ...pending, active: false, employmentStatus: 'LEFT' },
-      'owner-uid',
-      'PATCH',
-    )
-    expect(leftRes.status).toBe(409)
+    // Đăng nhập sau khi bị từ chối bị chặn 403
+    fx.signInEmployee.mockResolvedValueOnce({
+      idToken: 'tok',
+      refreshToken: 'ref',
+      localId: pending.uid ?? '',
+    })
+    const loginRes = await fx.call('account-login', {
+      email: 'reject-test@example.com',
+      password: 'password-123',
+    })
+    expect(loginRes.status).toBe(403)
   })
 
   it('TC-04: đăng nhập sai email hoặc mật khẩu trả 401', async () => {
@@ -542,5 +561,147 @@ describe('Kịch bản kiểm thử QA Plan — API (TC-02..TC-46)', () => {
 
     const checklist = await fx.call('exports/checklist?days=7', undefined, 'owner')
     expect(checklist.status).toBe(200)
+  })
+
+  it('TC-09: xóa trống ghi chú nhân viên bằng chuỗi rỗng xóa sạch notes', async () => {
+    const fx = createFixture('demo')
+    const emp = fx.db().Employees.find((e) => e.id === 'employee-1')
+    if (!emp) throw new Error('Missing employee-1')
+
+    const saveNote = await fx.call(
+      `employees/${emp.id}`,
+      { ...emp, notes: 'Ghi chú cần xóa' },
+      'owner',
+      'PATCH',
+    )
+    expect(saveNote.status).toBe(200)
+    const latest = fx.db().Employees.find((e) => e.id === emp.id)
+    expect(latest?.notes).toBe('Ghi chú cần xóa')
+    if (!latest) throw new Error('Missing latest employee')
+
+    const clearNote = await fx.call(`employees/${emp.id}`, { ...latest, notes: '' }, 'owner', 'PATCH')
+    expect(clearNote.status).toBe(200)
+    expect(fx.db().Employees.find((e) => e.id === emp.id)?.notes).toBeUndefined()
+  })
+
+  it('TC-10: thu hồi phiên trả 401 với mã SESSION_REVOKED khi auth_time cũ hơn sessionRevokedAt', async () => {
+    let state = seed(now)
+    const owner = state.Employees.find((e) => e.role === 'OWNER')
+    const emp = state.Employees.find((e) => e.id === 'employee-1')
+    if (!owner || !emp) throw new Error('Missing users')
+    owner.uid = 'owner-uid'
+    emp.uid = 'emp-uid'
+    const store = coordinated(
+      async () => state,
+      async (next) => {
+        state = next
+      },
+    )
+    const app = createApi({
+      repository: store,
+      mode: 'production',
+      clock: () => now,
+      identity: { apiKey: 'mock' },
+      verify: async (token) => ({ uid: token, authTime: Math.floor(now.getTime() / 1000) - 60 }),
+    })
+    const revoke = await app.request('/api/v1/sessions/revoke', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer owner-uid', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employeeId: emp.id }),
+    })
+    expect(revoke.status).toBe(200)
+
+    const ws = await app.request('/api/v1/workspace', {
+      headers: { Authorization: 'Bearer emp-uid' },
+    })
+    expect(ws.status).toBe(401)
+    expect(await ws.json()).toMatchObject({ error: { code: 'SESSION_REVOKED' } })
+  })
+
+  it('TC-11: nhân viên tự cập nhật avatarUrl qua PATCH /api/v1/me', async () => {
+    const fx = createFixture('demo')
+    const res = await fx.call('me', { avatarUrl: '/api/v1/uploads/avatar-test.jpg' }, 'employee-1', 'PATCH')
+    expect(res.status).toBe(200)
+    expect(fx.db().Employees.find((e) => e.id === 'employee-1')?.avatarUrl).toBe(
+      '/api/v1/uploads/avatar-test.jpg',
+    )
+  })
+
+  it('TC-12: mẫu ca start === end trả lỗi rõ ràng, ca qua đêm 22:00-02:00 hợp lệ', async () => {
+    const fx = createFixture('demo')
+    const same = await fx.call(
+      'shift-templates',
+      { name: 'Ca lỗi', start: '08:00', end: '08:00', capacity: 2, active: true },
+      'owner',
+    )
+    expect(same.status).toBe(400)
+    expect(await same.json()).toMatchObject({
+      error: { code: 'VALIDATION', message: 'Giờ bắt đầu và kết thúc phải khác nhau.' },
+    })
+
+    const overnight = await fx.call(
+      'shift-templates',
+      { name: 'Ca đêm', start: '22:00', end: '02:00', capacity: 2, active: true, autoRepeat: false },
+      'owner',
+    )
+    expect(overnight.status).toBe(200)
+  })
+
+  it('TC-19: hủy ca sát giờ lưu cancelReason và đưa vào thông báo quản lý', async () => {
+    const fx = createFixture('demo')
+    const templateId = await createOpenTemplate(fx)
+    const shiftRes = await fx.call(
+      'shifts',
+      {
+        templateId,
+        name: 'Ca sát giờ',
+        date: today,
+        start: '12:00',
+        end: '15:00',
+        capacity: 2,
+      },
+      'owner',
+    )
+    expect(shiftRes.status).toBe(200)
+    const shift = await jsonData<{ id: string }>(shiftRes)
+    expect((await fx.call('shift-registrations', { shiftId: shift.id }, 'employee-1')).status).toBe(200)
+
+    const cancelRes = await fx.call(
+      'shift-registrations',
+      { shiftId: shift.id, cancel: true, reason: 'Bị ốm đột xuất' },
+      'employee-1',
+    )
+    expect(cancelRes.status).toBe(200)
+    const reg = fx
+      .db()
+      .ShiftRegistrations.find((r) => r.shiftId === shift.id && r.employeeId === 'employee-1')
+    expect(reg?.cancelStatus).toBe('PENDING')
+    expect(reg?.cancelReason).toBe('Bị ốm đột xuất')
+    expect(
+      fx
+        .db()
+        .Notifications.some((n) => n.title === 'Yêu cầu hủy ca sát giờ' && n.body.includes('Bị ốm đột xuất')),
+    ).toBe(true)
+  })
+
+  it('TC-47: cấu hình lưu được openTime/closeTime và chặn openTime === closeTime', async () => {
+    const fx = createFixture('demo')
+    const store = fx.db().Settings[0]
+    const bad = await fx.call(
+      'settings',
+      { ...store, openTime: '08:00', closeTime: '08:00' },
+      'owner',
+      'PATCH',
+    )
+    expect(bad.status).toBe(400)
+
+    const ok = await fx.call(
+      'settings',
+      { ...store, openTime: '07:30', closeTime: '22:30' },
+      'owner',
+      'PATCH',
+    )
+    expect(ok.status).toBe(200)
+    expect(fx.db().Settings[0]).toMatchObject({ openTime: '07:30', closeTime: '22:30' })
   })
 })

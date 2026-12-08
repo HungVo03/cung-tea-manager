@@ -736,6 +736,7 @@ export function AccountMenu({
   name,
   roleLabel,
   initialsText,
+  avatarUrl,
   showMyShifts,
   demoAccounts,
   activeToken,
@@ -749,6 +750,7 @@ export function AccountMenu({
   name: string
   roleLabel: string
   initialsText: string
+  avatarUrl?: string
   showMyShifts: boolean
   demoAccounts?: { name: string; token: string }[]
   activeToken: string
@@ -855,7 +857,7 @@ export function AccountMenu({
             }
           }}
         >
-          {initialsText}
+          {avatarUrl ? <img src={avatarUrl} alt="" decoding="async" /> : initialsText}
         </button>
         <span className="u408-dot" aria-hidden="true" />
         {mounted && (
