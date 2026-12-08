@@ -27,6 +27,14 @@
   - **BẮT BUỘC chạy `pnpm schema:upgrade --apply`** trên Google Sheets production trước (hoặc ngay lúc) deploy Worker mới để nâng cấp thêm cột cho `Settings` (`openTime`, `closeTime`: 24 → 26 cột) và `ShiftRegistrations` (`cancelReason`: 10 → 11 cột).
   - Sau khi deploy, thực hiện UAT lại 10 TC trên Production & điện thoại thật để xác nhận chuyển trạng thái từ `Cần kiểm tra lại` sang `Đạt`.
 
+## T59 — Cấp lại mật khẩu và ngừng tài khoản, 08/12/2026
+
+- Phụ trách: Codex; trạng thái: đã triển khai và kiểm thử cục bộ, chưa triển khai production. Worktree `E:/cungteamanager-t59`, nhánh `codex/t59-account-recovery`, cơ sở `665c0e0`; chưa commit, chưa push.
+- Phạm vi: `apps/api/src/{services,openapi}.ts`, `apps/web/src/features/operations.tsx`, `apps/web/src/main.tsx`, `tests/account-management.test.ts`, `tests/account-management.spec.ts`, `tests/client.test.ts`.
+- Chủ quán có thể gửi liên kết đặt lại mật khẩu đến email nhân viên; nút xóa ngừng đăng nhập, thu hồi phiên và tắt thiết bị, giữ hồ sơ và lịch sử. API mới kiểm tra quyền chủ quán và phiên bản dữ liệu; không xóa tài khoản Firebase. Nhân viên dùng email đăng ký tại màn Quên mật khẩu hiện có.
+- Kiểm thử: `pnpm test` 139/139 (trước bài bổ sung kiểm tra lỗi Firebase); kiểm thử liên quan 11/11; `pnpm typecheck`, `pnpm lint`, `pnpm build` đạt; Playwright 3/3 trên cổng riêng, Firebase được giả lập.
+- Còn lại: chưa xác minh email Firebase thật tới hộp thư nhân viên; cần tài khoản và hộp thư thử. Nhánh T58 đang sửa các file chung nên cần đối chiếu và tích hợp cẩn thận trước khi triển khai; không đẩy thẳng lên main.
+
 ## T55 — Kiểm thử toàn dự án theo kế hoạch 50 kịch bản, 08/12/2026
 
 - Phụ trách: Antigravity; worktree `E:/cungteamanager-t55`, nhánh `antigravity/t55-full-qa` (**chưa push**, không push trực tiếp `main`), cơ sở `antigravity/t54-daily-staff-reset` (`16b5700`).

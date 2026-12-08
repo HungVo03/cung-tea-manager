@@ -51,6 +51,7 @@ export function requireThat(
 const protectedFields = ['version', 'id', 'createdAt', 'updatedAt']
 export const writeRoutes = {
   me: ['PATCH'],
+  'account-deactivate': ['POST'],
   employees: ['POST', 'PATCH'],
   roles: ['POST', 'PATCH'],
   'shift-templates': ['POST', 'PATCH'],
@@ -378,6 +379,21 @@ export function mutate(db: Tables, input: Mutation): unknown {
       update(device, { active: false }, false)
     audit(target.id, 'Thu hồi phiên đăng nhập')
     return { revoked: true, employeeId: target.id, revokedAt: now }
+  }
+  if (resource === 'account-deactivate') {
+    owner()
+    const target = byId(db.Employees, id)
+    requireThat(target.id !== me.id && target.role !== 'OWNER', 'Không thể xóa tài khoản chủ quán.', 400)
+    requireThat(
+      target.employmentStatus !== 'PENDING',
+      'Tài khoản chờ duyệt không thể xóa bằng thao tác này.',
+      409,
+    )
+    update(target, { active: false, employmentStatus: 'LEFT', sessionRevokedAt: now })
+    for (const device of db.Devices.filter((entry) => entry.employeeId === target.id && entry.active))
+      update(device, { active: false }, false)
+    audit(target.id, 'Ngừng tài khoản, giữ lịch sử')
+    return { deactivated: true }
   }
   if (resource === 'employees') {
     right(method === 'POST' ? 'employees.create' : 'employees.edit')

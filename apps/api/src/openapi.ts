@@ -16,6 +16,7 @@ import {
   pagination,
   patchInputs,
   workspaceSchema,
+  versionInput,
 } from '../../../packages/contracts/src/index.ts'
 
 export const prefix = '/api/v1'
@@ -211,6 +212,9 @@ export function openapi() {
       },
     },
     [`${prefix}/account-login`]: { post: { ...login, parameters: [], security: [] } },
+    [`${prefix}/account-deactivate/{id}`]: {
+      post: write(versionInput, z.object({ deactivated: z.literal(true) }), [pathId]),
+    },
     [`${prefix}/openapi.json`]: {
       get: {
         security: [],

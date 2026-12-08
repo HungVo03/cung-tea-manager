@@ -289,8 +289,10 @@ test('TC-13 & TC-20 UI: tạo lịch tuần bằng Sao chép tuần trước và
 
 test('TC-28 & TC-29 UI: từ chối yêu cầu điều chỉnh và vuốt duyệt hoàn tác 4s trên mobile', async ({
   browser,
+  baseURL,
 }) => {
   const context = await browser.newContext({
+    baseURL,
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
@@ -299,7 +301,7 @@ test('TC-28 & TC-29 UI: từ chối yêu cầu điều chỉnh và vuốt duyệ
     const page = await context.newPage()
     // NV gửi 2 yêu cầu điều chỉnh ở 2 ca khác nhau (hoặc 1 ca dùng demo)
     await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-owner'))
-    await page.goto('http://127.0.0.1:3100/#shifts/requests')
+    await page.goto('/#shifts/requests')
 
     const firstReject = page.getByRole('button', { name: 'Từ chối' }).first()
     if ((await firstReject.count()) > 0) {

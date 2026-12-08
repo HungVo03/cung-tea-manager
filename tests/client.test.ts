@@ -317,4 +317,12 @@ describe('Client helpers and auth refresh', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(expired).toHaveBeenCalledWith('Phiên hết hạn.')
   })
+
+  it('reports a failed password reset request instead of claiming an email was sent', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 429 })),
+    )
+    await expect(sendPasswordReset('api-key-1', 'user@example.com')).rejects.toThrow()
+  })
 })

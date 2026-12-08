@@ -760,6 +760,7 @@ function App() {
                     <Employees
                       key={authorizedPage}
                       {...props}
+                      identity={config.data?.identity}
                       workingOnly={authorizedPage.endsWith('/working')}
                     />
                   )}

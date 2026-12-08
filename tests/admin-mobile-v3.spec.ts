@@ -22,9 +22,10 @@ test('quản trị mobile mở điều phối từ Tổng quan và lọc đội 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
 
-test('vuốt thông báo có thể hoàn tác trước khi ghi nhận đã đọc', async ({ browser, request }) => {
+test('vuốt thông báo có thể hoàn tác trước khi ghi nhận đã đọc', async ({ browser, request, baseURL }) => {
   await request.post('/api/v1/demo-reset', { headers: { Authorization: 'Bearer demo-owner' }, data: {} })
   const context = await browser.newContext({
+    baseURL,
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
@@ -32,7 +33,7 @@ test('vuốt thông báo có thể hoàn tác trước khi ghi nhận đã đọ
   try {
     const page = await context.newPage()
     await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-owner'))
-    await page.goto('http://127.0.0.1:3100/#overview')
+    await page.goto('/#overview')
     await page.getByRole('button', { name: /^Thông báo/ }).click()
     const notice = page.getByRole('button', { name: /Nguyên liệu cần bổ sung/ })
     await expect(notice).toContainText('Chưa đọc')

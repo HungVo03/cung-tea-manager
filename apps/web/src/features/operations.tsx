@@ -46,6 +46,7 @@ import {
   isStaff,
   money,
   roleLabels,
+  sendPasswordReset,
   shortDate,
   staffName,
   time,
@@ -134,7 +135,14 @@ export function Generate({ data, save, close }: { data: Workspace; save: Save; c
     </Dialog>
   )
 }
-export function Employees({ data, save, token, flash, workingOnly }: PageProps & { workingOnly?: boolean }) {
+export function Employees({
+  data,
+  save,
+  token,
+  flash,
+  workingOnly,
+  identity,
+}: PageProps & { workingOnly?: boolean; identity?: { apiKey: string } }) {
   const [search, setSearch] = useState('')
   const [employeeStatus, setEmployeeStatus] = useState(workingOnly ? 'WORKING' : 'ALL')
   const [roleFilter, setRoleFilter] = useState('ALL')
@@ -143,6 +151,8 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
   const [avatarUrl, setAvatarUrl] = useState('')
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [detail, setDetail] = useState<Tables['Employees'][number]>()
+  const [accountAction, setAccountAction] = useState<'reset' | 'deactivate'>()
+  const [accountBusy, setAccountBusy] = useState(false)
   const close = () => {
     setEditing(undefined)
     setAvatarUrl('')
@@ -501,7 +511,14 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
         </Dialog>
       )}
       {detail && (
-        <EmployeeDetail data={data} detail={detail} close={() => setDetail(undefined)}>
+        <EmployeeDetail
+          data={data}
+          detail={detail}
+          close={() => {
+            setDetail(undefined)
+            setAccountAction(undefined)
+          }}
+        >
           {canLock && detail.id !== data.me.id && (detail.role !== 'OWNER' || data.me.role === 'OWNER') && (
             <div className="actions">
               <Button
@@ -512,7 +529,66 @@ export function Employees({ data, save, token, flash, workingOnly }: PageProps &
               </Button>
             </div>
           )}
+          {data.me.role === 'OWNER' && detail.role !== 'OWNER' && detail.employmentStatus !== 'PENDING' && (
+            <div className="actions">
+              {production && identity && detail.active && (
+                <Button variant="secondary" onClick={() => setAccountAction('reset')}>
+                  Cấp lại mật khẩu
+                </Button>
+              )}
+              {detail.employmentStatus !== 'LEFT' && (
+                <Button variant="secondary" onClick={() => setAccountAction('deactivate')}>
+                  Xóa tài khoản
+                </Button>
+              )}
+            </div>
+          )}
         </EmployeeDetail>
+      )}
+      {detail && accountAction && (
+        <Dialog
+          title={accountAction === 'reset' ? 'Cấp lại mật khẩu' : 'Xóa tài khoản'}
+          onClose={() => setAccountAction(undefined)}
+        >
+          <p>
+            {accountAction === 'reset'
+              ? `Gửi liên kết đặt lại mật khẩu đến ${detail.email}?`
+              : `Ngừng đăng nhập của ${detail.name}? Lịch sử ca làm, chấm công và lương vẫn được giữ lại.`}
+          </p>
+          <div className="actions">
+            <Button variant="secondary" onClick={() => setAccountAction(undefined)} disabled={accountBusy}>
+              Hủy
+            </Button>
+            <Button
+              disabled={accountBusy}
+              onClick={() => {
+                setAccountBusy(true)
+                const action =
+                  accountAction === 'reset'
+                    ? sendPasswordReset(identity?.apiKey ?? '', detail.email)
+                        .then(() => {
+                          flash('Đã yêu cầu gửi email đặt lại mật khẩu.')
+                          return true
+                        })
+                        .catch((error: Error) => {
+                          flash(error.message, true)
+                          return false
+                        })
+                    : save(`account-deactivate/${detail.id}`, { version: detail.version })
+                void action
+                  .then((success) => {
+                    if (success) {
+                      setAccountAction(undefined)
+                      setDetail(undefined)
+                    }
+                  })
+                  .finally(() => setAccountBusy(false))
+              }}
+            >
+              {accountBusy ? 'Đang xử lý…' : 'Xác nhận'}
+            </Button>
+          </div>
+        </Dialog>
       )}
     </Panel>
   )
