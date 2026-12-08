@@ -1,5 +1,12 @@
 # Bàn giao Cưng Tea Manager
 
+## T52 — Thông báo và chuyển trang trên mobile, 08/12/2026
+
+- Phụ trách: Codex. Hoàn tất sửa và kiểm thử cục bộ trên worktree `E:/cungteamanager-t52`, nhánh `codex/t52-mobile-motion`, dựa trên T51 `e0a506c`; nhánh chưa push hoặc triển khai. Commit kiểm thử RED `a9ec6e1`, commit sửa `482982a`.
+- Phạm vi: `apps/web/src/components/lucian-074.css`, `apps/web/src/main.tsx`, `apps/web/src/style.css`, `apps/web/src/admin-mobile.css`, `tests/mobile-motion.spec.ts`. Bảng thông báo mobile mở phía trên bên phải; chuyển trang con chạy lại hiệu ứng; Cấu hình dùng hiệu ứng mờ để giữ thanh lưu cố định; tôn trọng giảm chuyển động.
+- Kiểm thử: RED xác nhận 4 lỗi trước sửa; sau sửa 12/12 Playwright (mobile 360/390/430, desktop, thông báo, giảm chuyển động và chồng lấn), 128/128 Vitest, lint, typecheck và build đạt. Chưa thử điện thoại thật. Nội dung NotebookLM không tải trong phiên kiểm tra trước, nên áp dụng yêu cầu người dùng và tài liệu thiết kế T51; chưa đối chiếu đầy đủ mẫu gốc.
+- Bảng theo dõi Google Sheets trả 404 khi đọc metadata ô phục vụ cập nhật; chưa cập nhật bảng. Tiếp theo: kiểm tra điện thoại thật, đối chiếu thêm mẫu gốc khi truy cập được, review và tích hợp/triển khai theo quy trình.
+
 ## T51 — Đồng bộ giao diện crafting-ui, Brand Sound «Cưng Chime & Boba Pop», Dropdown Avatar Lucian #408 & Nhập mẻ nguyên liệu mới (Admin), 07/12/2026
 
 - Phụ trách: Antigravity (`superpowers` + `crafting-ui`: `lucian-uxui` `#408`, `#074`, `#416`, `#433` + `unslop`); trạng thái **Đã đồng bộ nền T50, push GitHub và triển khai Production**.
