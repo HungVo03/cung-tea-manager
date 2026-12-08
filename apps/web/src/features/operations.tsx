@@ -22,7 +22,12 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import type { ShiftView, Tables, Workspace } from '../../../../packages/contracts/src/index'
+import {
+  isStockBatchShiftId,
+  type ShiftView,
+  type Tables,
+  type Workspace,
+} from '../../../../packages/contracts/src/index'
 import {
   ComplaintReason,
   ComplaintSheet,
@@ -2531,9 +2536,12 @@ export function Today({ data, save, token, flash }: PageProps) {
       s.mine === 'CONFIRMED' &&
       (s.date === data.today || data.attendance.some((a) => a.shiftId === s.id && !a.outAt)),
   )
+  const todayShifts = assigned.filter((s) => s.date === data.today)
   const [choice, setChoice] = useState('')
   const shift =
     assigned.find((s) => s.id === choice) ??
+    todayShifts.find((s) => s.startsAt <= data.now && s.endsAt >= data.now) ??
+    todayShifts[0] ??
     assigned.find((s) => s.startsAt <= data.now && s.endsAt >= data.now) ??
     assigned[0]
   const event = data.attendance.find((a) => a.shiftId === shift?.id && a.employeeId === data.me.id)
@@ -2657,6 +2665,11 @@ export function Today({ data, save, token, flash }: PageProps) {
   const stockPercent = stockTotal ? Math.round((stockDone / stockTotal) * 100) : 0
   const getDraft = (id: string) => stockDraft[id] ?? { quantity: 0, good: true, note: '', checked: false }
   useEffect(() => {
+    setChoice('')
+    setStockFilter('Tất cả')
+    setStockSearch('')
+  }, [data.today])
+  useEffect(() => {
     setStockDraft({})
     setOpenIngredient(undefined)
     setCustomQuantity('')
@@ -2765,7 +2778,7 @@ export function Today({ data, save, token, flash }: PageProps) {
                   <select aria-label="Chọn ca" value={shift.id} onChange={(e) => setChoice(e.target.value)}>
                     {assigned.map((x) => (
                       <option key={x.id} value={x.id}>
-                        {x.name}
+                        {x.date === data.today ? x.name : `${x.name} (${shortDate(x.date)})`}
                       </option>
                     ))}
                   </select>
@@ -3587,7 +3600,12 @@ export function StockReports({ data }: { data: Workspace }) {
         ? r.date === data.today
         : (!filterDay || r.date === filterDay) && (!filterShift || r.shiftId === filterShift),
     )
-    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
+    .sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) ||
+        b.updatedAt.localeCompare(a.updatedAt) ||
+        b.createdAt.localeCompare(a.createdAt),
+    )
   const report = reports.find((r) => r.id === selected) ?? reports[0]
   const details = data.stock.filter((x) => x.reportId === report?.id)
   const quantityStatus = (x: (typeof details)[number]) =>
@@ -3628,7 +3646,10 @@ export function StockReports({ data }: { data: Workspace }) {
             >
               {reports.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {date(r.date)} · {data.shifts.find((s) => s.id === r.shiftId)?.name ?? 'Ca làm'}
+                  {date(r.date)} ·{' '}
+                  {isStockBatchShiftId(r.shiftId)
+                    ? 'Nhập mẻ mới (Chủ quán)'
+                    : (data.shifts.find((s) => s.id === r.shiftId)?.name ?? 'Ca làm')}
                 </option>
               ))}
             </select>

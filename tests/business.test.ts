@@ -1820,4 +1820,167 @@ describe('REST API và xung đột ghi', () => {
     expect(updated?.status).toBe('ENOUGH')
     expect(updated?.quantity).toBe(ing.minimum + 5)
   })
+
+  it('chủ quán nhập mẻ mới không khóa báo cáo ca nhân viên và hôm sau nhân viên phải kiểm lại checklist & nguyên liệu', async () => {
+    const day1 = new Date('2026-07-10T02:00:00Z') // 09:00 giờ VN ngày 2026-07-10
+    const day2 = new Date('2026-07-11T02:00:00Z') // 09:00 giờ VN ngày 2026-07-11
+    let currentTime = day1
+    let state = seed(day1)
+    state.StockReports = []
+    state.StockReportDetails = []
+    state.ChecklistResults = []
+    const app = createApi({
+      repository: coordinated(
+        async () => state,
+        async (next) => {
+          state = next
+        },
+      ),
+      mode: 'demo',
+      clock: () => currentTime,
+    })
+    const req = (path: string, role = 'owner', body?: unknown) =>
+      app.request(`/api/v1/${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          Authorization: `Bearer demo-${role}`,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+
+    const activeIngredients = state.Ingredients.filter((x) => x.active)
+    const todayStr = '2026-07-10'
+    const tomorrowStr = '2026-07-11'
+    const day1Shift = state.Shifts.find(
+      (s) =>
+        s.date === todayStr &&
+        state.ShiftRegistrations.some(
+          (r) => r.shiftId === s.id && r.employeeId === 'employee-1' && r.status === 'CONFIRMED',
+        ),
+    )
+    const day2Shift = state.Shifts.find(
+      (s) => s.date === tomorrowStr && s.templateId === day1Shift?.templateId,
+    )
+    if (!day1Shift || !day2Shift) throw new Error('Missing day1/day2 shifts in seed')
+    if (
+      !state.ShiftRegistrations.some(
+        (r) => r.shiftId === day2Shift.id && r.employeeId === 'employee-1' && r.status === 'CONFIRMED',
+      )
+    ) {
+      state.ShiftRegistrations.push({
+        id: 'reg-day2-emp1',
+        version: 1,
+        createdAt: day1.toISOString(),
+        updatedAt: day1.toISOString(),
+        shiftId: day2Shift.id,
+        employeeId: 'employee-1',
+        status: 'CONFIRMED',
+      })
+    }
+
+    // 1. Chủ quán nhập mẻ đầu ngày TRƯỚC khi nhân viên vào kiểm kho
+    const earlyBatch = await req('stock-batches', 'owner', {
+      mode: 'set',
+      items: [
+        { ingredientId: activeIngredients[0].id, quantity: activeIngredients[0].minimum + 3, note: '' },
+      ],
+      batchNote: 'Chuẩn bị đầu ngày 1',
+    })
+    expect(earlyBatch.status).toBe(200)
+
+    // Nhân viên vẫn thấy ca hôm nay CHƯA có báo cáo nguyên liệu và gửi báo cáo được bình thường
+    const staffDay1Before = ((await (await req('workspace', 'employee-1')).json()) as { data: Workspace })
+      .data
+    expect(staffDay1Before.reports.some((r) => r.shiftId === day1Shift.id)).toBe(false)
+
+    const day1ReportRes = await req('stock-reports', 'employee-1', {
+      shiftId: day1Shift.id,
+      items: activeIngredients.map((ing, idx) => ({
+        ingredientId: ing.id,
+        quantity: idx === 0 ? 0 : ing.minimum + 1,
+        good: true,
+        note: '',
+      })),
+    })
+    expect(day1ReportRes.status).toBe(200)
+
+    // Nhân viên hoàn thành 1 mục checklist ngày 1
+    const day1Task = staffDay1Before.items.find(
+      (i) =>
+        i.active &&
+        !i.requiresPhoto &&
+        staffDay1Before.checklists.some(
+          (c) =>
+            c.active && c.id === i.checklistId && c.templateId === day1Shift.templateId && !c.requiresPhoto,
+        ),
+    )
+    if (!day1Task) throw new Error('Missing checklist task for day1Shift')
+    const day1ChecklistRes = await req('checklist-results', 'employee-1', {
+      shiftId: day1Shift.id,
+      itemId: day1Task.id,
+      status: 'DONE',
+      note: '',
+    })
+    expect(day1ChecklistRes.status).toBe(200)
+
+    // 2. Sau báo cáo ngày 1, chủ quán chuẩn bị nguyên liệu mới và cập nhật số lượng
+    currentTime = new Date('2026-07-10T04:00:00Z')
+    const restockDay1 = await req('stock-batches', 'owner', {
+      mode: 'add',
+      items: [
+        {
+          ingredientId: activeIngredients[0].id,
+          quantity: activeIngredients[0].minimum + 4,
+          note: 'Đã nhập mới',
+        },
+      ],
+      batchNote: 'Bổ sung sau báo cáo sáng',
+    })
+    expect(restockDay1.status).toBe(200)
+    const ownerDay1After = ((await (await req('workspace', 'owner')).json()) as { data: Workspace }).data
+    expect(ownerDay1After.dashboard?.warnings).toBe(0)
+    // Báo cáo gốc của nhân viên ca ngày 1 vẫn được giữ nguyên
+    const originalStaffReport = ownerDay1After.reports.find((r) => r.shiftId === day1Shift.id)
+    expect(originalStaffReport).toBeDefined()
+    const originalDetail = ownerDay1After.stock.find(
+      (d) => d.reportId === originalStaffReport?.id && d.ingredientId === activeIngredients[0].id,
+    )
+    expect(originalDetail?.quantity).toBe(0)
+
+    // 3. Hôm sau (ngày 2): dù chủ quán có cập nhật thêm mẻ sáng sớm, nhân viên vào ca mới vẫn phải kiểm lại toàn bộ checklist & nguyên liệu
+    currentTime = day2
+    const restockDay2Morning = await req('stock-batches', 'owner', {
+      mode: 'set',
+      items: [
+        { ingredientId: activeIngredients[0].id, quantity: activeIngredients[0].minimum + 5, note: '' },
+      ],
+      batchNote: 'Chuẩn bị sáng ngày 2',
+    })
+    expect(restockDay2Morning.status).toBe(200)
+
+    const staffDay2 = ((await (await req('workspace', 'employee-1')).json()) as { data: Workspace }).data
+    expect(staffDay2.today).toBe(tomorrowStr)
+    expect(staffDay2.reports.some((r) => r.shiftId === day2Shift.id)).toBe(false)
+    expect(staffDay2.results.some((r) => r.shiftId === day2Shift.id)).toBe(false)
+
+    // Nhân viên gửi lại báo cáo nguyên liệu & checklist ngày 2 thành công
+    const day2ReportRes = await req('stock-reports', 'employee-1', {
+      shiftId: day2Shift.id,
+      items: activeIngredients.map((ing) => ({
+        ingredientId: ing.id,
+        quantity: ing.minimum + 2,
+        good: true,
+        note: '',
+      })),
+    })
+    expect(day2ReportRes.status).toBe(200)
+    const day2ChecklistRes = await req('checklist-results', 'employee-1', {
+      shiftId: day2Shift.id,
+      itemId: day1Task.id,
+      status: 'DONE',
+      note: '',
+    })
+    expect(day2ChecklistRes.status).toBe(200)
+  })
 })

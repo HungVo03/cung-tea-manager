@@ -147,6 +147,39 @@ test.describe('T51 — Đồng bộ màu, Dropdown Avatar #408, Brand Sound & Nh
     const res = await responsePromise
     expect(res.ok()).toBe(true)
     await expect(dialog).toBeHidden()
+    await expect(page.getByLabel('Chọn báo cáo')).toContainText('Nhập mẻ mới (Chủ quán)')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  })
+
+  test('Chủ quán nhập mẻ mới không làm khóa phần kiểm tra nguyên liệu hằng ngày của nhân viên', async ({
+    page,
+    request,
+  }) => {
+    await request.post('/api/v1/demo-reset', { headers: { Authorization: 'Bearer demo-owner' }, data: {} })
+    const wsRes = await request.get('/api/v1/workspace', {
+      headers: { Authorization: 'Bearer demo-owner' },
+    })
+    const ws = (await wsRes.json()) as {
+      data: { ingredients: { id: string; active: boolean; minimum: number }[] }
+    }
+    const firstActive = ws.data.ingredients.find((x) => x.active)
+    expect(firstActive).toBeDefined()
+    const batchRes = await request.post('/api/v1/stock-batches', {
+      headers: { Authorization: 'Bearer demo-owner' },
+      data: {
+        mode: 'set',
+        items: [{ ingredientId: firstActive?.id, quantity: (firstActive?.minimum ?? 1) + 5, note: '' }],
+        batchNote: 'Chuẩn bị nguyên liệu đầu ngày',
+      },
+    })
+    expect(batchRes.ok()).toBe(true)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-employee-1'))
+    await page.goto('/#today')
+
+    await expect(page.getByRole('button', { name: 'Gửi báo cáo' })).toBeVisible()
+    await expect(page.getByText(/Đã kiểm 0\//)).toBeVisible()
+    await expect(page.locator('.today-stock-status.unchecked').first()).toBeVisible()
   })
 })

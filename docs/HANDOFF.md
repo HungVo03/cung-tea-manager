@@ -1,5 +1,15 @@
 # Bàn giao Cưng Tea Manager
 
+## T54 — Tách mẻ nhập kho của chủ quán khỏi báo cáo ca nhân viên & đảm bảo reset hằng ngày trang Nhân viên, 08/12/2026
+
+- Phụ trách: Antigravity; worktree `E:/cungteamanager-t54`, nhánh `antigravity/t54-daily-staff-reset` (chưa push), gốc `origin/main` `717558c`.
+- Phạm vi file: `packages/contracts/src/index.ts`, `apps/api/src/services.ts`, `apps/api/src/views.ts`, `apps/web/src/features/dashboard.tsx`, `apps/web/src/features/operations.tsx`, `tests/business.test.ts`, `tests/ui-brand-sound-batch.spec.ts`, `docs/HANDOFF.md`.
+- Tóm tắt thay đổi:
+  - **Tách `POST /api/v1/stock-batches` khỏi `shiftId` của ca nhân viên**: thêm helper `stockBatchShiftId` / `isStockBatchShiftId` (`batch:YYYY-MM-DD`, không đổi schema 15 tab Google Sheets). Khi chủ quán chuẩn bị nguyên liệu mới và cập nhật số lượng qua `Nhập mẻ mới`, hệ thống lưu riêng vào `batch:YYYY-MM-DD`, giữ nguyên báo cáo gốc của nhân viên, cập nhật cảnh báo kho mới nhất trên Dashboard (`views.ts`, `dashboard.tsx`) và `Công việc → Nguyên liệu` (`StockReports` hiển thị nhãn `Nhập mẻ mới (Chủ quán)`), đồng thời **không bao giờ khóa hoặc chặn ca làm của nhân viên** gửi báo cáo nguyên liệu hằng ngày.
+  - **Đảm bảo reset hằng ngày trên trang Nhân viên (`#today`)**: ưu tiên chọn ca của `data.today` trước các ca tồn đọng chưa chấm công ra từ hôm trước (vẫn giữ ca cũ trong dropdown kèm ngày nếu cần tan ca), và tự reset `choice`/bộ lọc/bản nháp khi đổi ngày `data.today` hoặc đổi `shift.id`, đảm bảo sang ngày hôm sau mọi mục checklist và nguyên liệu đều trở về trạng thái chưa kiểm để nhân viên kiểm tra lại từ đầu.
+- Kiểm chứng: `pnpm lint` (113 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm test` (**129/129** Vitest trên 15 tệp), `pnpm build` (đạt), Playwright E2E (**12/12** đạt trên `tests/ui-brand-sound-batch.spec.ts`, `tests/staff-v3.spec.ts`, `tests/today-mobile.spec.ts`).
+- Lưu ý / Tiếp theo: Nhánh cục bộ chưa push và chưa deploy production; chưa cập nhật bảng tiến độ Google Sheets. Nếu duyệt có thể push nhánh, mở PR vào `main` và deploy Cloudflare Workers production (`--keep-vars`).
+
 ## T53 — Hiệu ứng mở ứng dụng, chuyển trang, thông báo và tab, 08/12/2026
 
 - Phụ trách: Codex; worktree `E:/cungteamanager-t53`, nhánh `codex/t53-app-motion`, gốc `origin/main` `3a58505`. Commit kiểm thử `716331a`, mã `d10899a`.

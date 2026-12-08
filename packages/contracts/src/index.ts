@@ -27,6 +27,8 @@ export function checklistDue(shift: { date: string; startsAt: string }, dueTime:
   if (due < Date.parse(shift.startsAt)) due += 86400000
   return new Date(due).toISOString()
 }
+export const stockBatchShiftId = (date: string) => `batch:${date}`
+export const isStockBatchShiftId = (shiftId: string) => shiftId.startsWith('batch:')
 const count = z.number().int().nonnegative()
 const money = z.number().int().min(-1e9).max(1e9)
 const positive = count.min(1)

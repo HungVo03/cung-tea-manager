@@ -1,4 +1,4 @@
-import { checklistDue } from '../../../packages/contracts/src/index.ts'
+import { checklistDue, isStockBatchShiftId } from '../../../packages/contracts/src/index.ts'
 import { permissionParent, permissions } from '../../../packages/contracts/src/permissions.ts'
 import type { Actor, Dashboard, Role, Tables, Workspace } from '../../../packages/contracts/src/index.ts'
 import {
@@ -182,7 +182,11 @@ export function dashboard(
       : 0,
     tasksDone: results.length,
     tasksTotal: tasks,
-    stockReports: new Set(db.StockReports.filter((x) => x.date === today).map((x) => x.shiftId)).size,
+    stockReports: new Set(
+      db.StockReports.filter((x) => x.date === today && !isStockBatchShiftId(x.shiftId)).map(
+        (x) => x.shiftId,
+      ),
+    ).size,
     shiftCount: current.length,
     missingStockReports: current.filter(
       (s) => s.startsAt <= nowIso && !db.StockReports.some((r) => r.shiftId === s.id),

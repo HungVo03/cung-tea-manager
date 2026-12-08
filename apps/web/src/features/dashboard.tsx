@@ -51,7 +51,13 @@ export function DashboardPage({
     )
   const today = data.shifts.filter((s) => s.date === data.today)
   const recentReportIds = new Set(data.reports.filter((x) => x.date === data.today).map((x) => x.id))
-  const alerts = data.stock.filter((s) => recentReportIds.has(s.reportId) && s.status !== 'ENOUGH')
+  const latestTodayStock = new Map<string, (typeof data.stock)[number]>()
+  for (const detail of data.stock
+    .filter((s) => recentReportIds.has(s.reportId))
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.createdAt.localeCompare(b.createdAt))) {
+    latestTodayStock.set(detail.ingredientId, detail)
+  }
+  const alerts = Array.from(latestTodayStock.values()).filter((s) => s.status !== 'ENOUGH')
   const canPayroll = can(data, 'payroll')
   const canWork = can(data, 'work')
   const canAttendance = can(data, 'attendance')

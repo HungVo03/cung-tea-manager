@@ -6,6 +6,7 @@ import {
   inputs,
   permissions,
   roleSchema,
+  stockBatchShiftId,
   tableNames,
   databaseSchema,
   patchInputs,
@@ -1256,28 +1257,22 @@ export function mutate(db: Tables, input: Mutation): unknown {
     for (const item of req.items) byId(active, item.ingredientId)
 
     const today = vietnamDay(now)
+    const targetDate = req.shiftId ? byId(db.Shifts, req.shiftId).date : today
+    const batchShiftId = stockBatchShiftId(targetDate)
     const latestSnapshotByIngredient = new Map<string, Tables['StockReportDetails'][number]>()
-    for (const detail of [...db.StockReportDetails].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
+    for (const detail of [...db.StockReportDetails].sort(
+      (a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.createdAt.localeCompare(b.createdAt),
+    )) {
       latestSnapshotByIngredient.set(detail.ingredientId, detail)
     }
 
-    let targetReport = req.shiftId
-      ? db.StockReports.find((x) => x.shiftId === req.shiftId)
-      : [...db.StockReports]
-          .filter((x) => x.date === today)
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+    let targetReport = db.StockReports.find((x) => x.shiftId === batchShiftId)
 
     if (!targetReport) {
-      const targetShift = req.shiftId
-        ? byId(db.Shifts, req.shiftId)
-        : (db.Shifts.find((s) => s.date === today && s.startsAt <= now && s.endsAt >= now) ??
-          db.Shifts.find((s) => s.date === today) ??
-          [...db.Shifts].sort((a, b) => b.date.localeCompare(a.date))[0])
-      requireThat(targetShift, 'Chưa có ca làm để gắn mẻ nguyên liệu mới.', 400)
       targetReport = insert(db.StockReports, {
-        shiftId: targetShift.id,
+        shiftId: batchShiftId,
         employeeId: me.id,
-        date: targetShift.date,
+        date: targetDate,
       })
       for (const ing of active) {
         const snap = latestSnapshotByIngredient.get(ing.id)
@@ -1299,13 +1294,13 @@ export function mutate(db: Tables, input: Mutation): unknown {
     const updatedDetails: Tables['StockReportDetails'][number][] = []
     for (const item of req.items) {
       const ingredient = byId(active, item.ingredientId)
+      const latestSnap = latestSnapshotByIngredient.get(item.ingredientId)
       let detail = db.StockReportDetails.find(
         (d) => d.reportId === targetReport.id && d.ingredientId === item.ingredientId,
       )
       if (!detail) {
-        const snap = latestSnapshotByIngredient.get(item.ingredientId)
-        const baseQty = snap?.quantity ?? 0
-        const baseGood = snap?.good ?? true
+        const baseQty = latestSnap?.quantity ?? 0
+        const baseGood = latestSnap?.good ?? true
         detail = insert(db.StockReportDetails, {
           reportId: targetReport.id,
           ingredientId: item.ingredientId,
@@ -1316,9 +1311,9 @@ export function mutate(db: Tables, input: Mutation): unknown {
           quantityStatus: classify(baseQty, ingredient.minimum, true) as 'ENOUGH' | 'LOW' | 'OUT',
         })
       }
-      const prevStatus = detail.status
-      const nextQuantity =
-        req.mode === 'add' ? Number((detail.quantity + item.quantity).toFixed(3)) : item.quantity
+      const prevStatus = latestSnap?.status ?? detail.status
+      const baseQty = latestSnap?.quantity ?? detail.quantity
+      const nextQuantity = req.mode === 'add' ? Number((baseQty + item.quantity).toFixed(3)) : item.quantity
       const nextStatus = classify(nextQuantity, ingredient.minimum, true)
       const nextQtyStatus = nextStatus as 'ENOUGH' | 'LOW' | 'OUT'
       if (prevStatus !== 'ENOUGH' && nextStatus === 'ENOUGH') resolvedCount += 1
@@ -1347,8 +1342,14 @@ export function mutate(db: Tables, input: Mutation): unknown {
       updatedAt: now,
     })
 
-    const reportDetails = db.StockReportDetails.filter((d) => d.reportId === targetReport.id)
-    const alerts = reportDetails.filter((d) => d.status !== 'ENOUGH').length
+    const dateReportIds = new Set(db.StockReports.filter((r) => r.date === targetDate).map((r) => r.id))
+    const latestDateDetails = new Map<string, Tables['StockReportDetails'][number]>()
+    for (const d of db.StockReportDetails.filter((x) => dateReportIds.has(x.reportId)).sort(
+      (a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.createdAt.localeCompare(b.createdAt),
+    )) {
+      latestDateDetails.set(d.ingredientId, d)
+    }
+    const alerts = Array.from(latestDateDetails.values()).filter((d) => d.status !== 'ENOUGH').length
     const notifTitle = alerts > 0 ? 'Cảnh báo nguyên liệu' : 'Đã bổ sung mẻ nguyên liệu'
     const notifBody =
       alerts > 0
