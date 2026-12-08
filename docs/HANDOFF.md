@@ -1,5 +1,13 @@
 # Bàn giao Cưng Tea Manager
 
+## T60 — Tích hợp T58 và T59, triển khai production, 08/12/2026
+
+- Phụ trách: Codex; trạng thái: đã triển khai, còn UAT điện thoại và email thật. Worktree `E:/cungteamanager-t60`, nhánh `codex/t60-integrate-release` đã push; commit mã `5df00da`, gồm T58 `80ccd2e` và thay đổi T59.
+- Kiểm thử bản tích hợp: 149/149 Vitest, 84/84 Playwright, lint, typecheck, build và Wrangler dry-run đạt. Hai bài Playwright được bỏ URL cứng cổng 3100 để chạy độc lập trên cổng 3160.
+- Nâng cấp Sheets production: tạm bảo trì API/cron, đợi lượt ghi, sao lưu riêng tư, bổ sung `ShiftRegistrations.cancelReason` và `Settings.openTime`, `Settings.closeTime` bằng batch tương đương `schema:upgrade`; đọc lại tiêu đề và số cột đúng. Không dùng `schema:upgrade` CLI do không có biến xác thực trong shell.
+- Bản sao trước nâng cấp: `https://docs.google.com/spreadsheets/d/1TtLExDjtJjnVmHtxBzuduv9QpYiVonLPl6qre5rxs7M/edit` (riêng tư). Production Worker `f35880c1-aa17-4638-82a1-64fadbf27443`; mã trước bảo trì `9970745a-6de1-462f-a4e6-d88f8541d3d8` không tương thích trực tiếp với schema mới nếu rollback.
+- Smoke: `/`, `/api/v1/config`, `/api/v1/openapi.json`, manifest trả 200; workspace không đăng nhập trả 401; cấu hình identity/push có mặt. Đăng nhập chủ quán hiện hữu tải danh sách nhân viên thật và thấy nút cấp lại mật khẩu/xóa tài khoản. Chưa gửi email thật, chưa thao tác xóa trên production, chưa UAT 10 kịch bản và điện thoại thật.
+
 ## T58 — Sửa toàn bộ 10 lỗi theo báo cáo tab Kịch bản kiểm thử, 08/12/2026
 
 - Phụ trách: Antigravity; worktree `E:/cungteamanager-t58`, nhánh `antigravity/t58-qa-fixes` (**cục bộ, chưa push, chưa deploy production**), cơ sở `antigravity/t55-full-qa` (`665c0e0`, trên nền production T54 `16b5700`). Không sửa checkout chính `E:/cungteamanager`.
