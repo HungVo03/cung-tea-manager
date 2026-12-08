@@ -102,6 +102,11 @@ export const detailInput = z.object({
   good: z.boolean(),
   note,
 })
+export const stockBatchItemInput = z.object({
+  ingredientId: id,
+  quantity: z.number().nonnegative().max(100000),
+  note,
+})
 export const entities = {
   Employees: base.extend(employeeInput.shape).extend({ sessionRevokedAt: instant.optional() }),
   Roles: base.extend({ code: roleSchema, name }),
@@ -434,6 +439,17 @@ export const inputs = {
   }),
   ingredients: ingredientInput,
   'stock-reports': z.object({ shiftId: id, items: z.array(detailInput).min(1).max(200) }),
+  'stock-batches': z
+    .object({
+      shiftId: id.optional(),
+      mode: z.enum(['add', 'set']).default('add'),
+      items: z.array(stockBatchItemInput).min(1).max(200),
+      batchNote: note,
+    })
+    .refine(
+      (v) => v.mode === 'set' || v.items.every((item) => item.quantity > 0),
+      'Số lượng nhập mẻ mới phải lớn hơn 0.',
+    ),
   devices: z.object({ label: name, token: z.string().min(1).max(4096), active: z.boolean() }),
   settings: settingsInput,
 } as const

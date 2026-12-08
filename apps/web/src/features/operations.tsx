@@ -2807,6 +2807,11 @@ export function Today({ data, save, token, flash }: PageProps) {
         </div>
       </div>
       <div id="staff-stock-anchor" className="today-tabs" role="tablist" aria-label="Nội dung ca">
+        <span
+          className="today-tabs-thumb"
+          data-active-index={todayTab === 'stock' ? 0 : 1}
+          aria-hidden="true"
+        />
         <button
           type="button"
           role="tab"

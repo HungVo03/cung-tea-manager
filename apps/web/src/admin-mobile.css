@@ -99,15 +99,6 @@
 
 @media (max-width: 849px) {
   .admin-shell:is([data-admin-page="overview"], :has(.admin-v5-shifts, .admin-v5-settings)) {
-    --bg: #f3f5f6;
-    --surface: #fff;
-    --surface-raised: #f6f8f9;
-    --green: #194a36;
-    --green-soft: #e6eeea;
-    --text: #16202d;
-    --text-muted: #596575;
-    --border: #e1e6e9;
-    --border-strong: #cbd4dc;
     --admin-nav-height: calc(61px + max(4px, env(safe-area-inset-bottom)));
     color: var(--text);
     background: var(--bg);
@@ -116,7 +107,7 @@
   .admin-shell:is([data-admin-page="overview"], :has(.admin-v5-shifts, .admin-v5-settings)) .topbar {
     min-height: 60px;
     padding-block: 8px;
-    background: var(--admin-green);
+    background: var(--green);
     color: #fff;
     box-shadow: none;
     border-bottom: 0;
@@ -231,7 +222,7 @@
   }
 
   .admin-v5-hero-heading p {
-    color: #d9ede4;
+    color: rgba(253, 251, 247, 0.84);
     font-size: 12px;
   }
 
@@ -449,7 +440,7 @@
   }
 
   .admin-v5-week-days button[aria-pressed="true"] span {
-    color: #d9ede4;
+    color: rgba(253, 251, 247, 0.84);
   }
 
   .admin-v5-calendar h2 {
@@ -615,7 +606,7 @@
   }
 
   .view-stage:has(.admin-v5-settings) {
-    animation: none;
+    animation-name: settings-view-enter;
   }
 
   .admin-v5-settings-save {
@@ -625,7 +616,7 @@
     padding: 8px 16px;
     border-top: 1px solid var(--border);
     background: var(--surface);
-    box-shadow: 0 -2px 8px #16202d0a;
+    box-shadow: 0 -2px 8px rgba(24, 56, 44, 0.06);
   }
 
   .admin-v5-settings-save .btn {

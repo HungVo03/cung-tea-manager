@@ -182,6 +182,9 @@ describe('Điều hướng và phân quyền theo vai trò', () => {
     expect(resolveNotificationRoute(owner, { ...n, title: 'Cảnh báo nguyên liệu', page: 'work' })).toBe(
       'work/stock',
     )
+    expect(resolveNotificationRoute(owner, { ...n, title: 'Đã bổ sung mẻ nguyên liệu', page: 'work' })).toBe(
+      'work/stock',
+    )
     expect(
       resolveNotificationRoute(employee, { ...n, title: 'Checklist đã được kiểm tra', page: 'today' }),
     ).toBe('today')

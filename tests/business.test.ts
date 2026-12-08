@@ -1715,4 +1715,109 @@ describe('REST API và xung đột ghi', () => {
     )
     expect(validV6.status).toBe(200)
   })
+
+  it('nhập mẻ nguyên liệu mới cho Admin tự động cập nhật tồn kho, cảnh báo và dashboard', async () => {
+    const { call } = fixture('demo')
+    const read = async (role = 'owner') =>
+      ((await (await call('workspace', undefined, role)).json()) as { data: Workspace }).data
+    const before = await read()
+    const lowOrOut = before.stock.filter((d) => d.status === 'OUT' || d.status === 'LOW')
+    expect(lowOrOut.length).toBeGreaterThan(0)
+    const warningsBefore = before.dashboard?.warnings ?? 0
+    expect(warningsBefore).toBeGreaterThan(0)
+
+    // 1. Nhân viên thường bị từ chối 403
+    const staffRes = await call(
+      'stock-batches',
+      {
+        mode: 'add',
+        items: [{ ingredientId: lowOrOut[0].ingredientId, quantity: 10, note: '' }],
+        batchNote: '',
+      },
+      'employee-1',
+    )
+    expect(staffRes.status).toBe(403)
+
+    // 2. mode add với quantity = 0 bị từ chối 400
+    const zeroRes = await call('stock-batches', {
+      mode: 'add',
+      items: [{ ingredientId: lowOrOut[0].ingredientId, quantity: 0, note: '' }],
+      batchNote: '',
+    })
+    expect(zeroRes.status).toBe(400)
+
+    // 3. Chủ quán nhập mẻ mới bổ sung đủ cho toàn bộ mặt hàng đang thiếu/hết
+    const restockItems = Array.from(new Set(lowOrOut.map((d) => d.ingredientId))).map((ingredientId) => {
+      const ing = before.ingredients.find((i) => i.id === ingredientId)
+      const latest = before.stock.find((d) => d.ingredientId === ingredientId)
+      if (!ing || !latest) throw new Error('Missing seed ingredient or stock detail')
+      return {
+        ingredientId,
+        quantity: Math.max(1, ing.minimum - latest.quantity + 2),
+        note: 'Mẻ nấu sáng',
+      }
+    })
+    const batchRes = await call('stock-batches', {
+      mode: 'add',
+      items: restockItems,
+      batchNote: 'Nhập mẻ mới quầy pha chế',
+    })
+    expect(batchRes.status).toBe(200)
+    const batchJson = (await batchRes.json()) as {
+      data: { alerts: number; resolvedCount: number; updated: { status: string }[] }
+    }
+    expect(batchJson.data.resolvedCount).toBeGreaterThan(0)
+    expect(batchJson.data.updated.every((u) => u.status === 'ENOUGH')).toBe(true)
+
+    const after = await read()
+    expect(after.dashboard?.warnings ?? 0).toBeLessThan(warningsBefore)
+
+    // 4. Kiểm tra mode set về 0 tạo trạng thái OUT và cảnh báo cho quản lý
+    const targetIng = before.ingredients.find((i) => i.active)
+    if (!targetIng) throw new Error('Missing active ingredient')
+    const setZeroRes = await call('stock-batches', {
+      mode: 'set',
+      items: [{ ingredientId: targetIng.id, quantity: 0, note: 'Hết hàng thực tế' }],
+      batchNote: '',
+    })
+    expect(setZeroRes.status).toBe(200)
+    const setZeroJson = (await setZeroRes.json()) as { data: { alerts: number } }
+    expect(setZeroJson.data.alerts).toBeGreaterThan(0)
+    const managerView = await read('manager')
+    expect(managerView.notifications.some((n) => n.title === 'Cảnh báo nguyên liệu')).toBe(true)
+  })
+
+  it('nhập mẻ nguyên liệu mới tự tạo báo cáo gắn ca trong ngày khi hôm nay chưa có báo cáo', async () => {
+    const db = seed(now)
+    db.StockReports = []
+    db.StockReportDetails = []
+    let state = db
+    const app = createApi({
+      repository: coordinated(
+        async () => state,
+        async (next) => {
+          state = next
+        },
+      ),
+      mode: 'demo',
+      clock: () => now,
+    })
+    const ing = state.Ingredients.find((x) => x.active)
+    if (!ing) throw new Error('Missing active ingredient')
+    const res = await app.request('/api/v1/stock-batches', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'add',
+        items: [{ ingredientId: ing.id, quantity: ing.minimum + 5, note: '' }],
+        batchNote: 'Mẻ đầu ngày',
+      }),
+    })
+    expect(res.status).toBe(200)
+    expect(state.StockReports.length).toBe(1)
+    expect(state.StockReportDetails.length).toBe(state.Ingredients.filter((x) => x.active).length)
+    const updated = state.StockReportDetails.find((d) => d.ingredientId === ing.id)
+    expect(updated?.status).toBe('ENOUGH')
+    expect(updated?.quantity).toBe(ing.minimum + 5)
+  })
 })

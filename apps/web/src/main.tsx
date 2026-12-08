@@ -2,10 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowRight,
   Bell,
   CalendarDays,
-  Check,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -16,7 +14,6 @@ import {
   House,
   LayoutDashboard,
   Leaf,
-  LogOut,
   PackageOpen,
   Store,
   UserRound,
@@ -32,7 +29,7 @@ import '@fontsource/be-vietnam-pro/latin-500.css'
 import '@fontsource/be-vietnam-pro/latin-600.css'
 import '@fontsource/be-vietnam-pro/latin-700.css'
 import type { Workspace } from '../../../packages/contracts/src/index'
-import { Button, Dialog, Empty } from './components/ui'
+import { Empty } from './components/ui'
 import {
   ApiError,
   api,
@@ -46,16 +43,18 @@ import {
   time,
 } from './lib/client'
 import { resolveAuthorizedRoute, resolveNotificationRoute, visibleNavIds } from './lib/navigation'
+import { playBrandSound } from './lib/brand-sound'
 import type { PushConfig } from './lib/push'
 import { notificationCategory } from './lib/notifications'
 import type { Save } from './features/operations'
 import { LoginPage, type DemoAccount, type PendingBoxState } from './features/login'
-import { LucianToast, NotificationBellButton, NotificationCenter } from './components/lucian'
+import { AccountMenu, LucianToast, NotificationBellButton, NotificationCenter } from './components/lucian'
 import { undoDuration } from './components/staff-ui'
 import { ReviewQueueContext, UndoReview, useSwipeReview, type ReviewQueue } from './features/review-swipe'
 import './components/lucian-tokens.css'
 import './components/lucian-074.css'
 import './components/lucian-403.css'
+import './components/lucian-408.css'
 import './components/lucian-416.css'
 import './components/lucian-433.css'
 import './components/lucian-435.css'
@@ -201,7 +200,7 @@ function App() {
     () => sessionStorage.getItem('cung-tea-session') ?? localStorage.getItem('cung-tea-session'),
   )
   const [page, setPage] = useState(() => location.hash.slice(1))
-  const [popup, setPopup] = useState<'bell' | 'account' | 'generate' | 'profile'>()
+  const [popup, setPopup] = useState<'bell' | 'account' | 'generate'>()
   const bellRef = useRef<HTMLButtonElement>(null)
   const [toast, setToast] = useState<{ message: string; error: boolean; id: number }>()
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
@@ -409,6 +408,19 @@ function App() {
       return false
     }
   }
+  const unread = info.data?.notifications.filter((x) => !x.read).length ?? 0
+  const prevUnreadRef = useRef<{ session: string; count: number } | null>(null)
+  useEffect(() => {
+    if (!info.data || !active) {
+      prevUnreadRef.current = null
+      return
+    }
+    const prev = prevUnreadRef.current
+    if (prev && prev.session === active && unread > prev.count) {
+      void playBrandSound()
+    }
+    prevUnreadRef.current = { session: active, count: unread }
+  }, [active, info.data, unread])
   if (config.isPending)
     return (
       <div className="login">
@@ -500,7 +512,6 @@ function App() {
     profile: 'Hồ sơ và cài đặt tài khoản',
   }
   const props = data ? { data, save, token: active, flash } : undefined
-  const unread = data?.notifications.filter((x) => !x.read).length ?? 0
   const pendingShiftsCount = data
     ? data.requests.filter((r) => r.status === 'PENDING').length +
       data.registrations.filter((r) => r.cancelStatus === 'PENDING').length
@@ -591,7 +602,11 @@ function App() {
               <small>v2.0</small>
             </div>
           )}
-          <button type="button" className="sidebar-profile" onClick={() => setPopup('account')}>
+          <button
+            type="button"
+            className="sidebar-profile"
+            onClick={() => setPopup(popup === 'account' ? undefined : 'account')}
+          >
             <span className="avatar">{initials(data?.me.name ?? 'Cưng Tea')}</span>
             <span>
               <strong>{data?.me.name ?? 'Cưng Tea'}</strong>
@@ -648,7 +663,11 @@ function App() {
           )}
           <div className="header-actions">
             {data?.mode === 'demo' && (
-              <button type="button" className="demo-pill" onClick={() => setPopup('account')}>
+              <button
+                type="button"
+                className="demo-pill"
+                onClick={() => setPopup(popup === 'account' ? undefined : 'account')}
+              >
                 <i /> Demo <ChevronDown size={13} />
               </button>
             )}
@@ -658,23 +677,25 @@ function App() {
               open={popup === 'bell'}
               onToggle={() => setPopup(popup === 'bell' ? undefined : 'bell')}
             />
-            <button
-              type="button"
-              className="avatar header-avatar admin-mobile-account"
-              aria-label={staff ? 'Tài khoản và vai trò' : 'Tài khoản & Ca của tôi'}
-              onClick={() => setPopup(staff ? 'account' : 'profile')}
-            >
-              {initials(data?.me.name ?? 'Cưng Tea')}
-            </button>
-            {!staff && (
-              <button
-                type="button"
-                className="avatar header-avatar admin-desktop-account"
-                aria-label="Tài khoản và vai trò"
-                onClick={() => setPopup('account')}
-              >
-                {initials(data?.me.name ?? 'Cưng Tea')}
-              </button>
+            {data && (
+              <AccountMenu
+                open={popup === 'account'}
+                onOpenChange={(next) => setPopup(next ? 'account' : undefined)}
+                name={data.me.name}
+                roleLabel={
+                  data.roles.find((r) => r.code === data.me.role)?.name ??
+                  roleLabels[data.me.role] ??
+                  data.me.role
+                }
+                initialsText={initials(data.me.name)}
+                showMyShifts={!staff && data.me.role !== 'OWNER'}
+                demoAccounts={data.mode === 'demo' ? accounts : undefined}
+                activeToken={active}
+                onSelectDemoAccount={(nextToken) => login(nextToken, undefined, true)}
+                onOpenProfile={() => go(staff ? 'profile' : 'more/account')}
+                onOpenMyShifts={() => go('shifts/mine')}
+                onLogout={logout}
+              />
             )}
           </div>
         </header>
@@ -697,7 +718,7 @@ function App() {
             <Loading />
           ) : (
             <Suspense fallback={<Loading />}>
-              <div className="view-stage" key={`${active}:${current.id}`}>
+              <div className="view-stage" key={`${active}:${authorizedPage}`}>
                 <ReviewQueueContext.Provider value={reviewQueue}>
                   {current.id === 'overview' && (
                     <DashboardPage {...props} go={go} generate={() => setPopup('generate')} />
@@ -803,80 +824,6 @@ function App() {
           )
         })}
       </nav>
-      {popup === 'account' && data && (
-        <Dialog title="Tài khoản" onClose={() => setPopup(undefined)}>
-          <div className="profile-head">
-            <span className="avatar">{initials(data.me.name)}</span>
-            <div>
-              <strong>{data.me.name}</strong>
-              <small>
-                {data.roles.find((r) => r.code === data.me.role)?.name ??
-                  roleLabels[data.me.role] ??
-                  data.me.role}
-              </small>
-            </div>
-          </div>
-          {data.mode === 'demo' && (
-            <div className="login-options">
-              <h3>Đổi vai trò demo</h3>
-              {accounts.map((a) => (
-                <Button
-                  variant={active === a.token ? 'primary' : 'secondary'}
-                  key={a.token}
-                  onClick={() => login(a.token, undefined, true)}
-                >
-                  {a.name}
-                  {active === a.token ? <Check size={17} /> : <ArrowRight size={17} />}
-                </Button>
-              ))}
-            </div>
-          )}
-          <Button variant="ghost" onClick={logout}>
-            <LogOut size={16} /> Đăng xuất
-          </Button>
-        </Dialog>
-      )}
-      {popup === 'profile' && data && (
-        <Dialog
-          title={data.me.role === 'OWNER' ? 'Tài khoản' : 'Tài khoản & Ca của tôi'}
-          onClose={() => setPopup(undefined)}
-        >
-          <div className="profile-head">
-            <span className="avatar">{initials(data.me.name)}</span>
-            <div>
-              <strong>{data.me.name}</strong>
-              <small>{roleLabels[data.me.role] ?? data.me.role}</small>
-            </div>
-          </div>
-          <div className="stack">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setPopup(undefined)
-                go('more/account')
-              }}
-            >
-              Cài đặt tài khoản
-            </Button>
-            {data.me.role !== 'OWNER' && (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setPopup(undefined)
-                  go('shifts/mine')
-                }}
-              >
-                Ca của tôi
-              </Button>
-            )}
-            {data.mode === 'demo' && (
-              <Button variant="ghost" onClick={() => setPopup('account')}>
-                Đổi vai trò demo
-              </Button>
-            )}
-          </div>
-        </Dialog>
-      )}
       {data && (
         <NotificationCenter
           open={popup === 'bell'}
