@@ -1,6 +1,7 @@
 // Lucian UX/UI Prompt #074, #416, #433, #435, #014, #403 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
 import {
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -597,6 +598,15 @@ export function NotificationCenter({
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
   const { enabled: soundEnabled, toggle: toggleSound } = useBrandSoundSetting()
   const closeTimer = useRef<number | undefined>(undefined)
+  const panelRef = useRef<HTMLElement>(null)
+
+  useLayoutEffect(() => {
+    if (!open || !mounted || !panelRef.current || !bellRef?.current) return
+    const panel = panelRef.current
+    const bell = bellRef.current.getBoundingClientRect()
+    panel.style.setProperty('--bell-x', `${bell.left + bell.width / 2 - panel.offsetLeft}px`)
+    panel.style.setProperty('--bell-y', `${bell.top + bell.height / 2 - panel.offsetTop}px`)
+  }, [open, mounted, bellRef])
 
   useEffect(() => {
     window.clearTimeout(closeTimer.current)
@@ -616,7 +626,7 @@ export function NotificationCenter({
     closeTimer.current = window.setTimeout(() => {
       setMounted(false)
       setClosing(false)
-    }, 180)
+    }, 300)
   }, [open, mounted])
 
   useEffect(() => () => window.clearTimeout(closeTimer.current), [])
@@ -644,6 +654,7 @@ export function NotificationCenter({
         onClick={onClose}
       />
       <section
+        ref={panelRef}
         id="notification-panel"
         className={clsx('u074-pan notification-panel', closing && 'is-closed')}
         role="dialog"

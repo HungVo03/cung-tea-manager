@@ -317,13 +317,33 @@ small {
 .view-stage {
   min-width: 0;
   max-width: 100%;
-  animation: view-enter 300ms var(--ease-out-soft);
+  animation: view-enter 360ms var(--ease-out-soft);
 }
 
 @keyframes view-enter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.tab-motion {
+  min-width: 0;
+  animation: tab-enter 240ms var(--ease-out-soft);
+}
+
+.admin-more-header ~ .panel {
+  animation: settings-view-enter 240ms var(--ease-out-soft);
+}
+
+@keyframes tab-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
   }
   to {
     opacity: 1;

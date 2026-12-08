@@ -115,17 +115,17 @@
   box-shadow:
     0 0 0 1px var(--ux-line),
     0 24px 48px -22px var(--ux-shadow-strong);
-  transform-origin: calc(100% - 28px) -10px;
-  animation: u074-open 0.42s var(--ux-spring);
+  transform-origin: var(--bell-x, calc(100% - 28px)) var(--bell-y, -10px);
+  animation: u074-open 0.58s cubic-bezier(0.22, 1, 0.36, 1);
   transition:
-    transform 0.2s var(--ux-ease),
-    opacity 0.16s var(--ux-ease);
+    transform 0.3s var(--ux-ease),
+    opacity 0.25s var(--ux-ease);
 }
 
 .u074-pan::before {
   content: "";
   position: absolute;
-  right: 22px;
+  left: clamp(10px, calc(var(--bell-x, 100% - 28px) - 6px), calc(100% - 22px));
   top: -6px;
   width: 12px;
   height: 12px;
@@ -136,7 +136,8 @@
 }
 
 .u074-pan.is-closed {
-  transform: scale(0.42);
+  animation: none;
+  transform: scale(0.06);
   opacity: 0;
   pointer-events: none;
 }
@@ -144,11 +145,11 @@
 @keyframes u074-open {
   from {
     opacity: 0;
-    transform: scale(0.84) translateY(-6px);
+    transform: scale(0.06);
   }
   to {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: scale(1);
   }
 }
 

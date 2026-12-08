@@ -657,7 +657,7 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
         />
       </div>
       {isMyScheduleTab && (
-        <div className="week-schedule">
+        <div className="week-schedule tab-motion">
           <div className="week-controls">
             <button
               type="button"
@@ -877,7 +877,7 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
         </div>
       )}
       {isScheduleTab && !isMyScheduleTab && (
-        <Panel className={staff ? undefined : 'admin-v5-schedule'}>
+        <Panel className={staff ? 'tab-motion' : 'admin-v5-schedule tab-motion'}>
           <SectionTitle
             title={
               isRegisterTab ? 'Đăng ký ca làm' : isMyScheduleTab ? 'Lịch làm theo tuần' : 'Lịch làm việc'
@@ -1304,7 +1304,7 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
         </Dialog>
       )}
       {activeTab === 'Yêu cầu' && (
-        <section className="admin-v5-requests">
+        <section className="admin-v5-requests tab-motion">
           <fieldset className="admin-v5-request-filters" aria-label="Loại yêu cầu">
             {[
               'Tất cả',
@@ -1341,9 +1341,21 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
             )}
         </section>
       )}
-      {activeTab === 'Ca của tôi' && <Today {...props} />}
-      {activeTab === 'Chấm công' && <AttendanceList {...props} />}
-      {(activeTab === 'Tiền lương' || activeTab === 'Thu nhập') && <Payroll {...props} />}
+      {activeTab === 'Ca của tôi' && (
+        <div className="tab-motion">
+          <Today {...props} />
+        </div>
+      )}
+      {activeTab === 'Chấm công' && (
+        <div className="tab-motion">
+          <AttendanceList {...props} />
+        </div>
+      )}
+      {(activeTab === 'Tiền lương' || activeTab === 'Thu nhập') && (
+        <div className="tab-motion">
+          <Payroll {...props} />
+        </div>
+      )}
       {modal === 'generate' && <Generate data={data} save={save} close={close} />}
       {modal === 'template' && (
         <Dialog title={editTemplate ? 'Sửa mẫu ca' : 'Thêm mẫu ca'} onClose={close}>
@@ -2840,7 +2852,7 @@ export function Today({ data, save, token, flash }: PageProps) {
       {todayTab === 'stock' ? (
         <>
           {shift && (
-            <div className="staff-stock-controls">
+            <div className="staff-stock-controls tab-motion">
               <label className="staff-stock-search">
                 <Search size={18} aria-hidden="true" />
                 <input
@@ -2873,7 +2885,7 @@ export function Today({ data, save, token, flash }: PageProps) {
             </div>
           )}
           <div
-            className={`today-hint ${outCount + lowCount ? 'warning' : stockDone === stockTotal && stockTotal ? 'success' : ''}`}
+            className={`today-hint tab-motion ${outCount + lowCount ? 'warning' : stockDone === stockTotal && stockTotal ? 'success' : ''}`}
           >
             {outCount + lowCount
               ? `${outCount} mục hết, ${lowCount} mục thấp — sẽ báo quản lý khi gửi.`
@@ -2884,7 +2896,7 @@ export function Today({ data, save, token, flash }: PageProps) {
           {!shift ? (
             <Empty>Bạn chưa có ca làm hôm nay.</Empty>
           ) : (
-            <div className="today-stock-list">
+            <div className="today-stock-list tab-motion">
               {!visibleAmounts.length && <Empty>Không có nguyên liệu phù hợp</Empty>}
               {visibleAmounts.map((x) => {
                 const expanded = !stock && visibleIngredient === x.id
@@ -2984,7 +2996,7 @@ export function Today({ data, save, token, flash }: PageProps) {
           )}
         </>
       ) : (
-        <div className="today-clean-list">
+        <div className="today-clean-list tab-motion">
           {checklist.length && shift ? (
             checklist.map((task) => {
               const result = data.results.find((x) => x.shiftId === shift.id && x.itemId === task.id)
