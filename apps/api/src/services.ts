@@ -45,6 +45,7 @@ import {
   handleStockReportSubmission,
 } from './inventory-v25.ts'
 import { handlePayrollAdvance } from './payroll-v25.ts'
+import { handleRecipe } from './production-v25.ts'
 import { allowed, canReceiveNotification, rolePermissions, type Right } from './views.ts'
 
 export class Problem extends Error {
@@ -95,6 +96,7 @@ export const writeRoutes = {
   'inventory-reversals': ['POST'],
   'inventory-receipts': ['POST', 'PATCH'],
   'inventory-receipt-confirm': ['POST'],
+  recipes: ['POST', 'PATCH'],
   'stock-reports': ['POST'],
   'stock-report-reviews': ['POST'],
   'stock-batches': ['POST'],
@@ -485,7 +487,8 @@ export function assertWriteAuthorized(
     resource === 'inventory-adjustments' ||
     resource === 'inventory-reversals' ||
     resource === 'inventory-receipts' ||
-    resource === 'inventory-receipt-confirm'
+    resource === 'inventory-receipt-confirm' ||
+    resource === 'recipes'
   )
     return right('ingredients.edit')
   if (resource === 'stock-reports') {
@@ -1662,6 +1665,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'inventory-receipt-confirm') {
     const res = confirmInventoryReceipt(db, me, id, now)
     audit(res.document.id, 'Xác nhận phiếu nhập kho')
+    return res
+  }
+  if (resource === 'recipes') {
+    const res = handleRecipe(db, me, method === 'PATCH' ? 'PATCH' : 'POST', id, body, now)
+    audit(res.id, `Công thức v${res.recipeVersion}`)
     return res
   }
   if (resource === 'stock-reports') {
