@@ -188,8 +188,8 @@
   .admin-v5-hero-heading h1,
   .admin-v5-shift-heading h1,
   .admin-v5-settings-heading h1 {
-    font-size: 26px;
-    font-weight: 700;
+    font-size: 24px;
+    font-weight: 600;
     line-height: 1.2;
   }
 
@@ -570,9 +570,9 @@
   }
 
   .admin-v5-review-panel .admin-v5-reject {
-    border-color: #f0cbcd;
-    background: #fdf6f6;
-    color: #a82b31;
+    border-color: var(--bad-border);
+    background: var(--bad-soft);
+    color: var(--bad-ink);
   }
 
   .admin-shell:has(.admin-v5-shifts, .admin-v5-settings) .main {
@@ -621,5 +621,14 @@
 
   .admin-v5-settings-save .btn {
     width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell *,
+  .admin-shell *::before,
+  .admin-shell *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
   }
 }

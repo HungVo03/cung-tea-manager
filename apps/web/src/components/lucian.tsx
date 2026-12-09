@@ -1,4 +1,4 @@
-// Lucian UX/UI Prompt #074, #416, #433, #435, #014, #403 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
+// Lucian UX/UI Prompt #074, #408, #416, #433, #435, #014, #403, #439, #072 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
 import {
   useEffect,
   useLayoutEffect,
@@ -942,6 +942,119 @@ export function AccountMenu({
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+export function LucianSkeletonGrid({ count = 3 }: { count?: number }) {
+  return (
+    <div className="skeleton-layout" role="status" aria-busy="true" aria-label="Đang tải dữ liệu">
+      {Array.from({ length: count }, (_, idx) => (
+        <div key={idx} className="ux u439 u439-fluid is-loading">
+          <article className="u439-c" aria-busy="true">
+            <div className="u439-sk" aria-hidden="true">
+              <i className="u439-im" style={{ '--d': '0s' } as CSSProperties} />
+              <div className="u439-tx" style={{ '--d': '.12s' } as CSSProperties}>
+                <i className="a" />
+                <i className="b" />
+                <i className="c" />
+              </div>
+              <div
+                className="u439-mt"
+                style={{ '--d': '.22s', padding: '0 6px 4px', marginTop: 0 } as CSSProperties}
+              >
+                <i />
+                <i />
+              </div>
+            </div>
+          </article>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function InlineAlertBanner({
+  tone = 'warn',
+  title,
+  description,
+  details,
+  dismissible = false,
+}: {
+  tone?: 'danger' | 'warn' | 'accent' | 'good'
+  title: string
+  description?: string
+  details?: string
+  dismissible?: boolean
+}) {
+  const [gone, setGone] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const colorVar =
+    tone === 'danger'
+      ? 'var(--ux-danger)'
+      : tone === 'good'
+        ? 'var(--ux-mint)'
+        : tone === 'accent'
+          ? 'var(--ux-accent)'
+          : 'var(--ux-warn)'
+
+  return (
+    <div className="ux u072">
+      <ul className="u072-list">
+        <li className={clsx('u072-it', gone && 'gone')} inert={gone}>
+          <div>
+            <div
+              className="u072-a"
+              role={tone === 'danger' ? 'alert' : 'status'}
+              style={{ '--c': colorVar } as CSSProperties}
+            >
+              <span className="u072-ic" aria-hidden="true">
+                {tone === 'good' ? (
+                  <Check size={15} strokeWidth={2.4} />
+                ) : (
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 4.5v4M8 11.2h.01" />
+                  </svg>
+                )}
+              </span>
+              <div className="u072-tx">
+                <b>{title}</b>
+                {description && <p>{description}</p>}
+                {details && (
+                  <>
+                    <button
+                      type="button"
+                      className="u072-more"
+                      aria-expanded={expanded}
+                      onClick={() => setExpanded((prev) => !prev)}
+                    >
+                      {expanded ? 'Ẩn chi tiết' : 'Chi tiết'}
+                      <svg viewBox="0 0 12 12" aria-hidden="true">
+                        <path d="M3 4.5l3 3 3-3" />
+                      </svg>
+                    </button>
+                    <div className={clsx('u072-log', expanded && 'on')}>
+                      <div>
+                        <code>{details}</code>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+              {dismissible && (
+                <button
+                  type="button"
+                  className="u072-x"
+                  aria-label="Ẩn thông báo"
+                  onClick={() => setGone(true)}
+                >
+                  <X size={13} strokeWidth={2.2} />
+                </button>
+              )}
+            </div>
+          </div>
+        </li>
+      </ul>
     </div>
   )
 }

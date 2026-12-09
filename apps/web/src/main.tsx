@@ -49,16 +49,25 @@ import type { PushConfig } from './lib/push'
 import { notificationCategory } from './lib/notifications'
 import type { Save } from './features/operations'
 import { LoginPage, type DemoAccount, type PendingBoxState } from './features/login'
-import { AccountMenu, LucianToast, NotificationBellButton, NotificationCenter } from './components/lucian'
+import {
+  AccountMenu,
+  InlineAlertBanner,
+  LucianSkeletonGrid,
+  LucianToast,
+  NotificationBellButton,
+  NotificationCenter,
+} from './components/lucian'
 import { undoDuration } from './components/staff-ui'
 import { ReviewQueueContext, UndoReview, useSwipeReview, type ReviewQueue } from './features/review-swipe'
 import './components/lucian-tokens.css'
+import './components/lucian-072.css'
 import './components/lucian-074.css'
 import './components/lucian-403.css'
 import './components/lucian-408.css'
 import './components/lucian-416.css'
 import './components/lucian-433.css'
 import './components/lucian-435.css'
+import './components/lucian-439.css'
 import './components/lucian-014.css'
 import './style.css'
 import './admin-mobile.css'
@@ -112,13 +121,7 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 20000, refetchOnWindowFocus: true } },
 })
 function Loading() {
-  return (
-    <div className="skeleton-layout" role="status" aria-busy="true" aria-label="Đang tải dữ liệu">
-      <div />
-      <div />
-      <div />
-    </div>
-  )
+  return <LucianSkeletonGrid count={3} />
 }
 const notificationIcons = {
   stock: PackageOpen,
@@ -603,12 +606,12 @@ function App() {
                 href={`#${id}`}
                 key={id}
               >
-                <Icon size={18} strokeWidth={1.75} />
+                <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
                 <span>{label}</span>
                 {count > 0 ? (
                   <span className="side-nav-badge">{count > 99 ? '99+' : count}</span>
                 ) : (
-                  current.id === id && <ChevronRight size={15} className="nav-chevron" />
+                  current.id === id && <ChevronRight size={15} className="nav-chevron" aria-hidden="true" />
                 )}
               </a>
             )
@@ -650,8 +653,12 @@ function App() {
       </aside>
       <div className="main-area">
         {!online && (
-          <div className="offline-banner" role="status">
-            Đang mất kết nối mạng — dữ liệu chưa đồng bộ.
+          <div className="offline-banner">
+            <InlineAlertBanner
+              tone="warn"
+              title="Đang mất kết nối mạng"
+              description="Dữ liệu chưa đồng bộ — sẽ tự đồng bộ khi có mạng trở lại."
+            />
           </div>
         )}
         <header className="topbar">
@@ -732,7 +739,7 @@ function App() {
             )}
           </div>
         </header>
-        <main className="main" id="main">
+        <main className="main" id="main" tabIndex={-1}>
           {!staff && (
             <div className={`page-heading ${current.id === 'today' ? 'today-page-heading' : ''}`}>
               <div>
@@ -850,7 +857,7 @@ function App() {
           const count = navBadges[id] ?? 0
           return (
             <a href={`#${id}`} aria-current={current.id === id ? 'page' : undefined} key={id}>
-              <span className="nav-icon">
+              <span className="nav-icon" aria-hidden="true">
                 <Icon size={20} strokeWidth={1.75} />
               </span>
               {count > 0 && <span className="nav-badge">{count > 99 ? '99+' : count}</span>}

@@ -76,28 +76,28 @@ export function ReportHoursChart({ report, previous }: { report: Dashboard; prev
             accessibilityLayer={false}
             margin={{ top: 12, right: chartRight, left: 0, bottom: 0 }}
           >
-            <CartesianGrid vertical={false} stroke="#e7e2d6" strokeDasharray="4 4" />
+            <CartesianGrid vertical={false} stroke="#e2dcd0" strokeDasharray="4 4" />
             <XAxis
               dataKey="date"
               tickFormatter={shortDate}
               axisLine={false}
               tickLine={false}
               minTickGap={18}
-              tick={{ fontSize: 12, fill: '#50665a' }}
+              tick={{ fontSize: 12, fill: '#55645b' }}
             />
             <YAxis
               width={axisWidth}
               axisLine={false}
               tickLine={false}
               tickCount={5}
-              tick={{ fontSize: 12, fill: '#50665a' }}
+              tick={{ fontSize: 12, fill: '#55645b' }}
             />
             <Area
               type="monotone"
               dataKey="hours"
               name="Giờ công"
               isAnimationActive={false}
-              stroke="#14452f"
+              stroke="#1d4d3a"
               strokeWidth={2}
               fill="#d5e9dc"
               dot={last === 0}

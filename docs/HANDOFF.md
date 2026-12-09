@@ -1,5 +1,20 @@
 # Bàn giao Cưng Tea Manager
 
+## T65 — Hệ thống thiết kế `DESIGN.md`, nâng cấp giao diện `apps/web` & gộp bản chính local, 09/12/2026
+
+- Phụ trách: Antigravity (`enhance-prompt`, `extract-design-md`, `gemini-frontend-design`, `crafting-ui` Track B: `lucian-uxui` + `unslop`, `modern-web-guidance`, `a11y-debugging`); trạng thái **Đã gộp sạch vào nhánh local `main` trên nền T64 (`d82ddc4`), chưa push GitHub**.
+- Nhánh & Git: Checkout `E:/cungteamanager`, nhánh `main` (tạo mới từ `antigravity/t64-db-v4-migration` `d82ddc4`; trạng thái cũ của `codex/t28-integrate-agents` được lưu an toàn trong `git stash`).
+- Phạm vi file T65:
+  - `DESIGN.md` (mới: Design Brief, 5-line Direction, YAML tokens, ánh xạ Lucian `--ux-*`, component catalog).
+  - `apps/web/src/components/{lucian-tokens.css,lucian-439.css,lucian-072.css,lucian.tsx,ui.tsx}`.
+  - `apps/web/src/{main.tsx,style.css,admin-mobile.css}`.
+  - `apps/web/src/features/{dashboard-hours-chart.tsx,report-hours-chart.tsx}`.
+- Tóm tắt thay đổi:
+  - **Hệ thống token & đồng bộ Admin Mobile**: khai báo `@theme` + `:root` thống nhất nền giấy kraft ấm `#f5f1e8`, xanh trà `#1d4d3a`, chữ phụ `--text-muted: #55645b` đạt WCAG AA (>=4.5:1), thay màu tím `#7c3aed` bằng `--bad-deep`, thêm `prefers-reduced-motion` trong `admin-mobile.css`, hạ weight `700/800` ngoài Lucian xuống `600`.
+  - **Nâng cấp UI & Bố cục**: thêm thanh nhấn cạnh trái cho desktop sidebar active, bọc khung bảng desktop với `thead` sticky & hover row, tinh chỉnh hero Tổng quan (`--hero-surface: #163d2d`) + focus ring trắng trên nền tối, nâng cấp `Empty` với `.empty-icon` và tùy chọn `title`/`action`, đồng bộ màu & tooltip `DashboardHoursChart` / `ReportHoursChart`.
+  - **Port Lucian UX/UI (`#439`, `#072`) & A11y**: port `#439` (`LucianSkeletonGrid`) cho `Loading()`, port `#072` (`InlineAlertBanner`) cho trạng thái mất mạng `!online`, bổ sung `tabIndex={-1}` cho `<main id="main">` và `aria-hidden="true"` cho icon trang trí (giữ nguyên `#408` AccountMenu, Brand Sound và motion T52/T53).
+- Kiểm thử sau chỉnh sửa cuối trên `main`: `pnpm lint` (124 tệp, 0 lỗi), `pnpm typecheck` (0 lỗi), `pnpm build` (đạt), `pnpm test` (**165/165** Vitest trên 18 tệp), `pnpm test:e2e` (**85/85** Playwright đạt trên Chrome `360px`–`1440px`; đã cập nhật `tests/ui-brand-sound-batch.spec.ts` theo token mới `#f5f1e8`/`#1d4d3a` và `tests/shift-week.spec.ts` chọn ca tương lai không `.is-ongoing`).
+
 ## T64 — Nâng cấp DB & Quy tắc vận hành lên chuẩn V4 (Staging + Đối soát 100%, chưa cutover live), 09/12/2026
 
 - Phụ trách: Antigravity (`superpowers:writing-plans` + `test-driven-development` + `verification-before-completion`); trạng thái: **Đã hoàn tất cutover production sang DB V4 (zero-downtime), đối soát 100% & push nhánh lên GitHub**.

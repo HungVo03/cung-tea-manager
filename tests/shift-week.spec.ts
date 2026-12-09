@@ -28,8 +28,10 @@ for (const width of [360, 390]) {
     const index = await page
       .locator('.week-shift')
       .evaluateAll((cards) =>
-        cards.findIndex((card) =>
-          [...card.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'Hủy ca'),
+        cards.findLastIndex(
+          (card) =>
+            !card.classList.contains('is-ongoing') &&
+            [...card.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'Hủy ca'),
         ),
       )
     expect(index).toBeGreaterThanOrEqual(0)

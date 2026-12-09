@@ -22,8 +22,8 @@ test.describe('T51 — Đồng bộ màu, Dropdown Avatar #408, Brand Sound & Nh
           overflow: document.documentElement.scrollWidth > window.innerWidth,
         }
       })
-      expect(adminTokens.bg).toBe('#f7f4ee')
-      expect(adminTokens.green).toBe('#214e3c')
+      expect(adminTokens.bg).toBe('#f5f1e8')
+      expect(adminTokens.green).toBe('#1d4d3a')
       expect(adminTokens.overflow).toBe(false)
 
       await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
@@ -42,8 +42,8 @@ test.describe('T51 — Đồng bộ màu, Dropdown Avatar #408, Brand Sound & Nh
           overflow: document.documentElement.scrollWidth > window.innerWidth,
         }
       })
-      expect(staffTokens.primary).toBe('#214e3c')
-      expect(staffTokens.bg).toBe('#f7f4ee')
+      expect(staffTokens.primary).toBe('#1d4d3a')
+      expect(staffTokens.bg).toBe('#f5f1e8')
       expect(staffTokens.overflow).toBe(false)
     })
 

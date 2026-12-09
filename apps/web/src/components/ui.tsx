@@ -47,11 +47,23 @@ export function Badge({ status, children }: { status?: string; children?: ReactN
     </span>
   )
 }
-export function Empty({ children = 'Chưa có dữ liệu.' }: { children?: ReactNode }) {
+export function Empty({
+  title,
+  children = 'Chưa có dữ liệu.',
+  action,
+}: {
+  title?: string
+  children?: ReactNode
+  action?: ReactNode
+}) {
   return (
     <div className="empty">
-      <Inbox size={24} strokeWidth={1.5} />
+      <span className="empty-icon" aria-hidden="true">
+        <Inbox size={20} strokeWidth={1.5} />
+      </span>
+      {title && <strong>{title}</strong>}
       <span>{children}</span>
+      {action}
     </div>
   )
 }
