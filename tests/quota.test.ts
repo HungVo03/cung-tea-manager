@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { empty } from '../apps/api/src/domain'
-import { GoogleClient, readableSheets, SheetsStore, v4Sheets } from '../apps/api/src/infrastructure/google'
+import {
+  GoogleClient,
+  readableSheets,
+  SheetsStore,
+  v4Sheets,
+  v4SettingsSpec,
+  encodeV4SheetRow,
+  encodeV4SettingsRow,
+} from '../apps/api/src/infrastructure/google'
 import { seed } from '../apps/api/src/seed'
 import type { Tables } from '../packages/contracts/src/index'
 
@@ -213,78 +221,95 @@ function encodeReadableValueRanges(db: Tables) {
 }
 
 describe('T67 baseline 35 items and 90 days', () => {
-  it('measures mock Sheets requests and latency after each write', async () => {
-    const db = build90DayDataset()
-    for (let i = db.Ingredients.length; i < 35; i++) {
-      db.Ingredients.push({ ...db.Ingredients[0], id: `fixture-item-${i}`, name: `Mặt hàng giả ${i}` })
-    }
-    for (const report of db.StockReports) {
-      for (let i = 20; i < 35; i++) {
-        const original = db.StockReportDetails.find((row) => row.reportId === report.id)
-        if (!original) throw new Error('Thiếu dữ liệu giả')
-        db.StockReportDetails.push({
-          ...original,
-          id: `fixture-detail-${report.id}-${i}`,
-          ingredientId: db.Ingredients[i].id,
-        })
+  it.each(['readable', 'v4'] as const)(
+    'measures %s mock Sheets requests and latency after each write',
+    async (layout) => {
+      const db = build90DayDataset()
+      for (let i = db.Ingredients.length; i < 35; i++) {
+        db.Ingredients.push({ ...db.Ingredients[0], id: `fixture-item-${i}`, name: `Mặt hàng giả ${i}` })
       }
-    }
-    const encoded = encodeReadableValueRanges(db)
-    let reads = 0
-    let metadata = 0
-    let writes = 0
-    let rateLimited = 0
-    const ranges: string[] = []
-    const client = new GoogleClient({
-      SHEETS_ID: 'fixture',
-      GOOGLE_CLIENT_EMAIL: 'e',
-      GOOGLE_PRIVATE_KEY: 'k',
-    })
-    client.read = async <T>(url: string) => {
-      if (!url.includes('batchGet')) {
-        metadata++
-        return {
-          sheets: readableSheets.map((s, sheetId) => ({
-            properties: { title: s.title, sheetId, gridProperties: { columnCount: s.headers.length } },
-          })),
-        } as T
+      for (const report of db.StockReports) {
+        for (let i = 20; i < 35; i++) {
+          const original = db.StockReportDetails.find((row) => row.reportId === report.id)
+          if (!original) throw new Error('Thiếu dữ liệu giả')
+          db.StockReportDetails.push({
+            ...original,
+            id: `fixture-detail-${report.id}-${i}`,
+            ingredientId: db.Ingredients[i].id,
+          })
+        }
       }
-      reads++
-      ranges.push(...new URL(url).searchParams.getAll('ranges'))
-      return { valueRanges: encoded } as T
-    }
-    client.batch = async () => {
-      writes++
-      return new Response('{}', { status: 200 })
-    }
-    const store = new SheetsStore(client, {
-      get: async () => undefined,
-      put: async () => {},
-      clear: async () => {},
-    })
-    const durations: number[] = []
-    for (let i = 0; i < 10; i++) {
-      const start = performance.now()
-      const before = await store.load()
-      const after = structuredClone(before)
-      after.Ingredients[0].name = `Tên giả ${i}`
-      try {
-        await store.save(after, before)
-      } catch (error) {
-        if (String(error).includes('429')) rateLimited++
-        throw error
+      const sheets = layout === 'v4' ? v4Sheets : readableSheets
+      const encoded =
+        layout === 'readable'
+          ? encodeReadableValueRanges(db)
+          : v4Sheets.map((sheet) => ({
+              values: [
+                sheet.headers,
+                ...(sheet.format === 'v4-settings'
+                  ? v4SettingsSpec.map(({ key, meaning }) =>
+                      encodeV4SettingsRow(sheet.headers, key, db.Settings[0][key], meaning),
+                    )
+                  : db[sheet.tables[0]].map((row) => encodeV4SheetRow(sheet.tables[0], row, sheet.headers))),
+              ],
+            }))
+      let reads = 0
+      let metadata = 0
+      let writes = 0
+      let rateLimited = 0
+      const ranges: string[] = []
+      const client = new GoogleClient({
+        SHEETS_ID: 'fixture',
+        GOOGLE_CLIENT_EMAIL: 'e',
+        GOOGLE_PRIVATE_KEY: 'k',
+      })
+      client.read = async <T>(url: string) => {
+        if (!url.includes('batchGet')) {
+          metadata++
+          return {
+            sheets: sheets.map((s, sheetId) => ({
+              properties: { title: s.title, sheetId, gridProperties: { columnCount: s.headers.length } },
+            })),
+          } as T
+        }
+        reads++
+        ranges.push(...new URL(url).searchParams.getAll('ranges'))
+        return { valueRanges: encoded } as T
       }
-      durations.push(performance.now() - start)
-    }
-    durations.sort((a, b) => a - b)
-    expect(db.Ingredients).toHaveLength(35)
-    expect(db.StockReportDetails).toHaveLength(9450)
-    expect(reads).toBe(10)
-    expect(writes).toBe(10)
-    process.stdout.write(
-      `[t67-baseline] items=35 days=90 operations=10 metadata=${metadata} batchGet=${reads} batchUpdate=${writes} 429=${rateLimited} p95MockMs=${durations[9].toFixed(1)} rangesPerRead=${ranges.length / reads} sample=${ranges[0]}\n`,
-    )
-  }, 30000)
+      client.batch = async () => {
+        writes++
+        return new Response('{}', { status: 200 })
+      }
+      const store = new SheetsStore(client, {
+        get: async () => undefined,
+        put: async () => {},
+        clear: async () => {},
+      })
+      const durations: number[] = []
+      for (let i = 0; i < 10; i++) {
+        const start = performance.now()
+        const before = await store.load()
+        const after = structuredClone(before)
+        after.Ingredients[0].name = `Tên giả ${i}`
+        try {
+          await store.save(after, before)
+        } catch (error) {
+          if (String(error).includes('429')) rateLimited++
+          throw error
+        }
+        durations.push(performance.now() - start)
+      }
+      durations.sort((a, b) => a - b)
+      expect(db.Ingredients).toHaveLength(35)
+      expect(db.StockReportDetails).toHaveLength(9450)
+      expect(reads).toBe(10)
+      expect(writes).toBe(10)
+      process.stdout.write(
+        `[t67-baseline] layout=${layout} items=35 days=90 operations=10 metadata=${metadata} batchGet=${reads} batchUpdate=${writes} 429=${rateLimited} p95MockMs=${durations[9].toFixed(1)} rangesPerRead=${ranges.length / reads} sample=${ranges[0]}\n`,
+      )
+    },
+    30000,
+  )
 })
 
 describe('90-day Tea Shop Scale & Quota Benchmark', () => {
