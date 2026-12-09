@@ -38,6 +38,7 @@ import {
   buildV25ExcelTabs,
   buildV25Report,
 } from './ops-v25.ts'
+import { queryExecutiveAssistant } from './assistant-v25.ts'
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
@@ -321,6 +322,21 @@ export function createApi(options: Options) {
         const me: Actor = { id: row.id, name: row.name, email: row.email, role: row.role }
         return aggregateProductionMaterials(db, me, body)
       })
+      return c.json({ data: res })
+    }
+    if (resource === 'assistant-query' && method === 'POST') {
+      let snapshot: { db: Tables; me: Actor } | undefined
+      await repository.run(false, (db) => {
+        const row = db.Employees.find((e) => e.active && (mode === 'demo' ? e.id === uid : e.uid === uid))
+        requireThat(row, 'Tài khoản chưa được cấp quyền hoặc đã ngừng hoạt động.', 403)
+        assertSessionValid(row)
+        snapshot = {
+          db,
+          me: { id: row.id, name: row.name, email: row.email, role: row.role },
+        }
+      })
+      requireThat(snapshot, 'Không đọc được dữ liệu vận hành.', 503)
+      const res = await queryExecutiveAssistant(snapshot.db, snapshot.me, body, clock().toISOString())
       return c.json({ data: res })
     }
     if (resource === 'pending' && !id) {

@@ -17,6 +17,7 @@ import { Badge, Button, Dialog, Empty, Panel, SectionTitle } from '../components
 import { api, can, date, money, number, shortDate, time } from '../lib/client'
 import { AttendanceList, CancellationRequests, Requests, ShiftAssignment, type PageProps } from './operations'
 import { attendanceNeedsReview, compactAmount, ShiftTeam } from './admin-mobile-ui'
+import { AssistantV25Card } from './assistant-v25'
 
 const DashboardHoursChart = lazy(() =>
   import('./dashboard-hours-chart').then((x) => ({ default: x.DashboardHoursChart })),
@@ -488,6 +489,7 @@ export function DashboardPage({
           )}
         </Panel>
       </div>
+      {data.me.role !== 'EMPLOYEE' && <AssistantV25Card token={token} go={go} />}
     </div>
   )
 }
