@@ -135,3 +135,186 @@ export function handleRecipe(
   db.Recipes.push(created)
   return created
 }
+
+export function refreshExpiredBatches(db: Tables, now: string) {
+  const affectedItems = new Set<string>()
+  for (const batch of db.InventoryBatches) {
+    if (batch.qualityStatus === 'GOOD' && batch.expiresAt !== null && batch.expiresAt <= now) {
+      batch.qualityStatus = 'EXPIRED'
+      batch.version += 1
+      batch.updatedAt = now
+      affectedItems.add(batch.itemId)
+    }
+  }
+  for (const itemId of affectedItems) {
+    recomputeBatchAvailableQty(db, itemId, now)
+  }
+}
+
+export function recomputeBatchAvailableQty(db: Tables, itemId: string, now: string) {
+  const item = db.Ingredients.find((i) => i.id === itemId)
+  if (!item?.trackBatch) return
+  const usable = db.InventoryBatches.filter(
+    (b) =>
+      b.itemId === itemId &&
+      b.qualityStatus === 'GOOD' &&
+      (b.expiresAt === null || b.expiresAt > now) &&
+      b.remainingQty > 0,
+  ).reduce((sum, b) => sum + b.remainingQty, 0)
+  if (item.onHandQty !== null && item.onHandQty !== undefined) {
+    item.availableQty = Math.max(0, Math.min(item.onHandQty, usable))
+    item.updatedAt = now
+  }
+}
+
+export function allocateBatchesFEFO(
+  db: Tables,
+  itemId: string,
+  qtyNeeded: number,
+  now: string,
+): { batchId: string; batchCode: string; qty: number; unitCost: number | null }[] {
+  requireThat(qtyNeeded > 0, 'Số lượng phân bổ mẻ phải lớn hơn 0.', 400)
+  refreshExpiredBatches(db, now)
+
+  const eligible = db.InventoryBatches.filter(
+    (b) =>
+      b.itemId === itemId &&
+      b.qualityStatus === 'GOOD' &&
+      (b.expiresAt === null || b.expiresAt > now) &&
+      b.remainingQty > 0,
+  ).sort((a, b) => {
+    if (a.expiresAt && b.expiresAt) return a.expiresAt.localeCompare(b.expiresAt)
+    if (a.expiresAt) return -1
+    if (b.expiresAt) return 1
+    return a.receivedAt.localeCompare(b.receivedAt)
+  })
+
+  const totalEligible = eligible.reduce((sum, b) => sum + b.remainingQty, 0)
+  if (totalEligible < qtyNeeded) {
+    throw new Problem(
+      409,
+      'INSUFFICIENT_BATCH',
+      `Không đủ mẻ còn hạn/đạt chất lượng để xuất (${totalEligible} < ${qtyNeeded}).`,
+    )
+  }
+
+  let remaining = qtyNeeded
+  const allocations: { batchId: string; batchCode: string; qty: number; unitCost: number | null }[] = []
+  for (const batch of eligible) {
+    if (remaining <= 0) break
+    const take = Math.min(batch.remainingQty, remaining)
+    batch.remainingQty -= take
+    batch.version += 1
+    batch.updatedAt = now
+    remaining -= take
+    allocations.push({
+      batchId: batch.id,
+      batchCode: batch.batchCode,
+      qty: take,
+      unitCost: batch.unitCost,
+    })
+  }
+  return allocations
+}
+
+export function reconcileBatches(db: Tables, now: string) {
+  refreshExpiredBatches(db, now)
+  const alerts: {
+    itemId: string
+    name: string
+    onHandQty: number | null
+    batchSum: number
+    needsReviewCount: number
+    reason: string
+  }[] = []
+  for (const item of db.Ingredients) {
+    if (!item.trackBatch) continue
+    const activeBatches = db.InventoryBatches.filter(
+      (b) => b.itemId === item.id && b.qualityStatus !== 'DISPOSED',
+    )
+    const batchSum = activeBatches.reduce((sum, b) => sum + b.remainingQty, 0)
+    const needsReviewCount = activeBatches.filter((b) => b.allocationConfidence !== 'VERIFIED').length
+    const onHand = item.onHandQty ?? null
+    if ((onHand !== null && Math.abs(batchSum - onHand) > 1e-6) || needsReviewCount > 0) {
+      alerts.push({
+        itemId: item.id,
+        name: item.name,
+        onHandQty: onHand,
+        batchSum,
+        needsReviewCount,
+        reason:
+          onHand !== null && Math.abs(batchSum - onHand) > 1e-6
+            ? `Tổng các mẻ (${batchSum}) khác tồn vật lý (${onHand}).`
+            : `Có ${needsReviewCount} mẻ ước tính cần xác minh.`,
+      })
+    }
+  }
+  return { ok: alerts.length === 0, alerts }
+}
+
+const batchCreateInput = z.object({
+  itemId: z.string().min(1),
+  batchCode: z.string().trim().min(1).max(80),
+  sourceType: z.enum(['STOCK_IN', 'PRODUCTION', 'OPENING_BALANCE', 'ADJUSTMENT']).default('OPENING_BALANCE'),
+  expiresAt: z.string().datetime().nullable().optional(),
+  initialQty: z.number().nonnegative(),
+  remainingQty: z.number().nonnegative().optional(),
+  qualityStatus: z.enum(['GOOD', 'DAMAGED', 'EXPIRED', 'DISPOSED']).default('GOOD'),
+  unitCost: z.number().nonnegative().nullable().optional(),
+  note: z.string().max(1000).default(''),
+})
+
+const batchPatchInput = z.object({
+  version: z.number().int().positive(),
+  qualityStatus: z.enum(['GOOD', 'DAMAGED', 'EXPIRED', 'DISPOSED']).optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
+  allocationConfidence: z.enum(['VERIFIED', 'ESTIMATED', 'NEEDS_REVIEW']).optional(),
+  note: z.string().max(1000).optional(),
+})
+
+export function handleInventoryBatch(
+  db: Tables,
+  me: Actor,
+  method: 'POST' | 'PATCH',
+  id: string | undefined,
+  body: unknown,
+  now: string,
+) {
+  requireThat(allowed(db, me, 'ingredients.edit'), 'Bạn không có quyền quản lý lô/mẻ.', 403)
+  if (method === 'POST') {
+    const req = batchCreateInput.parse(body)
+    const item = db.Ingredients.find((i) => i.id === req.itemId)
+    requireThat(item, 'Không tìm thấy mặt hàng.', 404)
+    const batch: Tables['InventoryBatches'][number] = {
+      ...metadata(undefined, now),
+      itemId: req.itemId,
+      batchCode: req.batchCode,
+      sourceType: req.sourceType,
+      receivedAt: now,
+      expiresAt: req.expiresAt ?? null,
+      initialQty: req.initialQty,
+      remainingQty: req.remainingQty ?? req.initialQty,
+      qualityStatus: req.qualityStatus,
+      unitCost: req.unitCost ?? null,
+      costStatus: req.unitCost !== undefined && req.unitCost !== null ? 'COMPLETE' : 'UNKNOWN',
+      allocationConfidence: 'VERIFIED',
+      note: req.note,
+    }
+    db.InventoryBatches.push(batch)
+    recomputeBatchAvailableQty(db, item.id, now)
+    return batch
+  }
+
+  const batch = db.InventoryBatches.find((b) => b.id === id)
+  requireThat(batch, 'Không tìm thấy lô/mẻ.', 404)
+  const req = batchPatchInput.parse(body)
+  requireThat(batch.version === req.version, 'Dữ liệu lô/mẻ đã thay đổi. Hãy tải lại và thử lại.', 409)
+  if (req.qualityStatus !== undefined) batch.qualityStatus = req.qualityStatus
+  if (req.expiresAt !== undefined) batch.expiresAt = req.expiresAt
+  if (req.allocationConfidence !== undefined) batch.allocationConfidence = req.allocationConfidence
+  if (req.note !== undefined) batch.note = req.note
+  batch.version += 1
+  batch.updatedAt = now
+  recomputeBatchAvailableQty(db, batch.itemId, now)
+  return batch
+}

@@ -65,6 +65,15 @@ export function recordInventoryMovements(
     item.version += 1
     item.updatedAt = now
 
+    if (entry.movementType === 'STOCKTAKE_ADJUSTMENT' && item.trackBatch && !entry.batchId) {
+      for (const b of db.InventoryBatches) {
+        if (b.itemId === item.id && b.qualityStatus === 'GOOD' && b.remainingQty > 0) {
+          b.allocationConfidence = 'ESTIMATED'
+          b.updatedAt = now
+        }
+      }
+    }
+
     const movement: Tables['InventoryMovements'][number] = {
       ...metadata(undefined, now),
       txId: entry.txId,

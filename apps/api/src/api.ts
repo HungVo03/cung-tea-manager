@@ -30,6 +30,7 @@ import { assertWriteAuthorized, mutate, notify, Problem, requireThat, writeRoute
 import { allowed, dashboard, workspace } from './views.ts'
 import { previewPayroll } from './payroll-integration.ts'
 import { reconcileInventoryCache } from './inventory-v25.ts'
+import { reconcileBatches } from './production-v25.ts'
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
@@ -463,6 +464,14 @@ export function createApi(options: Options) {
           403,
         )
         return reconcileInventoryCache(db)
+      }
+      if (resource === 'batch-reconcile') {
+        requireThat(
+          allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work'),
+          'Bạn không có quyền đối soát lô.',
+          403,
+        )
+        return reconcileBatches(db, now.toISOString())
       }
       if (resource === 'payroll-advances') {
         const canViewAll = allowed(db, me, 'payroll')
