@@ -88,6 +88,15 @@ describe('Quy tắc dùng chung', () => {
     currentParent.enabled = false
     expect((await call('salary-rates', body, 'manager', 'POST', 't67-payroll-revoked')).status).toBe(403)
   })
+  it('T67 giữ khóa thao tác kho và lương sau tác vụ dọn dữ liệu', async () => {
+    const { call, db } = fixture()
+    const body = { employeeId: 'employee-1', effective: '2030-01-01', hourly: 32000 }
+    expect((await call('salary-rates', body, 'manager', 'POST', 't67-payroll-retention')).status).toBe(200)
+    runJobs(db(), new Date('2027-03-01T00:00:00Z'), true)
+    expect(db().Operations.some((op) => op.id.endsWith('_t67-payroll-retention'))).toBe(true)
+    expect((await call('salary-rates', body, 'manager', 'POST', 't67-payroll-retention')).status).toBe(200)
+    expect(db().SalaryRates.filter((rate) => rate.effective === body.effective)).toHaveLength(1)
+  })
   it('có 23 bảng và dữ liệu mẫu hợp lệ', () => {
     const db = databaseSchema.parse(seed(now))
     expect(tableNames).toHaveLength(23)
