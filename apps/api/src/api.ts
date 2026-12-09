@@ -32,6 +32,7 @@ import { previewPayroll } from './payroll-integration.ts'
 import { reconcileInventoryCache } from './inventory-v25.ts'
 import { reconcileBatches } from './production-v25.ts'
 import { getEmployeePayslip } from './payroll-v25.ts'
+import { aggregateProductionMaterials, buildOpsOverview } from './ops-v25.ts'
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
@@ -307,6 +308,16 @@ export function createApi(options: Options) {
       const fileId = await uploads.save(payload.filename, payload.contentType, raw, payload.purpose)
       return c.json({ data: { id: fileId, url: `${prefix}/uploads/${fileId}` } })
     }
+    if (resource === 'ops-aggregate' && method === 'POST') {
+      const res = await repository.run(false, (db) => {
+        const row = db.Employees.find((e) => e.active && (mode === 'demo' ? e.id === uid : e.uid === uid))
+        requireThat(row, 'Tài khoản chưa được cấp quyền hoặc đã ngừng hoạt động.', 403)
+        assertSessionValid(row)
+        const me: Actor = { id: row.id, name: row.name, email: row.email, role: row.role }
+        return aggregateProductionMaterials(db, me, body)
+      })
+      return c.json({ data: res })
+    }
     if (resource === 'pending' && !id) {
       requireThat(method === 'GET' || method === 'POST', 'Phương thức không được hỗ trợ.', 404)
       const state = options.pending
@@ -473,6 +484,14 @@ export function createApi(options: Options) {
           403,
         )
         return reconcileBatches(db, now.toISOString())
+      }
+      if (resource === 'ops-overview') {
+        requireThat(
+          allowed(db, me, 'reports') || allowed(db, me, 'work'),
+          'Bạn không có quyền xem tổng quan vận hành.',
+          403,
+        )
+        return buildOpsOverview(db, now.toISOString())
       }
       if (resource === 'payslips') {
         const periodId = id ?? c.req.query('periodId') ?? db.PayrollPeriods[0]?.id ?? ''

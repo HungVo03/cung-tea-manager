@@ -58,6 +58,7 @@ import {
   handleProductionOrder,
   handleRecipe,
 } from './production-v25.ts'
+import { syncOperationalAlerts } from './ops-v25.ts'
 import { allowed, canReceiveNotification, rolePermissions, type Right } from './views.ts'
 
 export class Problem extends Error {
@@ -418,6 +419,7 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
   const jobsCutoff = new Date(clock.getTime() - 90 * 86400000).toISOString()
   if (db.ScheduledJobs.some((x) => x.updatedAt < jobsCutoff))
     db.ScheduledJobs = db.ScheduledJobs.filter((x) => x.updatedAt >= jobsCutoff)
+  syncOperationalAlerts(db, now, notify)
   return { count }
 }
 
