@@ -266,7 +266,7 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
         if (url === 'https://oauth2.googleapis.com/token') {
           return new Response(JSON.stringify({ access_token: 'g-token', expires_in: 3600 }), { status: 200 })
         }
-        if (url.includes('fields=sheets.properties')) {
+        if (url.includes('sheets.properties')) {
           return new Response(
             JSON.stringify({
               sheets: readableSheets.map((s, sheetId) => ({
@@ -394,7 +394,7 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
         if (url === 'https://oauth2.googleapis.com/token') {
           return new Response(JSON.stringify({ access_token: 'g-token', expires_in: 3600 }), { status: 200 })
         }
-        if (url.includes('fields=sheets.properties')) {
+        if (url.includes('sheets.properties')) {
           return new Response(
             JSON.stringify({
               sheets: readableSheets.map((s, sheetId) => ({
@@ -471,7 +471,9 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
       }),
     )
     expect(ownerGet.status).toBe(200)
-    expect(await ownerGet.json()).toEqual({ data: { pendingId: 'commit_stuck_1', committed: false } })
+    expect(await ownerGet.json()).toEqual({
+      data: { pendingId: 'commit_stuck_1', committed: false, fenced: false, guardId: null },
+    })
 
     // Mismatched ID returns 409
     const mismatchRes = await store.fetch(
@@ -539,7 +541,7 @@ describe('Cloudflare Worker and TeaStore Durable Object', () => {
         if (url === 'https://oauth2.googleapis.com/token') {
           return new Response(JSON.stringify({ access_token: 'g-token', expires_in: 3600 }), { status: 200 })
         }
-        if (url.includes('fields=sheets.properties')) {
+        if (url.includes('sheets.properties')) {
           return new Response(
             JSON.stringify({
               sheets: readableSheets.map((s, sheetId) => ({

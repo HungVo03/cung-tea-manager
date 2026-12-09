@@ -1093,8 +1093,8 @@ it('nhận diện v4Sheets và round-trip Settings dọc, StockReportDetails.qua
   next.Settings[0].version = 2
   await store.save(next, loaded)
   expect(batches).toHaveLength(1)
-  // Chỉ update 2 dòng Settings thay đổi (name, version) + append 1 dòng marker commit vào Operations
-  expect(batches[0]).toHaveLength(3)
+  // 1 addNamedRange guard V4 + update 2 dòng Settings thay đổi (name, version) + append 1 dòng marker commit vào Operations
+  expect(batches[0]).toHaveLength(4)
 
   // Lưu và đọc lại registrationNotifyEnabled + automationRules trong V4 Settings
   const rules = [

@@ -500,13 +500,18 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
     throw new Error(`Tiêu đề bảng ${sheet.title} không khớp schema cũ đã biết.`)
   return sheet.headers
 }
-export const sheetMetadata = '?fields=sheets.properties(title,sheetId,gridProperties(columnCount))'
+export const sheetMetadata =
+  '?fields=namedRanges(namedRangeId,name),sheets.properties(title,sheetId,gridProperties(columnCount,rowCount))'
 export type SheetMetadata = {
+  namedRanges?: {
+    namedRangeId?: string
+    name?: string
+  }[]
   sheets?: {
     properties: {
       title: string
       sheetId: number
-      gridProperties?: { columnCount: number }
+      gridProperties?: { columnCount: number; rowCount?: number }
     }
   }[]
 }
@@ -795,7 +800,12 @@ export const endColumn = (size: number) => {
   }
   return col || 'A'
 }
-type ResolvedSheet = Sheet & { sheetId: number; columnCount: number; actualHeaders: string[] }
+type ResolvedSheet = Sheet & {
+  sheetId: number
+  columnCount: number
+  rowCount: number
+  actualHeaders: string[]
+}
 type Snapshot = {
   db: Tables
   sheets: ResolvedSheet[]
@@ -832,7 +842,7 @@ async function confirmsAppendedRows(response: Response, appends: AppendedRows[])
     return ids.every((id, index) => grid?.rowData?.[index]?.values?.[0]?.userEnteredValue?.stringValue === id)
   })
 }
-type Pending = { id: string }
+type Pending = { id: string; fenced?: boolean }
 const committed = (db: Tables, id: string) =>
   db.Operations.some((row) => row.id === id || (row.id === 'system_sheet_commit' && row.request === id))
 type PendingStore = {
@@ -1066,11 +1076,20 @@ export class SheetsStore {
       } else if (sheet.format !== 'legacy' && match.gridProperties && columnCount !== sheet.headers.length) {
         throw unavailable(`Số cột không khớp ở bảng ${sheet.title}.`)
       }
-      return { ...sheet, sheetId: match.sheetId, columnCount, actualHeaders: sheet.headers }
+      return {
+        ...sheet,
+        sheetId: match.sheetId,
+        columnCount,
+        rowCount: match.gridProperties?.rowCount ?? 1000,
+        actualHeaders: sheet.headers,
+      }
     })
     this.sheetsMeta = sheets
     this.metaAt = Date.now()
     return sheets
+  }
+  private async readMetaFresh(): Promise<SheetMetadata> {
+    return this.google.read<SheetMetadata>(this.google.url(sheetMetadata))
   }
   private async fresh(): Promise<Snapshot> {
     try {
@@ -1133,21 +1152,165 @@ export class SheetsStore {
       throw error
     }
   }
-  async inspectPending(): Promise<{ pending: Pending | null; committedOnSheets: boolean; db: Tables }> {
+  async inspectPending(): Promise<{
+    pending: Pending | null
+    committedOnSheets: boolean
+    fenced: boolean
+    guardId: string | null
+    db: Tables
+  }> {
     const pending = (await this.pending.get()) ?? null
-    const current = await this.fresh()
+    const [current, meta] = await Promise.all([this.fresh(), this.readMetaFresh().catch(() => null)])
+    const guardId =
+      meta?.namedRanges?.find((entry) => entry.name === 'ctm_transaction_guard')?.namedRangeId ?? null
     return {
       pending,
       committedOnSheets: pending ? committed(current.db, pending.id) : false,
+      fenced: Boolean(pending?.fenced),
+      guardId,
       db: current.db,
     }
   }
   async clearPending(id: string): Promise<boolean> {
     const currentPending = await this.pending.get()
-    if (!currentPending || currentPending.id !== id) return false
+    if (!currentPending || currentPending.id !== id || currentPending.fenced) return false
     await this.pending.clear()
     this.snapshot = undefined
     return true
+  }
+  async recoverFencedPending(id: string): Promise<{ recovered: boolean; committed: boolean }> {
+    const currentPending = await this.pending.get()
+    if (!currentPending || currentPending.id !== id) return { recovered: false, committed: false }
+    const current = await this.fresh()
+    if (committed(current.db, id)) {
+      await this.pending.clear()
+      return { recovered: true, committed: true }
+    }
+    const isV4 = current.sheets.every((sheet) => sheet.format === 'v4' || sheet.format === 'v4-settings')
+    if (!isV4) return { recovered: false, committed: false }
+    const operations = current.sheets.find((sheet) => sheet.tables.includes('Operations'))
+    if (!operations) throw unavailable('Google Sheets thiếu bảng Operations.')
+    const meta = await this.readMetaFresh()
+    const guardId =
+      meta.namedRanges?.find((entry) => entry.name === 'ctm_transaction_guard')?.namedRangeId ?? null
+    // Rotate the guard with a fresh recovery marker so any in-flight stale batch with `id` is fenced out (400).
+    const recoveryMarker = `ctm_tx_${crypto.randomUUID().replaceAll('-', '')}`
+    const range = {
+      sheetId: operations.sheetId,
+      startRowIndex: 0,
+      endRowIndex: 1,
+      startColumnIndex: 0,
+      endColumnIndex: 1,
+    }
+    const requests: unknown[] = []
+    if (guardId) {
+      requests.push({ updateNamedRange: { namedRange: { namedRangeId: guardId, range }, fields: 'range' } })
+      requests.push({ deleteNamedRange: { namedRangeId: guardId } })
+    }
+    requests.push({
+      addNamedRange: { namedRange: { namedRangeId: recoveryMarker, name: 'ctm_transaction_guard', range } },
+    })
+    const markerPos = current.positions.get('Operations')?.get('system_sheet_commit')
+    const nowIso = new Date().toISOString()
+    const markerRow = {
+      ...metadata('system_sheet_commit', nowIso),
+      employeeId: 'system',
+      action: 'Google Sheets commit',
+      request: recoveryMarker,
+      result: null,
+    }
+    const cells = encodeRow(operations, 'Operations', markerRow, operations.actualHeaders)
+    const values = cellData(cells)
+    if (markerPos) {
+      requests.push({
+        updateCells: {
+          start: { sheetId: operations.sheetId, rowIndex: markerPos.index, columnIndex: 0 },
+          rows: [values],
+          fields: 'userEnteredValue',
+        },
+      })
+    } else {
+      requests.push({
+        appendCells: { sheetId: operations.sheetId, rows: [values], fields: 'userEnteredValue' },
+      })
+    }
+    const result = await this.google.batch(requests)
+    if (!result.ok) {
+      this.clearMeta()
+      throw unavailable('Không thể xoay khóa bảo vệ giao dịch trên Google Sheets.')
+    }
+    await this.pending.clear()
+    this.snapshot = undefined
+    return { recovered: true, committed: false }
+  }
+  async loadScoped(tables: Table[]): Promise<Partial<Tables>> {
+    const sheets = (await this.resolveSheets()).filter((sheet) =>
+      sheet.tables.some((table) => tables.includes(table)),
+    )
+    if (!sheets.length) return {}
+    const args = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' })
+    for (const sheet of sheets) {
+      const lastCol =
+        sheet.format === 'legacy' ? 'Z' : endColumn(Math.max(sheet.headers.length, sheet.columnCount))
+      args.append('ranges', `${sheet.title}!A:${lastCol}`)
+    }
+    const { valueRanges = [] } = await this.google.read<Values>(this.google.url(`/values:batchGet?${args}`))
+    const out: Partial<Tables> = {}
+    for (const table of tables) out[table] = [] as never
+    for (const [i, sheet] of sheets.entries()) {
+      const [header, ...rows] = valueRanges[i]?.values ?? []
+      const actualHeaders = (header ?? []).map((h) => String(h ?? '').trim())
+      if (sheet.format === 'v4-settings') {
+        const parsedSettings = decodeV4Settings(actualHeaders, rows)
+        if (parsedSettings.settings) out.Settings = [parsedSettings.settings]
+        continue
+      }
+      for (const cells of rows) {
+        if (!cells.some((value) => value !== '' && value !== undefined)) continue
+        const table =
+          sheet.tables.length > 1 ? sheet.tables.find((entry) => entry === cells[0]) : sheet.tables[0]
+        if (!table || !tables.includes(table)) continue
+        const parsed = entities[table].parse(decodeRow(sheet, table, cells, actualHeaders))
+        ;(out[table] as Tables[Table][number][]).push(parsed)
+      }
+    }
+    return out
+  }
+  async readTablePage<T extends Table>(
+    table: T,
+    opts: { page: number; limit: number },
+  ): Promise<{ items: Tables[T]; total: number; page: number; limit: number }> {
+    const page = Math.max(1, Math.floor(opts.page))
+    const limit = Math.max(1, Math.min(100, Math.floor(opts.limit)))
+    if (this.snapshot && Date.now() - this.readAt < 20000) {
+      const all = this.snapshot.db[table]
+      const start = (page - 1) * limit
+      return { items: all.slice(start, start + limit) as Tables[T], total: all.length, page, limit }
+    }
+    const sheets = await this.resolveSheets()
+    const sheet = sheets.find((entry) => entry.tables.includes(table))
+    if (!sheet || sheet.tables.length > 1 || sheet.format === 'v4-settings') {
+      const db = await this.load()
+      const all = db[table]
+      const start = (page - 1) * limit
+      return { items: all.slice(start, start + limit) as Tables[T], total: all.length, page, limit }
+    }
+    const lastCol =
+      sheet.format === 'legacy' ? 'Z' : endColumn(Math.max(sheet.headers.length, sheet.columnCount))
+    const totalEstimate = Math.max(0, sheet.rowCount - 1)
+    const startRow = 2 + (page - 1) * limit
+    const endRow = startRow + limit - 1
+    const args = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' })
+    args.append('ranges', `${sheet.title}!A1:${lastCol}1`)
+    args.append('ranges', `${sheet.title}!A${startRow}:${lastCol}${endRow}`)
+    const { valueRanges = [] } = await this.google.read<Values>(this.google.url(`/values:batchGet?${args}`))
+    const header = valueRanges[0]?.values?.[0] ?? []
+    const actualHeaders = header.map((h) => String(h ?? '').trim())
+    const rows = valueRanges[1]?.values ?? []
+    const items = rows
+      .filter((cells) => cells.some((value) => value !== '' && value !== undefined))
+      .map((cells) => entities[table].parse(decodeRow(sheet, table, cells, actualHeaders))) as Tables[T]
+    return { items, total: totalEstimate, page, limit }
   }
   async load() {
     const pending = await this.pending.get()
@@ -1164,7 +1327,11 @@ export class SheetsStore {
     const snapshot = this.snapshot
     if (!snapshot) throw unavailable('Chưa tải bảng dữ liệu để ghi.')
     if (JSON.stringify(db) === JSON.stringify(before)) return
-    const marker = `commit_${crypto.randomUUID()}`
+    const isV4 = snapshot.sheets.every((sheet) => sheet.format === 'v4' || sheet.format === 'v4-settings')
+    const previousMarker = before.Operations.find(isCommitMarker)?.request
+    const marker = isV4
+      ? `ctm_tx_${crypto.randomUUID().replaceAll('-', '')}`
+      : `commit_${crypto.randomUUID()}`
     const markerRow = {
       ...metadata('system_sheet_commit'),
       employeeId: 'system',
@@ -1285,9 +1452,31 @@ export class SheetsStore {
       if (appended.length)
         requests.push({ appendCells: { sheetId, rows: appended, fields: 'userEnteredValue' } })
     }
+    if (isV4) {
+      const operations = snapshot.sheets.find((sheet) => sheet.tables.includes('Operations'))
+      if (!operations) throw unavailable('Google Sheets thiếu bảng Operations.')
+      const range = {
+        sheetId: operations.sheetId,
+        startRowIndex: 0,
+        endRowIndex: 1,
+        startColumnIndex: 0,
+        endColumnIndex: 1,
+      }
+      const fence: unknown[] = []
+      if (previousMarker?.startsWith('ctm_tx_')) {
+        fence.push({
+          updateNamedRange: { namedRange: { namedRangeId: previousMarker, range }, fields: 'range' },
+        })
+        fence.push({ deleteNamedRange: { namedRangeId: previousMarker } })
+      }
+      fence.push({
+        addNamedRange: { namedRange: { namedRangeId: marker, name: 'ctm_transaction_guard', range } },
+      })
+      requests.unshift(...fence)
+    }
     if (new TextEncoder().encode(JSON.stringify(requests)).length > 1800000)
       throw unavailable('Lô ghi vượt giới hạn kích thước an toàn.')
-    await this.pending.put({ id: marker })
+    await this.pending.put(isV4 ? { id: marker, fenced: true } : { id: marker })
     for (let attempt = 0; attempt < 3; attempt++) {
       let result: Response
       try {
@@ -1327,6 +1516,23 @@ export class SheetsStore {
     if (committed(current.db, marker)) {
       await this.pending.clear()
       return
+    }
+    if (isV4 && current.db.Operations.find(isCommitMarker)?.request === previousMarker) {
+      try {
+        const retry = await this.google.batch(requests)
+        if (retry.ok) {
+          this.snapshot = undefined
+          await this.pending.clear()
+          return
+        }
+      } catch {
+        // Outcome is still unknown; check the marker again below.
+      }
+      const checked = await this.fresh()
+      if (committed(checked.db, marker)) {
+        await this.pending.clear()
+        return
+      }
     }
     this.clearMeta()
     throw unavailable('Chưa xác định được kết quả ghi. Yêu cầu sẽ không được gửi lại tự động.')

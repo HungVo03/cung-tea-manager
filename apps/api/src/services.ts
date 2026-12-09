@@ -382,6 +382,78 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
   return { count }
 }
 
+export function assertWriteAuthorized(
+  db: Tables,
+  me: Actor,
+  method: Method,
+  resource: string,
+  id: string | undefined,
+  body: unknown,
+  mode: 'demo' | 'production',
+) {
+  const right = (key: Right) =>
+    requireThat(allowed(db, me, key), 'Bạn không có quyền thực hiện thao tác này.', 403)
+  const owner = () => requireThat(me.role === 'OWNER', 'Thao tác dành cho chủ quán.', 403)
+  if (resource === 'demo-reset') {
+    owner()
+    requireThat(mode === 'demo', 'Chức năng chỉ khả dụng trong demo.', 404)
+    return
+  }
+  if (resource === 'restore' || resource === 'account-deactivate') return owner()
+  if (resource === 'jobs' || resource === 'settings') return right('settings')
+  if (resource === 'notifications') {
+    if (method === 'POST') return right('settings')
+    return
+  }
+  if (resource === 'roles') return right('settings.roles')
+  if (resource === 'employees') return right(method === 'POST' ? 'employees.create' : 'employees.edit')
+  if (resource === 'sessions' && id === 'revoke') {
+    const req = extraInputs['sessions/revoke'].parse(body)
+    if ((req.employeeId ?? me.id) !== me.id) right('employees.lock')
+    return
+  }
+  if (resource === 'shift-templates' || resource === 'shifts') return right('shifts.edit')
+  if (resource === 'shift-registrations') {
+    if (method === 'POST') {
+      const req = inputs['shift-registrations'].parse(body)
+      if (req.employeeId && req.employeeId !== me.id) right('shifts.assign')
+    } else if (method === 'PATCH' && body && typeof body === 'object' && 'cancelAction' in body) {
+      right('shifts.assign')
+    }
+    return
+  }
+  if (resource === 'attendance-requests') {
+    if (method === 'PATCH') right('attendance.approve')
+    return
+  }
+  if (resource === 'salary-rates') return right('payroll.edit')
+  if (resource === 'payroll-periods') {
+    const status =
+      method === 'PATCH' && body && typeof body === 'object' && 'status' in body ? body.status : undefined
+    const canWrite =
+      status === 'PENDING'
+        ? allowed(db, me, 'payroll.edit') || allowed(db, me, 'payroll.confirm')
+        : allowed(db, me, status ? 'payroll.confirm' : 'payroll.edit')
+    requireThat(canWrite, 'Bạn không có quyền thực hiện thao tác này.', 403)
+    return
+  }
+  if (resource === 'checklists') return right('work.edit')
+  if (resource === 'checklist-results' && method === 'PATCH') return right('work.review')
+  if (resource === 'ingredients') return right('ingredients.edit')
+  if (resource === 'stock-reports') {
+    stockReportShift(db, me, inputs['stock-reports'].parse(body).shiftId)
+    return
+  }
+  if (resource === 'stock-batches') {
+    requireThat(
+      allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work.edit'),
+      'Bạn không có quyền cập nhật kho nguyên liệu.',
+      403,
+    )
+    return
+  }
+}
+
 export function mutate(db: Tables, input: Mutation): unknown {
   const { method, resource, id, body, me, clock, mode } = input
   const now = clock.toISOString(),

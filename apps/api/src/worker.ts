@@ -133,6 +133,7 @@ export class TeaStore extends DurableObject<Env> {
       const repo = coordinated(
         () => sheets.load(),
         (db, before) => sheets.save(db, before),
+        (table, opts) => sheets.readTablePage(table, opts),
       )
       this.repository = repo
       this.handler = createApi({
@@ -141,10 +142,11 @@ export class TeaStore extends DurableObject<Env> {
         pending: {
           inspect: () =>
             repo.serialize(async () => {
-              const { pending, committedOnSheets, db } = await sheets.inspectPending()
-              return { id: pending?.id ?? null, committed: committedOnSheets, db }
+              const { pending, committedOnSheets, fenced, guardId, db } = await sheets.inspectPending()
+              return { id: pending?.id ?? null, committed: committedOnSheets, fenced, guardId, db }
             }),
           clear: (id) => repo.serialize(() => sheets.clearPending(id)),
+          recover: (id) => repo.serialize(() => sheets.recoverFencedPending(id)),
         },
         identity: {
           apiKey: FIREBASE_API_KEY,

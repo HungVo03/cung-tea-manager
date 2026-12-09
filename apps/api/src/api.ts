@@ -9,7 +9,6 @@ import {
   dashboardFilter,
   exportFilter,
   extraInputs,
-  inputs,
   historyRange,
   pagination,
   type Actor,
@@ -27,7 +26,7 @@ import {
 import { xlsx } from './excel.ts'
 import { historyResources, openapi, prefix, resources } from './openapi.ts'
 import type { Repository } from './repository.ts'
-import { mutate, notify, Problem, requireThat, stockReportShift, writeRoutes } from './services.ts'
+import { assertWriteAuthorized, mutate, notify, Problem, requireThat, writeRoutes } from './services.ts'
 import { allowed, dashboard, workspace } from './views.ts'
 
 function canonicalJson(value: unknown): string {
@@ -56,8 +55,15 @@ type Options = {
   afterWrite?: () => void
   needLocation?: () => boolean
   pending?: {
-    inspect: () => Promise<{ id: string | null; committed: boolean; db: Tables }>
+    inspect: () => Promise<{
+      id: string | null
+      committed: boolean
+      fenced?: boolean
+      guardId?: string | null
+      db: Tables
+    }>
     clear: (id: string) => Promise<boolean>
+    recover?: (id: string) => Promise<{ recovered: boolean; committed: boolean }>
   }
   uploads?: {
     save: (filename: string, contentType: string, bytes: Uint8Array, purpose?: 'checklist') => Promise<string>
@@ -310,8 +316,23 @@ export function createApi(options: Options) {
       requireThat(row, 'Tài khoản chưa được cấp quyền hoặc đã ngừng hoạt động.', 403)
       assertSessionValid(row)
       requireThat(row.role === 'OWNER', 'Chỉ chủ quán có thể xử lý khóa đối soát.', 403)
-      if (method === 'GET') return c.json({ data: { pendingId: state.id, committed: state.committed } })
-      const input = z.object({ id: z.string().min(1), confirm: z.literal(true) }).parse(body)
+      if (method === 'GET')
+        return c.json({
+          data: {
+            pendingId: state.id,
+            committed: state.committed,
+            fenced: Boolean(state.fenced),
+            guardId: state.guardId ?? null,
+          },
+        })
+      const input = z
+        .object({ id: z.string().min(1), confirm: z.literal(true), recover: z.boolean().optional() })
+        .parse(body)
+      if (state.fenced && input.recover && options.pending?.recover && state.id === input.id) {
+        const res = await options.pending.recover(input.id)
+        if (!res.recovered) throw new Problem(409, 'CONFLICT', 'Không có khóa đối soát phù hợp để phục hồi.')
+        return c.json({ data: { cleared: true, recovered: true, committed: res.committed, id: input.id } })
+      }
       if (!options.pending || !state.id || state.id !== input.id || state.committed) {
         throw new Problem(
           409,
@@ -357,31 +378,7 @@ export function createApi(options: Options) {
             db.Operations.find((x) => x.id === `${me.id}_${op}` && x.employeeId === me.id))
           : undefined
         if (previous) {
-          if (resource === 'stock-batches')
-            requireThat(
-              allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work.edit'),
-              'Bạn không có quyền cập nhật kho nguyên liệu.',
-              403,
-            )
-          if (resource === 'stock-reports')
-            stockReportShift(db, me, inputs['stock-reports'].parse(body).shiftId)
-          if (resource === 'ingredients' || resource === 'salary-rates')
-            requireThat(
-              allowed(db, me, resource === 'ingredients' ? 'ingredients.edit' : 'payroll.edit'),
-              'Bạn không có quyền thực hiện thao tác này.',
-              403,
-            )
-          if (resource === 'payroll-periods') {
-            const status =
-              method === 'PATCH' && body && typeof body === 'object' && 'status' in body
-                ? body.status
-                : undefined
-            const canWrite =
-              status === 'PENDING'
-                ? allowed(db, me, 'payroll.edit') || allowed(db, me, 'payroll.confirm')
-                : allowed(db, me, status ? 'payroll.confirm' : 'payroll.edit')
-            requireThat(canWrite, 'Bạn không có quyền thực hiện thao tác này.', 403)
-          }
+          assertWriteAuthorized(db, me, method as 'POST' | 'PATCH' | 'DELETE', resource, id, body, mode)
           requireThat(
             previous.action === path && (previous.request === hash || previous.request === legacyHash),
             'Mã thao tác đã dùng cho yêu cầu khác.',
