@@ -97,6 +97,31 @@ describe('Quy tắc dùng chung', () => {
     expect((await call('salary-rates', body, 'manager', 'POST', 't67-payroll-retention')).status).toBe(200)
     expect(db().SalaryRates.filter((rate) => rate.effective === body.effective)).toHaveLength(1)
   })
+  it('T67 từ chối phát lại báo cáo kho khi đã thu hồi phân ca', async () => {
+    const { call, db } = fixture()
+    const shiftId = `${today}-0`
+    const items = db().Ingredients.map((x) => ({ ingredientId: x.id, quantity: 1, good: true, note: '' }))
+    const body = { shiftId, items }
+    expect((await call('stock-reports', body, 'employee-1', 'POST', 't67-stock-report')).status).toBe(200)
+    const registration = db().ShiftRegistrations.find(
+      (r) => r.shiftId === shiftId && r.employeeId === 'employee-1',
+    )
+    if (!registration) throw new Error('Thiếu phân ca')
+    registration.status = 'CANCELLED'
+    expect((await call('stock-reports', body, 'employee-1', 'POST', 't67-stock-report')).status).toBe(403)
+  })
+  it('T67 tuần tự các yêu cầu cùng key và từ chối nội dung khác', async () => {
+    const { call, db } = fixture()
+    const item = db().Ingredients[0]
+    const body = { mode: 'add', items: [{ ingredientId: item.id, quantity: 1, note: '' }], batchNote: '' }
+    const results = await Promise.all(
+      [1, 2].map(() => call('stock-batches', body, 'manager', 'POST', 't67-concurrent')),
+    )
+    expect(results.map((result) => result.status)).toEqual([200, 200])
+    expect(db().StockReports.filter((report) => report.shiftId.startsWith('batch:'))).toHaveLength(1)
+    const different = { ...body, batchNote: 'khác' }
+    expect((await call('stock-batches', different, 'manager', 'POST', 't67-concurrent')).status).toBe(409)
+  })
   it('có 23 bảng và dữ liệu mẫu hợp lệ', () => {
     const db = databaseSchema.parse(seed(now))
     expect(tableNames).toHaveLength(23)
