@@ -36,6 +36,7 @@ import {
 } from './domain.ts'
 import { seed } from './seed.ts'
 import { buildPayrollForPeriod } from './payroll-integration.ts'
+import { handleInventoryAdjustment, handleInventoryReversal } from './inventory-v25.ts'
 import { allowed, canReceiveNotification, rolePermissions, type Right } from './views.ts'
 
 export class Problem extends Error {
@@ -81,6 +82,8 @@ export const writeRoutes = {
   checklists: ['POST', 'PATCH', 'DELETE'],
   'checklist-results': ['POST', 'PATCH'],
   ingredients: ['POST', 'PATCH'],
+  'inventory-adjustments': ['POST'],
+  'inventory-reversals': ['POST'],
   'stock-reports': ['POST'],
   'stock-batches': ['POST'],
   notifications: ['POST', 'PATCH'],
@@ -443,7 +446,12 @@ export function assertWriteAuthorized(
   }
   if (resource === 'checklists') return right('work.edit')
   if (resource === 'checklist-results' && method === 'PATCH') return right('work.review')
-  if (resource === 'ingredients') return right('ingredients.edit')
+  if (
+    resource === 'ingredients' ||
+    resource === 'inventory-adjustments' ||
+    resource === 'inventory-reversals'
+  )
+    return right('ingredients.edit')
   if (resource === 'stock-reports') {
     stockReportShift(db, me, inputs['stock-reports'].parse(body).shiftId)
     return
@@ -1584,6 +1592,18 @@ export function mutate(db: Tables, input: Mutation): unknown {
       costStatus: 'UNKNOWN',
       ...req,
     })
+  }
+  if (resource === 'inventory-adjustments') {
+    right('ingredients.edit')
+    const res = handleInventoryAdjustment(db, me, body, now)
+    audit(res.movement.id, `Điều chỉnh tồn kho (${res.movement.movementType})`)
+    return res
+  }
+  if (resource === 'inventory-reversals') {
+    right('ingredients.edit')
+    const res = handleInventoryReversal(db, me, body, now)
+    audit(res.movement.id, `Đảo giao dịch kho (${res.movement.referenceMovementId ?? ''})`)
+    return res
   }
   if (resource === 'stock-reports') {
     const req = inputs[resource].parse(body),

@@ -29,6 +29,7 @@ import type { Repository } from './repository.ts'
 import { assertWriteAuthorized, mutate, notify, Problem, requireThat, writeRoutes } from './services.ts'
 import { allowed, dashboard, workspace } from './views.ts'
 import { previewPayroll } from './payroll-integration.ts'
+import { reconcileInventoryCache } from './inventory-v25.ts'
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
@@ -454,6 +455,14 @@ export function createApi(options: Options) {
           kind: 'PREVIEW',
           rows: previewPayroll(db.Attendance, db.SalaryRates, period, employeeIds, db.Shifts),
         }
+      }
+      if (resource === 'inventory-reconcile') {
+        requireThat(
+          allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work'),
+          'Bạn không có quyền đối soát kho.',
+          403,
+        )
+        return reconcileInventoryCache(db)
       }
       if (resource === 'dashboard') {
         requireThat(allowed(db, me, 'reports'), 'Bạn không có quyền xem báo cáo.', 403)
