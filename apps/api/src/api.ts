@@ -28,6 +28,7 @@ import { historyResources, openapi, prefix, resources } from './openapi.ts'
 import type { Repository } from './repository.ts'
 import { assertWriteAuthorized, mutate, notify, Problem, requireThat, writeRoutes } from './services.ts'
 import { allowed, dashboard, workspace } from './views.ts'
+import { previewPayroll } from './payroll-integration.ts'
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
@@ -435,6 +436,23 @@ export function createApi(options: Options) {
           ...(allowed(db, me, 'settings') && clientIp
             ? { clientIp, suggestedIp: suggestAllowedIp(clientIp) }
             : {}),
+        }
+      }
+      if (resource === 'payroll-preview') {
+        const period = db.PayrollPeriods.find((row) => row.id === id)
+        requireThat(period, 'Không tìm thấy kỳ lương.', 404)
+        const canViewAll = allowed(db, me, 'payroll')
+        if (period.status === 'CONFIRMED' || period.status === 'PAID')
+          return {
+            kind: 'SNAPSHOT',
+            rows: db.PayrollDetails.filter(
+              (row) => row.periodId === period.id && (canViewAll || row.employeeId === me.id),
+            ),
+          }
+        const employeeIds = canViewAll ? [...new Set(db.Attendance.map((row) => row.employeeId))] : [me.id]
+        return {
+          kind: 'PREVIEW',
+          rows: previewPayroll(db.Attendance, db.SalaryRates, period, employeeIds, db.Shifts),
         }
       }
       if (resource === 'dashboard') {

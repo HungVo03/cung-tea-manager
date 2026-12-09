@@ -2064,6 +2064,7 @@ export function AttendanceList({ data, save, onlyToday = false }: PageProps & { 
   const staff = isStaff(data)
   const ownOnly = isStaff(data) || !can(data, 'attendance')
   const [edit, setEdit] = useState<Tables['Attendance'][number]>()
+  const [approvalEntry, setApprovalEntry] = useState<Tables['Attendance'][number]>()
   const [exceptionsOnly, setExceptionsOnly] = useState(!ownOnly)
   const todayIds = new Set(data.shifts.filter((shift) => shift.date === data.today).map((shift) => shift.id))
   const rows = data.attendance
@@ -2196,6 +2197,11 @@ export function AttendanceList({ data, save, onlyToday = false }: PageProps & { 
                     </td>
                     <td data-label="Ghi chú tồn đọng">{x.outstandingReason || '—'}</td>
                     <td className="table-actions-cell">
+                      {can(data, 'attendance.approve') && x.outAt && (
+                        <Button variant="secondary" size="sm" onClick={() => setApprovalEntry(x)}>
+                          {x.approval ? 'Duyệt lại giờ' : 'Duyệt giờ tính lương'}
+                        </Button>
+                      )}
                       {x.employeeId === data.me.id && (
                         <Button variant="secondary" size="sm" onClick={() => setEdit(x)}>
                           {staff ? 'Yêu cầu bổ sung/khiếu nại' : 'Yêu cầu'}
@@ -2209,6 +2215,13 @@ export function AttendanceList({ data, save, onlyToday = false }: PageProps & { 
           </table>
         </div>
       )}
+      {approvalEntry && (
+        <PayrollAttendanceApproval
+          save={save}
+          entry={approvalEntry}
+          onClose={() => setApprovalEntry(undefined)}
+        />
+      )}
       {edit && (
         <AttendanceRequestForm data={data} save={save} entry={edit} onClose={() => setEdit(undefined)} />
       )}
@@ -2216,6 +2229,64 @@ export function AttendanceList({ data, save, onlyToday = false }: PageProps & { 
   )
 }
 
+function PayrollAttendanceApproval({
+  save,
+  entry,
+  onClose,
+}: Pick<PageProps, 'save'> & { entry: Tables['Attendance'][number]; onClose: () => void }) {
+  const { busy, submit } = useForm(save, onClose)
+  const [intervalCount, setIntervalCount] = useState(entry.minutes === 0 ? 0 : 1)
+  return (
+    <Dialog title="Duyệt giờ tính lương" onClose={onClose}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          const v = values(event)
+          const intervals = Array.from({ length: intervalCount }, (_, i) => ({
+            start: new Date(`${v[`start${i}`]}+07:00`).toISOString(),
+            end: new Date(`${v[`end${i}`]}+07:00`).toISOString(),
+          }))
+          submit(
+            `attendance-approvals/${entry.id}`,
+            { version: entry.version, minutes: entry.minutes, intervals },
+            'PATCH',
+          )
+        }}
+      >
+        <p>
+          Giờ công cần duyệt: {entry.minutes} phút. Nhập từng khoảng thực làm theo giờ Việt Nam, không bao gồm
+          thời gian nghỉ. Nếu không có giờ công, duyệt 0 phút không cần khoảng giờ.
+        </p>
+        {Array.from({ length: intervalCount }, (_, i) => (
+          <div className="form-grid" key={i}>
+            <Field label={`Khoảng ${i + 1} từ`}>
+              <input name={`start${i}`} type="datetime-local" step="0.001" required />
+            </Field>
+            <Field label="Đến">
+              <input name={`end${i}`} type="datetime-local" step="0.001" required />
+            </Field>
+          </div>
+        ))}
+        <div className="actions">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={intervalCount >= 100}
+            onClick={() => setIntervalCount((count) => count + 1)}
+          >
+            Thêm khoảng
+          </Button>
+          {intervalCount > 0 && (
+            <Button type="button" variant="secondary" onClick={() => setIntervalCount((count) => count - 1)}>
+              Bỏ khoảng cuối
+            </Button>
+          )}
+        </div>
+        <FormActions busy={busy} close={onClose} label="Duyệt giờ" />
+      </form>
+    </Dialog>
+  )
+}
 function AttendanceRequestForm({
   data,
   save,
@@ -2396,6 +2467,30 @@ export function Payroll({ data, save, token, flash }: PageProps) {
     data.periods.find((p) => p.status === 'ESTIMATED')?.id ?? data.periods.at(-1)?.id ?? '',
   )
   const [employeeFilter, setEmployeeFilter] = useState('ALL')
+  const [preview, setPreview] = useState<{
+    kind: string
+    rows: { employeeId: string; status?: string; basePay?: number }[]
+  }>()
+  const [previewError, setPreviewError] = useState(false)
+  useEffect(() => {
+    if (!id) return
+    let cancelled = false
+    setPreview(undefined)
+    setPreviewError(false)
+    void api<{ kind: string; rows: { employeeId: string; status?: string; basePay?: number }[] }>(
+      `payroll-preview/${id}`,
+      token,
+    )
+      .then((result) => {
+        if (!cancelled) setPreview(result)
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewError(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [id, token, data.attendance, data.rates])
   const [modal, setModal] = useState<'period' | 'rate' | 'adjust' | 'confirm'>()
   const [detail, setDetail] = useState<Tables['PayrollDetails'][number]>()
   const close = () => {
@@ -2514,6 +2609,35 @@ export function Payroll({ data, save, token, flash }: PageProps) {
           Xuất Excel
         </Button>
       </div>
+      {period && preview?.kind === 'PREVIEW' && (
+        <section aria-label="Tạm tính theo giờ duyệt">
+          <h3>Tạm tính theo giờ duyệt</h3>
+          <p>Số liệu này cần kiểm tra trước khi chốt; bảng lương bên dưới là cách tính hiện hành.</p>
+          {preview.rows
+            .filter(
+              (row) =>
+                staff ||
+                employeeFilter === 'ALL' ||
+                (employeeFilter === 'MINE'
+                  ? row.employeeId === data.me.id
+                  : row.employeeId === employeeFilter),
+            )
+            .map((row) => (
+              <p key={row.employeeId}>
+                {!staff && <>{staffName(data, row.employeeId)}: </>}
+                {row.status === 'READY' && row.basePay !== undefined
+                  ? payrollMoney(row.basePay)
+                  : row.status === 'MISSING_RATE'
+                    ? 'Thiếu đơn giá'
+                    : row.status === 'OVERLAPPING_ATTENDANCE'
+                      ? 'Giờ công bị trùng'
+                      : 'Cần duyệt và xác định giờ công'}
+              </p>
+            ))}
+          {!preview.rows.length && <p>Chưa có giờ công trong kỳ.</p>}
+        </section>
+      )}
+      {period && previewError && <p role="alert">Không tải được lương tạm tính. Hãy thử lại sau.</p>}
       {period && (
         <>
           <div className="income-grid">
@@ -2723,11 +2847,17 @@ export function Payroll({ data, save, token, flash }: PageProps) {
             onSubmit={(e) => {
               e.preventDefault()
               const v = values(e)
-              submit('salary-rates', { employeeId: v.employee, effective: v.date, hourly: Number(v.hourly) })
+              submit('salary-rates', {
+                employeeId: v.employee || undefined,
+                effective: v.effectiveAt.slice(0, 10),
+                effectiveAt: new Date(`${v.effectiveAt}+07:00`).toISOString(),
+                hourly: Number(v.hourly),
+              })
             }}
           >
             <Field label="Nhân viên">
-              <select name="employee" required>
+              <select name="employee">
+                <option value="">Mặc định cho tất cả nhân viên</option>
                 {data.employees.map((e) => (
                   <option value={e.id} key={e.id}>
                     {e.name}
@@ -2735,8 +2865,8 @@ export function Payroll({ data, save, token, flash }: PageProps) {
                 ))}
               </select>
             </Field>
-            <Field label="Ngày hiệu lực">
-              <input name="date" type="date" defaultValue={data.today} required />
+            <Field label="Thời điểm hiệu lực (giờ Việt Nam)">
+              <input name="effectiveAt" type="datetime-local" defaultValue={`${data.today}T00:00`} required />
             </Field>
             <Field label="Đơn giá (VND/giờ)">
               <input name="hourly" type="number" min={0} required />
@@ -3844,6 +3974,7 @@ export function History({ data, save, ...props }: PageProps) {
           </div>
         </>
       )}
+
       {edit && (
         <AttendanceRequestForm data={data} save={save} entry={edit} onClose={() => setEdit(undefined)} />
       )}

@@ -4,6 +4,7 @@ import {
   type Tables,
   defaultAutomationRules,
   employeeInput,
+  attendanceApprovalInput,
   checklistDue,
   inputs,
   permissions,
@@ -34,6 +35,7 @@ import {
   vietnamDay,
 } from './domain.ts'
 import { seed } from './seed.ts'
+import { buildPayrollForPeriod } from './payroll-integration.ts'
 import { allowed, canReceiveNotification, rolePermissions, type Right } from './views.ts'
 
 export class Problem extends Error {
@@ -72,6 +74,7 @@ export const writeRoutes = {
   shifts: ['POST', 'PATCH', 'DELETE'],
   'shift-registrations': ['POST', 'PATCH'],
   'attendance-events': ['POST'],
+  'attendance-approvals': ['PATCH'],
   'attendance-requests': ['POST', 'PATCH'],
   'salary-rates': ['POST'],
   'payroll-periods': ['POST', 'PATCH'],
@@ -370,7 +373,7 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
   const opsCutoff = new Date(clock.getTime() - 30 * 86400000).toISOString()
   const retainOperation = (operation: Tables['Operations'][number]) =>
     isCommitMarker(operation) ||
-    /^(POST|PATCH) (stock-batches|stock-reports|ingredients|salary-rates|payroll-periods)(?:\/|$)/.test(
+    /^(POST|PATCH) (stock-batches|stock-reports|ingredients|salary-rates|payroll-periods|attendance-approvals)(?:\/|$)/.test(
       operation.action,
     ) ||
     operation.updatedAt >= opsCutoff
@@ -422,6 +425,7 @@ export function assertWriteAuthorized(
     }
     return
   }
+  if (resource === 'attendance-approvals') return right('attendance.approve')
   if (resource === 'attendance-requests') {
     if (method === 'PATCH') right('attendance.approve')
     return
@@ -1144,6 +1148,41 @@ export function mutate(db: Tables, input: Mutation): unknown {
     }
     return updated
   }
+  if (resource === 'attendance-approvals') {
+    right('attendance.approve')
+    const event = byId(db.Attendance, id)
+    const req = attendanceApprovalInput.parse(body)
+    requireThat(event.outAt, 'Ca chưa chấm công ra.')
+    const start = Date.parse(event.inAt),
+      end = Date.parse(event.outAt)
+    requireThat(
+      !db.PayrollPeriods.some(
+        (p) =>
+          (p.status === 'CONFIRMED' || p.status === 'PAID') &&
+          start < Date.parse(`${addDays(p.to, 1)}T00:00:00+07:00`) &&
+          end > Date.parse(`${p.from}T00:00:00+07:00`),
+      ),
+      'Giờ công thuộc kỳ đã khóa.',
+    )
+    const approval = { reviewedBy: me.id, reviewedAt: now, minutes: req.minutes, intervals: req.intervals }
+    try {
+      buildPayrollForPeriod(
+        [{ ...event, approval }],
+        [{ ...metadata('validation', now), effective: '1970-01-01', hourly: 0 }],
+        { from: vietnamDay(event.inAt), to: vietnamDay(event.outAt) },
+      )
+    } catch {
+      throw new Problem(
+        409,
+        'INVALID_APPROVAL',
+        'Các khoảng giờ duyệt không khớp số phút hoặc giờ chấm công.',
+      )
+    }
+    const result = update(event, { approval })
+    audit(event.id, 'Duyệt khoảng giờ tính lương')
+    return result
+  }
+  if (resource === 'attendance-approvals') return right('attendance.approve')
   if (resource === 'attendance-requests') {
     if (method === 'POST') {
       const req = inputs[resource].parse(body)
@@ -1204,6 +1243,10 @@ export function mutate(db: Tables, input: Mutation): unknown {
         update(
           event,
           {
+            approval:
+              event.inAt === req.inAt && event.outAt === req.outAt && event.breakMinutes === req.breakMinutes
+                ? event.approval
+                : undefined,
             inAt: req.inAt,
             outAt: req.outAt,
             breakMinutes: req.breakMinutes,
@@ -1230,26 +1273,35 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'salary-rates') {
     right('payroll.edit')
     const req = inputs[resource].parse(body)
-    byId(db.Employees, req.employeeId)
+    if (req.employeeId) byId(db.Employees, req.employeeId)
+    const effectiveAt = req.effectiveAt ?? localInstant(req.effective, '00:00')
+    requireThat(vietnamDay(effectiveAt) === req.effective, 'Ngày và thời điểm hiệu lực không khớp.')
     requireThat(
       !db.PayrollPeriods.some(
-        (p) => (p.status === 'CONFIRMED' || p.status === 'PAID') && req.effective <= p.to,
+        (p) =>
+          (p.status === 'CONFIRMED' || p.status === 'PAID') &&
+          Date.parse(effectiveAt) < Date.parse(`${addDays(p.to, 1)}T00:00:00+07:00`),
       ),
-      'Chọn ngày hiệu lực sau kỳ lương đã khóa.',
+      'Chọn thời điểm hiệu lực sau kỳ lương đã khóa.',
     )
     requireThat(
-      !db.SalaryRates.some((x) => x.employeeId === req.employeeId && x.effective === req.effective),
-      'Đã có đơn giá tại ngày hiệu lực này.',
+      !db.SalaryRates.some(
+        (x) =>
+          x.employeeId === req.employeeId &&
+          Date.parse(x.effectiveAt ?? localInstant(x.effective, '00:00')) === Date.parse(effectiveAt),
+      ),
+      'Đã có đơn giá tại thời điểm này.',
     )
     const rate = insert(db.SalaryRates, req)
-    notify(
-      db,
-      req.employeeId,
-      'Cập nhật mức lương',
-      'Mức lương theo giờ của bạn vừa được cập nhật.',
-      'shifts',
-      now,
-    )
+    if (req.employeeId)
+      notify(
+        db,
+        req.employeeId,
+        'Cập nhật mức lương',
+        'Mức lương theo giờ của bạn vừa được cập nhật.',
+        'shifts',
+        now,
+      )
     audit(rate.id, 'Thiết lập đơn giá lương')
     return rate
   }

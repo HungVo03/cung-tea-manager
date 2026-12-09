@@ -31,6 +31,11 @@ export const stockBatchShiftId = (date: string) => `batch:${date}`
 export const isStockBatchShiftId = (shiftId: string) => shiftId.startsWith('batch:')
 const count = z.number().int().nonnegative()
 const money = z.number().int().min(-1e9).max(1e9)
+export const attendanceApprovalInput = z.object({
+  version: count.min(1),
+  minutes: count,
+  intervals: z.array(z.object({ start: instant, end: instant })).max(100),
+})
 const positive = count.min(1)
 const base = z.object({ id, version: positive, createdAt: instant, updatedAt: instant })
 import { permissions } from './permissions.ts'
@@ -288,6 +293,14 @@ export const entities = {
     late: count,
     early: count,
     outstandingReason: note.optional(),
+    approval: z
+      .object({
+        reviewedBy: id,
+        reviewedAt: instant,
+        minutes: count,
+        intervals: z.array(z.object({ start: instant, end: instant })),
+      })
+      .optional(),
   }),
   AttendanceRequests: base.extend({
     attendanceId: id.optional(),
@@ -300,7 +313,12 @@ export const entities = {
     reviewedBy: id.optional(),
     shiftId: id.optional(),
   }),
-  SalaryRates: base.extend({ employeeId: id, effective: day, hourly: money.nonnegative() }),
+  SalaryRates: base.extend({
+    employeeId: id.optional(),
+    effective: day,
+    effectiveAt: instant.optional(),
+    hourly: money.nonnegative(),
+  }),
   PayrollPeriods: base.extend({
     name,
     from: day,
@@ -319,6 +337,20 @@ export const entities = {
     bonus: money.nonnegative(),
     adjustment: money,
     total: money,
+    rateSegments: z
+      .array(
+        z.object({
+          start: instant,
+          end: instant,
+          month: z.string().regex(/^\d{4}-\d{2}$/),
+          minutes: z.number().nonnegative(),
+          hourly: money.nonnegative(),
+          rateEffective: instant,
+          rateEmployeeId: id.nullable(),
+          payNumerator: z.number().int().nonnegative().safe(),
+        }),
+      )
+      .optional(),
   }),
   ChecklistTemplates: base.extend({
     templateId: id,
@@ -526,6 +558,14 @@ export const inputs = {
     action: z.enum(['in', 'out']),
     breakMinutes: count.max(720).default(0),
     outstandingReason: note.optional(),
+    approval: z
+      .object({
+        reviewedBy: id,
+        reviewedAt: instant,
+        minutes: count,
+        intervals: z.array(z.object({ start: instant, end: instant })),
+      })
+      .optional(),
     location: z
       .object({
         latitude: z.number().min(-90).max(90),
@@ -542,7 +582,12 @@ export const inputs = {
     breakMinutes: count.max(720),
     reason: name,
   }),
-  'salary-rates': z.object({ employeeId: id, effective: day, hourly: money.nonnegative() }),
+  'salary-rates': z.object({
+    employeeId: id.optional(),
+    effective: day,
+    effectiveAt: instant.optional(),
+    hourly: money.nonnegative(),
+  }),
   'payroll-periods': z
     .object({ name, from: day, to: day })
     .refine((v) => v.from <= v.to, 'Khoảng ngày không hợp lệ'),

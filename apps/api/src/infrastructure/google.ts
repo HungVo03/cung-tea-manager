@@ -68,6 +68,7 @@ export const readableSheets: Sheet[] = [
                       !(title === 'ShiftSchedule' && (field === 'note' || field === 'deletedAt')) &&
                       ![
                         'outstandingReason',
+                        'approval',
                         'requiresReview',
                         'dueTime',
                         'requiresPhoto',
@@ -238,6 +239,7 @@ export const v4Sheets: Sheet[] = [
       'version',
       'createdAt',
       'updatedAt',
+      'approval',
     ],
   },
   {
@@ -264,7 +266,7 @@ export const v4Sheets: Sheet[] = [
     title: 'SalaryRates',
     tables: ['SalaryRates'],
     format: 'v4',
-    headers: ['employeeId', 'effective', 'hourly', 'id', 'version', 'createdAt', 'updatedAt'],
+    headers: ['employeeId', 'effective', 'hourly', 'id', 'version', 'createdAt', 'updatedAt', 'effectiveAt'],
   },
   {
     title: 'PayrollPeriods',
@@ -292,6 +294,7 @@ export const v4Sheets: Sheet[] = [
       'version',
       'createdAt',
       'updatedAt',
+      'rateSegments',
     ],
   },
   {
@@ -496,7 +499,21 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
   const matches = (added: string[]) =>
     added.length > 0 &&
     JSON.stringify(current) === JSON.stringify(sheet.headers.filter((header) => !added.includes(header)))
-  if (!matches(addedFda71d5) && !matches(added85374ab) && !matches(addedB0b4062) && !matches(addedT58))
+  const addedT79 =
+    sheet.title === 'Attendance'
+      ? ['approval']
+      : sheet.title === 'SalaryRates'
+        ? ['effectiveAt']
+        : sheet.title === 'PayrollDetails'
+          ? ['rateSegments']
+          : []
+  if (
+    !matches(addedT79) &&
+    !matches([...addedFda71d5, ...addedT79]) &&
+    !matches([...added85374ab, ...addedT79]) &&
+    !matches([...addedB0b4062, ...addedT79]) &&
+    !matches([...addedT58, ...addedT79])
+  )
     throw new Error(`Tiêu đề bảng ${sheet.title} không khớp schema cũ đã biết.`)
   return sheet.headers
 }
@@ -568,6 +585,10 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number], heade
     return [table, id, encodeJson(data)]
   }
   if (sheet.format === 'v4') {
+    for (const key of ['approval', 'effectiveAt', 'rateSegments']) {
+      if (Reflect.get(row, key) !== undefined && !headers.includes(key))
+        throw unavailable('Cần nâng cấp cột Google Sheets trước khi ghi dữ liệu lương.')
+    }
     return headers.map((col) => {
       if (table === 'StockReportDetails' && col === 'quantityStatus') {
         const detail = row as Tables['StockReportDetails'][number]
@@ -578,6 +599,8 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number], heade
       }
       const value = Reflect.get(row, col)
       if (
+        col === 'approval' ||
+        col === 'rateSegments' ||
         col === 'allowedIps' ||
         col === 'weekdays' ||
         col === 'allowedRoles' ||
@@ -726,6 +749,11 @@ function decodeV4Settings(headers: string[], rows: unknown[][]) {
     positions,
   }
 }
+export function decodeV4SheetRow(table: Table, cells: unknown[], headers: string[]) {
+  const sheet = v4Sheets.find((s) => s.tables[0] === table)
+  if (!sheet) throw new Error('Missing V4 sheet definition')
+  return entities[table].parse(decodeRow(sheet, table, cells, headers))
+}
 function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet.headers) {
   if (sheet.format === 'system') return { ...(parseCell(cells[2]) as Record<string, unknown>), id: cells[1] }
   if (sheet.format === 'legacy')
@@ -744,6 +772,8 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet
               ? (parseCell(value) ?? null)
               : value
       } else if (
+        column === 'approval' ||
+        column === 'rateSegments' ||
         column === 'allowedIps' ||
         column === 'weekdays' ||
         column === 'allowedRoles' ||
@@ -1110,7 +1140,12 @@ export class SheetsStore {
         const actualHeaders = (header ?? []).map((h) => String(h ?? '').trim())
         if (sheet.format === 'v4' || sheet.format === 'v4-settings') {
           const headerSet = new Set(actualHeaders)
-          if (!sheet.headers.every((required) => headerSet.has(required)))
+          if (
+            !sheet.headers.every(
+              (required) =>
+                headerSet.has(required) || ['approval', 'effectiveAt', 'rateSegments'].includes(required),
+            )
+          )
             throw unavailable(`Google Sheets thiếu cột bắt buộc ở bảng ${sheet.title}.`)
         } else if (JSON.stringify(header) !== JSON.stringify(sheet.headers)) {
           throw unavailable(`Google Sheets có tiêu đề cột không khớp ở bảng ${sheet.title}.`)
