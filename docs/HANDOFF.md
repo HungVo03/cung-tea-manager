@@ -1,14 +1,37 @@
 # Bàn giao Cưng Tea Manager
 
-## T67–T86 — Triển khai V2.5, 09/12/2026
+## T67–T86 — Nghiệm thu Cưng Tea Manager V2.5, 09/12/2026
 
-- Theo dõi trên hai tab «nâng cấp kho» và «Danh sách việc» của [Sheet tiến độ](https://docs.google.com/spreadsheets/d/1KuXOHI_IKefyN5k9SwI_XuYphohI4bbjQ0FohKZ3Veo/edit). T64 `d82ddc4` và T66 `25fae2f` đã có trong Git nền. Worktree `E:/cungteamanager-t67`, nhánh `codex/t67-v25-upgrade`, chưa push. Điều phối Sol 6.2 High theo cấu hình local, worker Terra 6.1 Medium được gọi bằng công cụ phân công.
-- **T67 · IN_PROGRESS · Codex/Terra.** Các vòng RED → GREEN đã lưu trên nhánh gồm quyền replay kho/lương `2586936 → 944a13f`, `478061f → 9903273`, retention `7818884 → c606a5d`, quyền báo cáo theo ca `7dac3d8 → cc7b029`, tách khóa theo actor `faa87dc → 8f9b865`, digest JSON `661c65d → 6732d61`, retention báo cáo `1096d9a → 7357d7d`, cache V4 `2ffa59c → f8779d9`. `0598cca` có 3 test API → repository → SheetsStore V4 giả lập cho một lô nhiều bảng, bác lô lỗi và timeout trước/sau commit. Thiết kế nằm ở [ARCHITECTURE.md](./ARCHITECTURE.md) tại `191e103`.
-- Fixture giả 35 mặt hàng, 90 ngày, 9.450 dòng chi tiết. Baseline `91e23b9` có 10 lượt đọc 23 vùng cho 10 lần ghi. Cache `f8779d9` đo 1 lượt đọc, 1 lượt metadata, 10 lần ghi, 0 lỗi 429 trong stub và p95 135,8 ms ở lượt đo riêng. Khi phản hồi không xác nhận vị trí dòng hoặc cache hết hạn, adapter đọc lại; phân trang và đọc lạnh còn mở. Mỗi lô ghi giới hạn 1.800.000 byte. Số đo giả lập phụ thuộc máy và tải chạy test.
-- **Đã đối soát Google Sheets thật với dữ liệu hư cấu.** Lô cập nhật kho, marker và named range trả vị trí dòng mới. Lô trùng tên bị bác 400. Xóa named range không tồn tại có thể thành công và ghi dữ liệu, nên không dùng làm điều kiện phiên bản. Cập nhật named range theo ID không tồn tại trả 400 và cả lô không ghi. Hai lô cạnh tranh cùng phiên bản cho kết quả A thành công, B trả 400. Đọc lại chỉ có `fixture-race-A` và marker A. [Spreadsheet thử T67](https://docs.google.com/spreadsheets/d/1rcf1n-H5rA0r4tmBBKS2gAexjk4KAP1gB5xDee85msU/edit).
-- **Việc T67 tiếp theo.** Terra đang viết RED cho điều kiện phiên bản trong lô V4 và retry sau tra marker. Dùng `UpdateNamedRange` kiểm chứng ID phiên bản cũ trước khi xoay named range cùng lô. Giữ cache đã kiểm thử, xử lý pending mà chưa rõ kết quả, kiểm tra restore/rollback và bổ sung đọc lịch sử có giới hạn. Tại thời điểm cập nhật, thay đổi `tests/v25-transactions.test.ts` của worker còn dở. T68, T69, T70 và T80 chờ nghiệm thu T67.
-- **T79 · IN_PROGRESS · Codex/Terra.** Bản nháp ở `E:/cungteamanager/.data/t79-draft`, chưa áp dụng vào nhánh. Nháp mới căn theo `191e103`, có duyệt khoảng giờ công, đơn giá mặc định/riêng theo mốc, chia ranh giới tháng Việt Nam, tạm tính có kiểm quyền, đánh dấu thiếu dữ liệu, bảo toàn snapshot cũ và đọc V4 tương thích. Worker báo 107/107 test chọn lọc và typecheck đạt trên bản ghép cô lập, còn kiểm thử trình duyệt và ghép vào worktree. Hai patch có hậu tố `7357d7d` ở `E:/cungteamanager/.data/t79-package` là bản cũ, bị lệch hunk services.ts trên HEAD. Dùng gói mới theo `191e103` sau khi kiểm tra diff và hòa phần Google schema với cache/fence T67. T81 còn phải nối chốt và lưu snapshot tổng theo nhân viên cho kỳ V2.5.
-- **Hồi quy trên nhánh T67 trước guard và trước khi ghép T79.** Lint, typecheck, build đạt. Vitest 181/181, coverage API/contracts 93,70% dòng. Playwright gốc 83/85 ở lượt đầu, hai ca đăng ký trên mobile và banner offline đạt 2/2 khi chạy lại riêng. Bộ Playwright giao diện bổ sung 26/26. Toàn bộ dùng dữ liệu demo/giả. Chưa có task V2.5 đạt DONE, chưa push, chưa deploy hoặc migration Production.
+- **Phạm vi & trạng thái nhánh:** Worktree `E:/cungteamanager-t67`, nhánh `codex/t67-v25-upgrade` (**chưa push**, không sửa `E:/cungteamanager`, không deploy Production, không chạy migration dữ liệu thật, không phát sinh chi phí mới).
+- **Bảng theo dõi tiến độ:** [Sheet tiến độ](https://docs.google.com/spreadsheets/d/1KuXOHI_IKefyN5k9SwI_XuYphohI4bbjQ0FohKZ3Veo/edit) (tab `nâng cấp kho` dòng 2–21 và `Danh sách việc` dòng 53–72). T67–T84 và T86 đạt `DONE`; **T85** đánh dấu `BLOCKED` cho kết nối LLM provider thực tế do chưa cấu hình API key/chi phí, phần backend/UI/fallback rule-based và test T16 đã hoàn thành & PASS.
+- **Danh sách commit trên `codex/t67-v25-upgrade` (đến trước T86):**
+  - `d102d50` feat(t67): complete V4 transaction fence recovery, replay auth guard, and scoped reads
+  - `e5baf10` feat(t79): integrate salary rate history, period splits, and payroll preview
+  - `ae7d741` feat(t68): add V2.5 schema contracts and dry-run migration/audit/rollback
+  - `a4473de` feat(t69): enforce inventory catalog rules, role filtering, and Kho V2.5 UI
+  - `f7b5f01` feat(t70): add append-only inventory ledger, reversals, and cache reconcile
+  - `ddf8ebc` feat(t80): add payroll advances lifecycle, deduction cap, and UI
+  - `eea0dac` feat(t71): add shift stocktake draft/submit reconciliation, late-review conflict guard, and UI
+  - `a6e64b1` feat(t72): add multi-line purchase receipts, unit conversion, weighted avg cost, and UI
+  - `ed14707` feat(t74): add versioned recipes with DFS cycle detection and conflict guard
+  - `4c15135` feat(t75): add batch tracking, expiry refresh, FEFO allocator, and reconciliation
+  - `71cbfb5` feat(t81): add payroll closing snapshot, post-close supplements, and multi-payments
+  - `3e841f0` fix(t73): preserve V2.0 stock report notification title while keeping V2.5 summary
+  - `f3e4f4a` feat(t76): add atomic production orders with FEFO and COGS calculation
+  - `dc61fc0` feat(t77): add waste disposal, damaged/expired tracking, and staffWasteEnabled guard
+  - `1ab3340` feat(t82): add personal payslip API, dispute requests, Vietnamese PNG/PDF export, and P0-C gate
+  - `6d1019d` feat(t83): add operational overview suggestions, multi-recipe aggregator, and deduplicated alerts
+  - `06d50d4` feat(t84): add paginated inventory, COGS, payroll reports and Excel exports
+  - `f1d07d3` feat(t85): add read-only executive assistant with rule-based fallback and injection guard
+- **Ma trận đối chiếu 100% đặc tả V2.5 & T01–T18:**
+  - `SEC-01` (Phân quyền, cách ly NV, `assertWriteAuthorized` replay): `apps/api/src/{api,services,views,inventory-v25,payroll-v25,assistant-v25}.ts` → `tests/{v25-transactions,inventory-catalog,payroll-payslip,ops-reports,assistant-v25}.test.ts` (**PASS**)
+  - `INV-01..05` (Danh mục 2 loại, sổ cái append-only & reversal, kiểm kê ca `DRAFT`/`SUBMITTED`, nhập kho quy đổi đơn vị & bình quân gia quyền, hao hụt & hủy): `apps/api/src/inventory-v25.ts`, `apps/web/src/features/inventory-v25.tsx` → `tests/{inventory-catalog,inventory-ledger,inventory-stocktake,inventory-stock-in,inventory-waste}.test.ts` (**PASS**)
+  - `PRD-01..04` (Công thức phiên bản & chống vòng lặp DFS, mẻ sản xuất nguyên tử FEFO, theo dõi lô/hạn dùng, điều chỉnh ước tính): `apps/api/src/production-v25.ts` → `tests/{production-recipes,inventory-batches,production-cogs}.test.ts` (**PASS**)
+  - `CST-01..03` (`null` ≠ `0`, `INCOMPLETE` khi thiếu giá vốn, tính COGS mẻ thành phẩm): `apps/api/src/{inventory-v25,production-v25,ops-v25}.ts` → `tests/{inventory-stock-in,production-cogs,ops-reports}.test.ts` (**PASS**)
+  - `PAY-01..04` (Đơn giá lịch sử & tách kỳ VN, tạm ứng & khấu trừ, chốt lương snapshot bất biến & bổ sung sau chốt, phiếu lương cá nhân/khiếu nại/xuất PNG-PDF): `apps/api/src/{payroll-rates,payroll-integration,payroll-v25}.ts`, `apps/web/src/features/payroll-v25.tsx` → `tests/payroll-*.test.ts` (**PASS**)
+  - `OPS-01..03` (Tổng quan cần nấu/nhập/kiểm, gộp nguyên liệu nhiều công thức, cảnh báo chống trùng, báo cáo phân trang & Excel đa tab): `apps/api/src/ops-v25.ts` → `tests/{ops-alerts,ops-reports}.test.ts` (**PASS**)
+  - `AI-01..02` (Trợ lý chỉ đọc, lọc prompt injection, fallback quy tắc nội bộ khi tắt/hết hạn mức/lỗi): `apps/api/src/assistant-v25.ts`, `apps/web/src/features/assistant-v25.tsx` → `tests/assistant-v25.test.ts` (**PASS** backend/UI/fallback/T16; **BLOCKED** kết nối provider LLM thực tế do chưa có API key/không phát sinh chi phí)
+  - Mục 9–13 & `T01–T18` (Nền tảng giao dịch V4 `ctm_tx_*`, dry-run migration/audit/rollback tương thích ngược, quota 90 ngày, giao diện tiếng Việt `DESIGN.md` 360–1440px): `apps/api/src/{infrastructure/google,v4-migration}.ts`, `packages/contracts/src/index.ts` → `tests/{v25-transactions,v4-migration,sheets,quota}.test.ts` + Playwright E2E (**PASS**)
 
 ## T66 — Hoàn thiện redesign web `apps/web`, Tự động hóa linh hoạt & Triển khai Production, 09/12/2026
 

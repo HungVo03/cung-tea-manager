@@ -65,7 +65,7 @@ test('nhân viên đổi vai trò, đăng ký ca, chấm công và gửi báo c�
   await page.getByRole('button', { name: 'Nguyên liệu', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Báo cáo nguyên liệu' })).toBeVisible()
   await page.getByRole('button', { name: /Xem .+ nguyên liệu đủ/ }).click()
-  await expect(page.getByText('Trân châu đen')).toBeVisible()
+  await expect(page.getByText('Trân châu đen').first()).toBeVisible()
 })
 test('quản lý duyệt giờ công rồi xác nhận kỳ lương', async ({ page }) => {
   await page.goto('/')

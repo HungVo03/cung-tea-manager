@@ -581,8 +581,20 @@ export const entities = {
 export type Tables = { -readonly [K in keyof typeof entities]: z.infer<(typeof entities)[K]>[] }
 export type Table = keyof Tables
 export const tableNames = Object.keys(entities) as Table[]
+const v25OptionalTables = new Set<Table>([
+  'InventoryMovements',
+  'InventoryDocuments',
+  'InventoryBatches',
+  'Recipes',
+  'PayrollTransactions',
+])
 export const databaseSchema = z.object(
-  Object.fromEntries(tableNames.map((key) => [key, z.array(entities[key])])) as {
+  Object.fromEntries(
+    tableNames.map((key) => [
+      key,
+      v25OptionalTables.has(key) ? z.array(entities[key]).default([]) : z.array(entities[key]),
+    ]),
+  ) as {
     [K in Table]: z.ZodArray<(typeof entities)[K]>
   },
 )
