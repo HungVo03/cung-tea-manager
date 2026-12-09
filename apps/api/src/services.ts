@@ -37,7 +37,9 @@ import {
 import { seed } from './seed.ts'
 import { buildPayrollForPeriod } from './payroll-integration.ts'
 import {
+  confirmInventoryReceipt,
   handleInventoryAdjustment,
+  handleInventoryReceipt,
   handleInventoryReversal,
   handleStockReportReview,
   handleStockReportSubmission,
@@ -91,6 +93,8 @@ export const writeRoutes = {
   ingredients: ['POST', 'PATCH'],
   'inventory-adjustments': ['POST'],
   'inventory-reversals': ['POST'],
+  'inventory-receipts': ['POST', 'PATCH'],
+  'inventory-receipt-confirm': ['POST'],
   'stock-reports': ['POST'],
   'stock-report-reviews': ['POST'],
   'stock-batches': ['POST'],
@@ -479,7 +483,9 @@ export function assertWriteAuthorized(
   if (
     resource === 'ingredients' ||
     resource === 'inventory-adjustments' ||
-    resource === 'inventory-reversals'
+    resource === 'inventory-reversals' ||
+    resource === 'inventory-receipts' ||
+    resource === 'inventory-receipt-confirm'
   )
     return right('ingredients.edit')
   if (resource === 'stock-reports') {
@@ -1646,6 +1652,16 @@ export function mutate(db: Tables, input: Mutation): unknown {
     right('ingredients.edit')
     const res = handleInventoryReversal(db, me, body, now)
     audit(res.movement.id, `Đảo giao dịch kho (${res.movement.referenceMovementId ?? ''})`)
+    return res
+  }
+  if (resource === 'inventory-receipts') {
+    const res = handleInventoryReceipt(db, me, method === 'PATCH' ? 'PATCH' : 'POST', id, body, now)
+    audit(res.document.id, `Phiếu nhập kho (${res.document.status})`)
+    return res
+  }
+  if (resource === 'inventory-receipt-confirm') {
+    const res = confirmInventoryReceipt(db, me, id, now)
+    audit(res.document.id, 'Xác nhận phiếu nhập kho')
     return res
   }
   if (resource === 'stock-reports') {

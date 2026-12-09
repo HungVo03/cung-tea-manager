@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import type { Tables, Workspace } from '../../../../packages/contracts/src/index'
-import { Badge, Button, Panel } from '../components/ui'
+import { Badge, Button, Dialog, Field, Panel } from '../components/ui'
 import { can, money } from '../lib/client'
 
 type Ingredient = Tables['Ingredients'][number]
@@ -23,6 +23,13 @@ export function KhoV25Section({
   onEditItem?: (item: Ingredient) => void
 }) {
   const [filter, setFilter] = useState<KhoFilter>('all')
+  const [receiptOpen, setReceiptOpen] = useState(false)
+  const [rcptItemId, setRcptItemId] = useState('')
+  const [rcptQty, setRcptQty] = useState('1')
+  const [rcptUnit, setRcptUnit] = useState('')
+  const [rcptTotal, setRcptTotal] = useState('')
+  const [rcptSupplier, setRcptSupplier] = useState('')
+  const [rcptNote, setRcptNote] = useState('')
   const canEdit = can(data, 'ingredients.edit')
   const batches = data.inventoryBatches ?? []
   const nowMs = Date.parse(data.now)
@@ -64,8 +71,96 @@ export function KhoV25Section({
 
   const pendingReviews = data.stock.filter((d) => d.reconcileStatus === 'PENDING_REVIEW')
 
+  async function submitReceipt(e: FormEvent) {
+    e.preventDefault()
+    if (!save) return
+    const item = data.ingredients.find((i) => i.id === rcptItemId) ?? data.ingredients[0]
+    if (!item) return
+    const qty = Number(rcptQty)
+    if (!Number.isFinite(qty) || qty <= 0) return
+    const totalPrice = rcptTotal.trim() ? Number(rcptTotal) : null
+    await save(
+      'inventory-receipts',
+      {
+        supplier: rcptSupplier.trim() || undefined,
+        note: rcptNote.trim() || 'Nhập kho',
+        status: 'CONFIRMED',
+        lines: [
+          {
+            itemId: item.id,
+            qty,
+            unit: rcptUnit.trim() || item.unit,
+            totalPrice,
+            confirmOpeningZero: item.onHandQty === null,
+          },
+        ],
+      },
+      'POST',
+    )
+    setReceiptOpen(false)
+    setRcptTotal('')
+    setRcptNote('')
+  }
+
   return (
     <div className="stack-sm">
+      {receiptOpen && (
+        <Dialog title="Phiếu nhập kho" onClose={() => setReceiptOpen(false)}>
+          <form className="stack-sm" onSubmit={submitReceipt}>
+            <Field label="Mặt hàng">
+              <select
+                value={rcptItemId || data.ingredients[0]?.id || ''}
+                onChange={(e) => {
+                  const found = data.ingredients.find((i) => i.id === e.target.value)
+                  setRcptItemId(e.target.value)
+                  if (found) setRcptUnit(found.unit)
+                }}
+              >
+                {data.ingredients
+                  .filter((i) => i.active)
+                  .map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.name} ({i.unit})
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <div className="row-wrap" style={{ gap: '8px' }}>
+              <Field label="Số lượng">
+                <input
+                  type="number"
+                  min={0.01}
+                  step="any"
+                  value={rcptQty}
+                  onChange={(e) => setRcptQty(e.target.value)}
+                />
+              </Field>
+              <Field label="Đơn vị">
+                <input
+                  type="text"
+                  value={rcptUnit || data.ingredients[0]?.unit || ''}
+                  onChange={(e) => setRcptUnit(e.target.value)}
+                />
+              </Field>
+              <Field label="Tổng tiền (VND, tùy chọn)">
+                <input
+                  type="number"
+                  min={0}
+                  value={rcptTotal}
+                  onChange={(e) => setRcptTotal(e.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label="Nhà cung cấp (tùy chọn)">
+              <input type="text" value={rcptSupplier} onChange={(e) => setRcptSupplier(e.target.value)} />
+            </Field>
+            <Field label="Ghi chú">
+              <input type="text" value={rcptNote} onChange={(e) => setRcptNote(e.target.value)} />
+            </Field>
+            <Button type="submit">Xác nhận nhập kho</Button>
+          </form>
+        </Dialog>
+      )}
       {canEdit && save && pendingReviews.length > 0 && (
         <Panel className="stack-sm">
           <strong>Dòng kiểm kê chờ đối soát ({pendingReviews.length})</strong>
@@ -121,17 +216,24 @@ export function KhoV25Section({
         </Panel>
       )}
       <Panel className="stack-sm">
-        <div className="row-wrap" style={{ gap: '8px' }}>
-          {chips.map((chip) => (
-            <Button
-              key={chip.id}
-              size="sm"
-              variant={filter === chip.id ? 'primary' : 'secondary'}
-              onClick={() => setFilter(chip.id)}
-            >
-              {chip.label}
+        <div className="row-wrap" style={{ gap: '8px', justifyContent: 'space-between' }}>
+          <div className="row-wrap" style={{ gap: '8px' }}>
+            {chips.map((chip) => (
+              <Button
+                key={chip.id}
+                size="sm"
+                variant={filter === chip.id ? 'primary' : 'secondary'}
+                onClick={() => setFilter(chip.id)}
+              >
+                {chip.label}
+              </Button>
+            ))}
+          </div>
+          {canEdit && save && (
+            <Button size="sm" onClick={() => setReceiptOpen(true)}>
+              Nhập kho
             </Button>
-          ))}
+          )}
         </div>
         {items.length === 0 ? (
           <p className="muted">Chưa có mặt hàng phù hợp bộ lọc.</p>

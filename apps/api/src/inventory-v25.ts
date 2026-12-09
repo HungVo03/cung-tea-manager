@@ -513,3 +513,283 @@ export function handleStockReportReview(
 
   return { detail, report }
 }
+
+const receiptLineInput = z.object({
+  itemId: z.string().min(1),
+  qty: z.number().positive(),
+  unit: z.string().trim().min(1),
+  unitPrice: z.number().nonnegative().nullable().optional(),
+  totalPrice: z.number().nonnegative().nullable().optional(),
+  batchCode: z.string().trim().min(1).max(80).optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
+  confirmOpeningZero: z.boolean().optional(),
+})
+
+const receiptInput = z.object({
+  supplier: z.string().max(150).optional(),
+  note: z.string().max(1000).default(''),
+  evidenceUrl: z.string().max(2000).optional(),
+  docDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  status: z.enum(['DRAFT', 'CONFIRMED']).default('DRAFT'),
+  lines: z.array(receiptLineInput).min(1).max(200),
+})
+
+export function handleInventoryReceipt(
+  db: Tables,
+  me: Actor,
+  method: 'POST' | 'PATCH',
+  id: string | undefined,
+  body: unknown,
+  now: string,
+  idempotencyKey?: string,
+) {
+  requireThat(allowed(db, me, 'ingredients.edit'), 'Bạn không có quyền nhập kho.', 403)
+  const req = receiptInput.parse(body)
+  const docDate = req.docDate ?? vietnamDay(now)
+
+  // Validate all lines up-front so an invalid line never causes partial mutation
+  const preparedLines = req.lines.map((line) => {
+    const item = db.Ingredients.find((i) => i.id === line.itemId)
+    requireThat(item, `Không tìm thấy mặt hàng (${line.itemId}).`, 404)
+    requireThat(item.active, `Mặt hàng "${item.name}" đã ngừng hoạt động.`, 409)
+    let factor = 1
+    if (line.unit !== item.unit) {
+      if (line.unit === item.displayUnit && item.conversionFactor && item.conversionFactor > 0) {
+        factor = item.conversionFactor
+      } else {
+        throw new Problem(400, 'UNIT_MISMATCH', `Đơn vị "${line.unit}" không hợp lệ cho "${item.name}".`)
+      }
+    }
+    const baseQty = line.qty * factor
+    if (
+      req.status === 'CONFIRMED' &&
+      (item.onHandQty === null || item.onHandQty === undefined) &&
+      !line.confirmOpeningZero
+    ) {
+      throw new Problem(
+        409,
+        'UNKNOWN_STOCK',
+        `Mặt hàng "${item.name}" chưa xác định tồn đầu kỳ. Cần xác nhận tồn đầu hoặc confirmOpeningZero.`,
+      )
+    }
+    const hasTotal = line.totalPrice !== undefined && line.totalPrice !== null
+    const hasUnit = line.unitPrice !== undefined && line.unitPrice !== null
+    const lineTotalCost = hasTotal
+      ? Math.round(line.totalPrice ?? 0)
+      : hasUnit
+        ? Math.round(line.qty * (line.unitPrice ?? 0))
+        : null
+    const baseUnitCost = lineTotalCost !== null ? lineTotalCost / baseQty : null
+    return { line, item, baseQty, lineTotalCost, baseUnitCost }
+  })
+
+  let doc: Tables['InventoryDocuments'][number]
+  if (method === 'PATCH') {
+    const existing = db.InventoryDocuments.find((d) => d.id === id && d.docType === 'STOCK_IN')
+    requireThat(existing, 'Không tìm thấy phiếu nhập.', 404)
+    requireThat(existing.status === 'DRAFT', 'Chỉ sửa được phiếu nhập ở trạng thái nháp.', 409)
+    existing.supplier = req.supplier
+    existing.note = req.note
+    existing.docDate = docDate
+    existing.lines = req.lines as unknown as Record<string, unknown>[]
+    existing.version += 1
+    existing.updatedAt = now
+    doc = existing
+  } else {
+    doc = {
+      ...metadata(undefined, now),
+      docType: 'STOCK_IN',
+      status: 'DRAFT',
+      docDate,
+      actorId: me.id,
+      ...(req.supplier ? { supplier: req.supplier } : {}),
+      note: req.note,
+      ...(req.evidenceUrl ? { evidenceUrl: req.evidenceUrl } : {}),
+      lines: req.lines as unknown as Record<string, unknown>[],
+    }
+    db.InventoryDocuments.push(doc)
+  }
+
+  if (req.status === 'DRAFT') {
+    return { document: doc, movements: [], batches: [] }
+  }
+
+  return commitReceiptDocument(db, me, doc, preparedLines, now, idempotencyKey)
+}
+
+export function confirmInventoryReceipt(
+  db: Tables,
+  me: Actor,
+  id: string | undefined,
+  now: string,
+  idempotencyKey?: string,
+) {
+  requireThat(allowed(db, me, 'ingredients.edit'), 'Bạn không có quyền xác nhận phiếu nhập.', 403)
+  const doc = db.InventoryDocuments.find((d) => d.id === id && d.docType === 'STOCK_IN')
+  requireThat(doc, 'Không tìm thấy phiếu nhập.', 404)
+  requireThat(doc.status === 'DRAFT', 'Phiếu nhập đã được xác nhận trước đó.', 409)
+
+  const parsedLines = z.array(receiptLineInput).min(1).parse(doc.lines)
+  const preparedLines = parsedLines.map((line) => {
+    const item = db.Ingredients.find((i) => i.id === line.itemId)
+    requireThat(item, `Không tìm thấy mặt hàng (${line.itemId}).`, 404)
+    requireThat(item.active, `Mặt hàng "${item.name}" đã ngừng hoạt động.`, 409)
+    let factor = 1
+    if (line.unit !== item.unit) {
+      if (line.unit === item.displayUnit && item.conversionFactor && item.conversionFactor > 0) {
+        factor = item.conversionFactor
+      } else {
+        throw new Problem(400, 'UNIT_MISMATCH', `Đơn vị "${line.unit}" không hợp lệ cho "${item.name}".`)
+      }
+    }
+    const baseQty = line.qty * factor
+    if ((item.onHandQty === null || item.onHandQty === undefined) && !line.confirmOpeningZero) {
+      throw new Problem(
+        409,
+        'UNKNOWN_STOCK',
+        `Mặt hàng "${item.name}" chưa xác định tồn đầu kỳ. Cần xác nhận tồn đầu hoặc confirmOpeningZero.`,
+      )
+    }
+    const hasTotal = line.totalPrice !== undefined && line.totalPrice !== null
+    const hasUnit = line.unitPrice !== undefined && line.unitPrice !== null
+    const lineTotalCost = hasTotal
+      ? Math.round(line.totalPrice ?? 0)
+      : hasUnit
+        ? Math.round(line.qty * (line.unitPrice ?? 0))
+        : null
+    const baseUnitCost = lineTotalCost !== null ? lineTotalCost / baseQty : null
+    return { line, item, baseQty, lineTotalCost, baseUnitCost }
+  })
+
+  return commitReceiptDocument(db, me, doc, preparedLines, now, idempotencyKey)
+}
+
+function commitReceiptDocument(
+  db: Tables,
+  me: Actor,
+  doc: Tables['InventoryDocuments'][number],
+  preparedLines: {
+    line: z.infer<typeof receiptLineInput>
+    item: Tables['Ingredients'][number]
+    baseQty: number
+    lineTotalCost: number | null
+    baseUnitCost: number | null
+  }[],
+  now: string,
+  idempotencyKey?: string,
+) {
+  const txId = crypto.randomUUID()
+  const movements: Tables['InventoryMovements'][number][] = []
+  const batches: Tables['InventoryBatches'][number][] = []
+  let docHasIncompleteCost = false
+  let docTotalCost = 0
+
+  for (const { line, item, baseQty, lineTotalCost, baseUnitCost } of preparedLines) {
+    const priorQty = item.onHandQty ?? null
+    const priorKnownQty = priorQty ?? 0
+    const priorCost = item.averageUnitCost ?? null
+
+    if (priorQty === null && line.confirmOpeningZero) {
+      const [openMov] = recordInventoryMovements(
+        db,
+        [
+          {
+            txId,
+            itemId: item.id,
+            movementType: 'OPENING_BALANCE',
+            qtyDelta: 0,
+            documentId: doc.id,
+            actorId: me.id,
+            reason: 'Xác nhận tồn đầu 0 khi nhập kho',
+            idempotencyKey,
+          },
+        ],
+        now,
+      )
+      movements.push(openMov)
+    }
+
+    let nextCostStatus: Tables['Ingredients'][number]['costStatus'] = 'INCOMPLETE'
+    let nextAvgCost: number | null = item.averageUnitCost ?? null
+    if (baseUnitCost === null) {
+      docHasIncompleteCost = true
+      nextCostStatus = priorKnownQty === 0 && priorCost === null ? 'UNKNOWN' : 'INCOMPLETE'
+      nextAvgCost = null
+    } else if (priorKnownQty === 0) {
+      nextAvgCost = baseUnitCost
+      nextCostStatus = 'COMPLETE'
+    } else if (priorCost !== null) {
+      nextAvgCost = (priorKnownQty * priorCost + baseQty * baseUnitCost) / (priorKnownQty + baseQty)
+      nextCostStatus = 'COMPLETE'
+    } else {
+      docHasIncompleteCost = true
+      nextCostStatus = 'INCOMPLETE'
+      nextAvgCost = null
+    }
+
+    let batchId: string | undefined
+    if (item.trackBatch) {
+      const expiresAt =
+        line.expiresAt !== undefined
+          ? line.expiresAt
+          : item.defaultShelfLifeHours
+            ? new Date(Date.parse(now) + item.defaultShelfLifeHours * 3600 * 1000).toISOString()
+            : null
+      const batch: Tables['InventoryBatches'][number] = {
+        ...metadata(undefined, now),
+        itemId: item.id,
+        batchCode: line.batchCode ?? `NHAP-${doc.docDate.replaceAll('-', '')}-${batches.length + 1}`,
+        sourceType: 'STOCK_IN',
+        sourceDocumentId: doc.id,
+        receivedAt: now,
+        expiresAt,
+        initialQty: baseQty,
+        remainingQty: baseQty,
+        qualityStatus: 'GOOD',
+        unitCost: baseUnitCost,
+        costStatus: baseUnitCost !== null ? 'COMPLETE' : 'UNKNOWN',
+        allocationConfidence: 'VERIFIED',
+        note: doc.note,
+      }
+      db.InventoryBatches.push(batch)
+      batches.push(batch)
+      batchId = batch.id
+    }
+
+    const [mov] = recordInventoryMovements(
+      db,
+      [
+        {
+          txId,
+          itemId: item.id,
+          movementType: 'STOCK_IN',
+          qtyDelta: baseQty,
+          unitCost: baseUnitCost,
+          totalCost: lineTotalCost,
+          costStatus: baseUnitCost !== null ? 'COMPLETE' : 'UNKNOWN',
+          documentId: doc.id,
+          batchId,
+          actorId: me.id,
+          reason: doc.note || `Nhập kho (${doc.docDate})`,
+          idempotencyKey,
+        },
+      ],
+      now,
+    )
+    movements.push(mov)
+
+    item.averageUnitCost = nextAvgCost
+    item.costStatus = nextCostStatus
+    if (lineTotalCost !== null) docTotalCost += lineTotalCost
+  }
+
+  doc.status = 'CONFIRMED'
+  doc.totalCost = docHasIncompleteCost ? null : Math.round(docTotalCost)
+  doc.costStatus = docHasIncompleteCost ? 'INCOMPLETE' : 'COMPLETE'
+  doc.version += 1
+  doc.updatedAt = now
+  return { document: doc, movements, batches }
+}
