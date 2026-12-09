@@ -420,7 +420,7 @@ export function handleStockReportSubmission(
       notifyFn(
         db,
         person.id,
-        alerts || pendingReviews ? 'Cảnh báo nguyên liệu' : 'Báo cáo nguyên liệu mới',
+        alerts ? 'Cảnh báo nguyên liệu' : 'Báo cáo nguyên liệu mới',
         `${shift.name} · ${summaryParts.join(' · ')}`,
         'work',
         now,
