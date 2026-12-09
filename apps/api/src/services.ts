@@ -52,6 +52,16 @@ export function requireThat(
 ): asserts condition {
   if (!condition) throw new Problem(status, 'BUSINESS_RULE', message)
 }
+export function stockReportShift(db: Tables, me: Actor, shiftId: string) {
+  const shift = activeShifts(db).find((row) => row.id === shiftId)
+  requireThat(shift, 'Không tìm thấy bản ghi.', 404)
+  requireThat(
+    activeRegistrations(db, shift.id).some((row) => row.employeeId === me.id),
+    'Bạn chưa đăng ký ca này.',
+    403,
+  )
+  return shift
+}
 const protectedFields = ['version', 'id', 'createdAt', 'updatedAt']
 export const writeRoutes = {
   me: ['PATCH'],
@@ -1420,8 +1430,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'stock-reports') {
     const req = inputs[resource].parse(body),
-      shift = byId(activeShifts(db), req.shiftId)
-    ownShift(shift.id)
+      shift = stockReportShift(db, me, req.shiftId)
     requireThat(!db.StockReports.some((x) => x.shiftId === shift.id), 'Ca này đã có báo cáo nguyên liệu.')
     const active = db.Ingredients.filter((x) => x.active)
     requireThat(

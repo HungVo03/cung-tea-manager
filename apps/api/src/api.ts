@@ -9,6 +9,7 @@ import {
   dashboardFilter,
   exportFilter,
   extraInputs,
+  inputs,
   historyRange,
   pagination,
   type Actor,
@@ -26,7 +27,7 @@ import {
 import { xlsx } from './excel.ts'
 import { historyResources, openapi, prefix, resources } from './openapi.ts'
 import type { Repository } from './repository.ts'
-import { mutate, notify, Problem, requireThat, writeRoutes } from './services.ts'
+import { mutate, notify, Problem, requireThat, stockReportShift, writeRoutes } from './services.ts'
 import { allowed, dashboard, workspace } from './views.ts'
 
 type Options = {
@@ -341,6 +342,8 @@ export function createApi(options: Options) {
               'Bạn không có quyền cập nhật kho nguyên liệu.',
               403,
             )
+          if (resource === 'stock-reports')
+            stockReportShift(db, me, inputs['stock-reports'].parse(body).shiftId)
           if (resource === 'ingredients' || resource === 'salary-rates')
             requireThat(
               allowed(db, me, resource === 'ingredients' ? 'ingredients.edit' : 'payroll.edit'),
