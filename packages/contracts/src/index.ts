@@ -678,6 +678,12 @@ export const workspaceSchema = z.object({
   audit: z.array(entities.AuditLogs),
   staffNames: z.record(z.string(), z.string()).optional(),
   shiftTeammatesWorking: z.record(z.string(), count).optional(),
+  inventoryMovements: z.array(entities.InventoryMovements).optional(),
+  inventoryDocuments: z.array(entities.InventoryDocuments).optional(),
+  inventoryBatches: z.array(entities.InventoryBatches).optional(),
+  recipes: z.array(entities.Recipes).optional(),
+  payrollTransactions: z.array(entities.PayrollTransactions).optional(),
+  staffWasteEnabled: z.boolean().optional(),
 })
 export type Workspace = z.infer<typeof workspaceSchema>
 export const configSchema = z.object({

@@ -319,6 +319,19 @@ export function workspace(
       db.Attendance.filter((a) => a.shiftId === shiftId && a.employeeId !== me.id && !a.outAt).length,
     ]),
   )
+  const canSeeAllIngredients = allowed(db, me, 'work') || allowed(db, me, 'ingredients.edit')
+  const staffWasteEnabled = Boolean(db.Settings[0]?.staffWasteEnabled)
+  const sortedIngredients = [...db.Ingredients].sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
+  const visibleIngredients = canSeeAllIngredients
+    ? sortedIngredients
+    : sortedIngredients
+        .filter(
+          (item) =>
+            item.active &&
+            (item.staffCountEnabled !== false ||
+              (staffWasteEnabled && item.itemType === 'PREPARED_PRODUCT' && item.staffWasteAllowed === true)),
+        )
+        .map(({ averageUnitCost: _cost, costStatus: _costStatus, ...rest }) => rest)
   return {
     me,
     mode,
@@ -354,9 +367,15 @@ export function workspace(
     checklists: db.ChecklistTemplates,
     items: db.ChecklistItems,
     results,
-    ingredients: [...db.Ingredients].sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999)),
+    ingredients: visibleIngredients,
     reports,
     stock: db.StockReportDetails.filter((x) => reports.some((r) => r.id === x.reportId)),
+    inventoryMovements: canSeeAllIngredients ? db.InventoryMovements : [],
+    inventoryDocuments: canSeeAllIngredients ? db.InventoryDocuments : [],
+    inventoryBatches: canSeeAllIngredients ? db.InventoryBatches : [],
+    recipes: canSeeAllIngredients ? db.Recipes : [],
+    payrollTransactions: db.PayrollTransactions.filter((x) => payAccess || x.employeeId === me.id),
+    staffWasteEnabled,
     notifications: db.Notifications.filter((x) => canReceiveNotification(db, me, x)).sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt),
     ),

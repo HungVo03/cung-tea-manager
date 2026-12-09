@@ -28,6 +28,7 @@ import { permissionParent, type permissions } from '../../../../packages/contrac
 import { BrandSoundPreviewCard } from '../components/brand-sound-card'
 import { SegmentedTabs, SwitchControl } from '../components/lucian'
 import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, Tabs, values } from '../components/ui'
+import { KhoV25Section } from './inventory-v25'
 import {
   addDays,
   api,
@@ -612,6 +613,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
       )}
       {tab === 'Nguyên liệu' && (
         <div className="stack tab-motion">
+          <KhoV25Section data={data} onEditItem={canEditIngredients ? (item) => setEdit(item) : undefined} />
           <div className="stock-health-strip">
             <div className="stock-health-counts tabular">
               <span>Kho hiện tại:</span>

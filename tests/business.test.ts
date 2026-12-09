@@ -194,9 +194,9 @@ describe('Quy tắc dùng chung', () => {
     expect((await call('stock-batches', same, 'manager', 'POST', 't67-reordered')).status).toBe(200)
     expect(db().Operations.filter((row) => row.action === 'POST stock-batches')).toHaveLength(1)
   })
-  it('có 23 bảng và dữ liệu mẫu hợp lệ', () => {
+  it('có 28 bảng (23 bảng V4 + 5 bảng V2.5) và dữ liệu mẫu hợp lệ', () => {
     const db = databaseSchema.parse(seed(now))
-    expect(tableNames).toHaveLength(23)
+    expect(tableNames).toHaveLength(28)
     expect(db.Employees).toHaveLength(15)
     expect(db.Ingredients).toHaveLength(20)
     expect(new Set(db.Shifts.map((s) => s.date)).size).toBeGreaterThanOrEqual(14)

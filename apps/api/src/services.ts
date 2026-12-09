@@ -1552,13 +1552,44 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'ingredients') {
     right('ingredients.edit')
     const req = inputs[resource].parse(body)
-    return method === 'PATCH' ? update(byId(db.Ingredients, id), req) : insert(db.Ingredients, req)
+    if (
+      req.onHandQty !== undefined &&
+      req.onHandQty !== null &&
+      req.availableQty !== undefined &&
+      req.availableQty !== null
+    ) {
+      requireThat(req.availableQty <= req.onHandQty, 'Tồn khả dụng không được vượt quá tồn vật lý.', 400)
+    }
+    if (method === 'PATCH') {
+      const existing = byId(db.Ingredients, id)
+      const hasLedger = db.InventoryMovements.some((m) => m.itemId === existing.id)
+      if (hasLedger && req.onHandQty !== undefined && req.onHandQty !== existing.onHandQty) {
+        throw new Problem(
+          409,
+          'CONFLICT',
+          'Mặt hàng đã có sổ biến động, hãy dùng phiếu điều chỉnh/kiểm kê thay vì sửa trực tiếp.',
+        )
+      }
+      return update(existing, req)
+    }
+    return insert(db.Ingredients, {
+      itemType: 'RAW_MATERIAL',
+      replenishMethod: 'PURCHASE',
+      staffCountEnabled: true,
+      staffWasteAllowed: false,
+      trackBatch: false,
+      onHandQty: null,
+      availableQty: null,
+      averageUnitCost: null,
+      costStatus: 'UNKNOWN',
+      ...req,
+    })
   }
   if (resource === 'stock-reports') {
     const req = inputs[resource].parse(body),
       shift = stockReportShift(db, me, req.shiftId)
     requireThat(!db.StockReports.some((x) => x.shiftId === shift.id), 'Ca này đã có báo cáo nguyên liệu.')
-    const active = db.Ingredients.filter((x) => x.active)
+    const active = db.Ingredients.filter((x) => x.active && x.staffCountEnabled !== false)
     requireThat(
       req.items.length === active.length &&
         new Set(req.items.map((x) => x.ingredientId)).size === active.length &&
