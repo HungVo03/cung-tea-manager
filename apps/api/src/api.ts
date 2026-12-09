@@ -341,6 +341,23 @@ export function createApi(options: Options) {
               'Bạn không có quyền cập nhật kho nguyên liệu.',
               403,
             )
+          if (resource === 'ingredients' || resource === 'salary-rates')
+            requireThat(
+              allowed(db, me, resource === 'ingredients' ? 'ingredients.edit' : 'payroll.edit'),
+              'Bạn không có quyền thực hiện thao tác này.',
+              403,
+            )
+          if (resource === 'payroll-periods') {
+            const status =
+              method === 'PATCH' && body && typeof body === 'object' && 'status' in body
+                ? body.status
+                : undefined
+            const canWrite =
+              status === 'PENDING'
+                ? allowed(db, me, 'payroll.edit') || allowed(db, me, 'payroll.confirm')
+                : allowed(db, me, status ? 'payroll.confirm' : 'payroll.edit')
+            requireThat(canWrite, 'Bạn không có quyền thực hiện thao tác này.', 403)
+          }
           requireThat(
             previous.action === path && previous.request === hash,
             'Mã thao tác đã dùng cho yêu cầu khác.',
