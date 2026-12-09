@@ -156,7 +156,7 @@ describe('Quy tắc dùng chung', () => {
         createdAt: oldOpDate,
         updatedAt: oldOpDate,
         employeeId: 'owner',
-        action: 'POST ingredients',
+        action: 'POST shifts',
         request: 'h1',
         result: { ok: true },
       },
