@@ -335,6 +335,12 @@ export function createApi(options: Options) {
           .join('')
         const previous = operationId ? db.Operations.find((x) => x.id === operationId) : undefined
         if (previous) {
+          if (resource === 'stock-batches')
+            requireThat(
+              allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work.edit'),
+              'Bạn không có quyền cập nhật kho nguyên liệu.',
+              403,
+            )
           requireThat(
             previous.action === path && previous.request === hash,
             'Mã thao tác đã dùng cho yêu cầu khác.',

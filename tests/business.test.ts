@@ -68,7 +68,10 @@ describe('Quy tắc dùng chung', () => {
     permission.enabled = true
     parent.enabled = true
     expect((await call('stock-batches', body, 'manager', 'POST', 't67-revoked')).status).toBe(200)
-    for (const p of db().Permissions.filter((p) => p.role === 'MANAGER' && ['ingredients', 'work'].includes(p.key))) p.enabled = false
+    for (const p of db().Permissions.filter(
+      (p) => p.role === 'MANAGER' && ['ingredients', 'work'].includes(p.key),
+    ))
+      p.enabled = false
     expect((await call('stock-batches', body, 'manager', 'POST', 't67-revoked')).status).toBe(403)
   })
   it('có 23 bảng và dữ liệu mẫu hợp lệ', () => {
