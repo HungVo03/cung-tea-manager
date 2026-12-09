@@ -1,5 +1,20 @@
 # Bàn giao Cưng Tea Manager
 
+## T66 — Hoàn thiện redesign web `apps/web`, Tự động hóa linh hoạt & Triển khai Production, 09/12/2026
+
+- Phụ trách: Antigravity (kế tiếp từ phần dở của T66 trên `codex/t66-web-redesign`); trạng thái **Đã gộp vào `main` local và triển khai Production live, chưa push GitHub**.
+- Nhánh & Git: Checkout `E:/cungteamanager`, nhánh `main` (fast-forward từ `codex/t66-web-redesign` `cbf0d80`).
+- Production Live: Worker `cung-tea-manager` tại `https://cung-tea-manager.cung-tea.workers.dev`, Version ID **`c72add23-45e0-44d9-b64f-0596d359483f`** (`wrangler deploy --env production --keep-vars`, bundle `index-C7jMHAAS.js` / `index-AIJ3zxAq.css`, cron `*/15 * * * *`).
+- Smoke test production: `GET /` HTTP 200 (chứa `index-C7jMHAAS.js`), `GET /api/v1/config` HTTP 200 (`data.mode = "production"`), `GET /api/v1/openapi.json` HTTP 200, `GET /api/v1/workspace` chưa đăng nhập HTTP 401.
+- Tóm tắt thay đổi chính:
+  - **Redesign web (`apps/web`)**: Chuẩn hóa breakpoint `.responsive-table` (`max-width: 768px`), `.table-wrap` (`min-width: 0`), `.view-stage` (`overflow-x: clip`), `.shift-day-card` (`overflow: hidden`); nâng vùng chạm mobile `< 850px` (`>= 40px`), ẩn pill phụ header `Hôm nay` ở `<= 400px`, đưa thanh điều hướng phụ `Thêm > Cấu hình` lên đầu trang; bổ sung `:focus-visible` thống nhất và hiển thị lỗi + nút `Thử lại` khi `workspace`/`config` lỗi ở chế độ demo.
+  - **Tự động hóa linh hoạt (Phương án 1)**:
+    - `packages/contracts/src/index.ts`: Bổ sung `automationRuleSchema`, `defaultAutomationRules`, `registrationNotifyEnabled` và `automationRules` trong `settingsInput`.
+    - `apps/api/src/infrastructure/google.ts`: Bổ sung `registrationNotifyEnabled` & `automationRules` vào `v4SettingsSpec` (lưu dọc `v4-settings` trong tab `Settings` mà không cần đổi cấu trúc bảng 23 tab).
+    - `apps/api/src/services.ts`: `runJobs` tách riêng 2 việc cốt lõi (`Tạo lịch tuần mới`, `Thông báo mở đăng ký`) và chỉ chạy các quy tắc thông báo trong `automationRules` đang bật (hỗ trợ 7 trigger theo ca + `DAILY_TIME` theo giờ Việt Nam).
+    - `apps/web/src/features/admin.tsx` & `style.css`: Giao diện `Tự động hóa` chỉ giữ 2 việc cốt lõi và cho phép thêm (kèm 6 mẫu nhanh), sửa, xóa, bật/tắt từng thông báo tự động.
+- Kiểm chứng: `pnpm lint` (134 tệp), `pnpm typecheck`, `pnpm build`, `pnpm test` (**166/166** Vitest trên 18 tệp); trên `codex/t66-web-redesign` đã chạy đạt **85/85** Playwright gốc (`pnpm test:e2e`) và **26/26** Playwright bổ sung (`apps/web/playwright.config.ts`, gồm `automation.spec.ts`, `layout-overflow.spec.ts`, `states.spec.ts`, `a11y-keyboard.spec.ts`).
+
 ## T65 — Hệ thống thiết kế `DESIGN.md`, nâng cấp giao diện `apps/web` & gộp bản chính local, 09/12/2026
 
 - Phụ trách: Antigravity (`enhance-prompt`, `extract-design-md`, `gemini-frontend-design`, `crafting-ui` Track B: `lucian-uxui` + `unslop`, `modern-web-guidance`, `a11y-debugging`); trạng thái **Đã gộp sạch vào nhánh local `main` trên nền T64 (`d82ddc4`), chưa push GitHub**.
