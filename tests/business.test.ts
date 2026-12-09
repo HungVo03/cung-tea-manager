@@ -99,6 +99,16 @@ describe('Quy tắc dùng chung', () => {
     expect((await call('salary-rates', body, 'manager', 'POST', 't67-payroll-retention')).status).toBe(200)
     expect(db().SalaryRates.filter((rate) => rate.effective === body.effective)).toHaveLength(1)
   })
+  it('T67 giữ khóa báo cáo kho sau tác vụ dọn dữ liệu', async () => {
+    const { call, db } = fixture()
+    const shiftId = `${today}-0`
+    const items = db().Ingredients.map((x) => ({ ingredientId: x.id, quantity: 1, good: true, note: '' }))
+    expect(
+      (await call('stock-reports', { shiftId, items }, 'employee-1', 'POST', 't67-retain-report')).status,
+    ).toBe(200)
+    runJobs(db(), new Date('2027-03-01T00:00:00Z'), true)
+    expect(db().Operations.some((row) => row.action === 'POST stock-reports')).toBe(true)
+  })
   it('T67 từ chối phát lại báo cáo kho khi đã thu hồi phân ca', async () => {
     const { call, db } = fixture()
     const shiftId = `${today}-0`
