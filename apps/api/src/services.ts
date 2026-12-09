@@ -50,7 +50,13 @@ import {
   handlePayrollAdvance,
   recordPayrollPayment,
 } from './payroll-v25.ts'
-import { handleInventoryBatch, handleProductionOrder, handleRecipe } from './production-v25.ts'
+import {
+  assertWasteAuthorized,
+  handleInventoryBatch,
+  handleInventoryWaste,
+  handleProductionOrder,
+  handleRecipe,
+} from './production-v25.ts'
 import { allowed, canReceiveNotification, rolePermissions, type Right } from './views.ts'
 
 export class Problem extends Error {
@@ -106,6 +112,7 @@ export const writeRoutes = {
   'inventory-receipt-confirm': ['POST'],
   'inventory-batches': ['POST', 'PATCH'],
   'production-orders': ['POST'],
+  'inventory-waste': ['POST'],
   recipes: ['POST', 'PATCH'],
   'stock-reports': ['POST'],
   'stock-report-reviews': ['POST'],
@@ -510,6 +517,10 @@ export function assertWriteAuthorized(
     resource === 'recipes'
   )
     return right('ingredients.edit')
+  if (resource === 'inventory-waste') {
+    assertWasteAuthorized(db, me, body)
+    return
+  }
   if (resource === 'stock-reports') {
     stockReportShift(db, me, inputs['stock-reports'].parse(body).shiftId)
     return
@@ -1714,6 +1725,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'production-orders') {
     const res = handleProductionOrder(db, me, body, now)
     audit(res.document.id, `Sản xuất (${res.document.outputItemId ?? ''})`)
+    return res
+  }
+  if (resource === 'inventory-waste') {
+    const res = handleInventoryWaste(db, me, body, now, notify)
+    audit(res.document.id, 'Ghi nhận hao hụt')
     return res
   }
   if (resource === 'stock-reports') {
