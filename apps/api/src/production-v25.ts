@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Actor, Tables } from '../../../packages/contracts/src/index.ts'
-import { metadata } from './domain.ts'
+import { metadata, vietnamDay } from './domain.ts'
+import { recordInventoryMovements } from './inventory-v25.ts'
 import { Problem, requireThat } from './services.ts'
 import { allowed } from './views.ts'
 
@@ -317,4 +318,302 @@ export function handleInventoryBatch(
   batch.updatedAt = now
   recomputeBatchAvailableQty(db, batch.itemId, now)
   return batch
+}
+
+const productionLineInput = z.object({
+  itemId: z.string().min(1),
+  qty: z.number().positive(),
+  unit: z.string().trim().min(1),
+})
+
+const productionOrderInput = z.object({
+  outputItemId: z.string().min(1),
+  recipeId: z.string().min(1).optional(),
+  batchCount: z.number().positive().optional(),
+  actualIngredients: z.array(productionLineInput).min(1).max(100).optional(),
+  outputQty: z.number().positive(),
+  otherCost: z.number().nonnegative().optional(),
+  batchCode: z.string().trim().min(1).max(80).optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
+  note: z.string().max(1000).default(''),
+})
+
+export function handleProductionOrder(
+  db: Tables,
+  me: Actor,
+  body: unknown,
+  now: string,
+  idempotencyKey?: string,
+) {
+  requireThat(allowed(db, me, 'ingredients.edit'), 'Bạn không có quyền ghi nhận sản xuất.', 403)
+  const req = productionOrderInput.parse(body)
+  const outputItem = db.Ingredients.find((i) => i.id === req.outputItemId)
+  requireThat(outputItem, 'Không tìm thấy thành phẩm đầu ra.', 404)
+  requireThat(outputItem.active, 'Thành phẩm đã ngừng hoạt động.', 409)
+  requireThat(outputItem.itemType === 'PREPARED_PRODUCT', 'Chỉ sản xuất được mặt hàng loại Thành phẩm.', 400)
+
+  const recipe = req.recipeId
+    ? db.Recipes.find((r) => r.id === req.recipeId)
+    : db.Recipes.find((r) => r.outputItemId === outputItem.id && r.active)
+
+  let rawLines: { itemId: string; qty: number; unit: string }[]
+  if (req.actualIngredients && req.actualIngredients.length > 0) {
+    rawLines = req.actualIngredients
+  } else {
+    requireThat(recipe, 'Chưa có công thức. Cần nhập thủ công danh sách nguyên liệu thực dùng.', 400)
+    const batches = req.batchCount ?? 1
+    rawLines = recipe.ingredients.map((i) => ({
+      itemId: i.ingredientId,
+      qty: i.qty * batches,
+      unit: i.unit,
+    }))
+  }
+
+  refreshExpiredBatches(db, now)
+
+  // Pre-validate all input items and stock/batch availability before any mutation
+  const preparedInputs = rawLines.map((line) => {
+    const item = db.Ingredients.find((i) => i.id === line.itemId)
+    requireThat(item, `Không tìm thấy nguyên liệu (${line.itemId}).`, 404)
+    requireThat(item.active, `Nguyên liệu "${item.name}" đã ngừng hoạt động.`, 409)
+    let factor = 1
+    if (line.unit !== item.unit) {
+      if (line.unit === item.displayUnit && item.conversionFactor && item.conversionFactor > 0) {
+        factor = item.conversionFactor
+      } else {
+        throw new Problem(400, 'UNIT_MISMATCH', `Đơn vị "${line.unit}" không hợp lệ cho "${item.name}".`)
+      }
+    }
+    const baseQty = line.qty * factor
+    if (item.onHandQty === null || item.onHandQty === undefined) {
+      throw new Problem(409, 'UNKNOWN_STOCK', `Nguyên liệu "${item.name}" chưa xác định tồn kho.`)
+    }
+    const avail = item.availableQty ?? item.onHandQty
+    if (avail < baseQty) {
+      throw new Problem(
+        409,
+        'INSUFFICIENT_STOCK',
+        `Không đủ tồn khả dụng "${item.name}" (${avail} < ${baseQty}).`,
+      )
+    }
+    if (item.trackBatch) {
+      const usableBatchQty = db.InventoryBatches.filter(
+        (b) =>
+          b.itemId === item.id &&
+          b.qualityStatus === 'GOOD' &&
+          (b.expiresAt === null || b.expiresAt > now) &&
+          b.remainingQty > 0,
+      ).reduce((s, b) => s + b.remainingQty, 0)
+      if (usableBatchQty < baseQty) {
+        throw new Problem(409, 'INSUFFICIENT_BATCH', `Không đủ mẻ còn hạn/đạt chuẩn cho "${item.name}".`)
+      }
+    }
+    return { item, baseQty }
+  })
+
+  const txId = crypto.randomUUID()
+  const docId = crypto.randomUUID()
+  const docDate = vietnamDay(now)
+  const movements: Tables['InventoryMovements'][number][] = []
+  let totalMaterialCost = 0
+  let incompleteCost = false
+  const lineSnapshots: Record<string, unknown>[] = []
+
+  for (const { item, baseQty } of preparedInputs) {
+    const unitCost =
+      item.costStatus === 'COMPLETE' && item.averageUnitCost !== null && item.averageUnitCost !== undefined
+        ? item.averageUnitCost
+        : null
+    if (unitCost === null) incompleteCost = true
+
+    if (item.trackBatch) {
+      const allocs = allocateBatchesFEFO(db, item.id, baseQty, now)
+      for (const alloc of allocs) {
+        const allocCost = alloc.unitCost ?? unitCost
+        if (allocCost === null) incompleteCost = true
+        const lineCost = allocCost !== null ? Math.round(alloc.qty * allocCost) : null
+        if (lineCost !== null) totalMaterialCost += lineCost
+        const [mov] = recordInventoryMovements(
+          db,
+          [
+            {
+              txId,
+              itemId: item.id,
+              movementType: 'PRODUCTION_OUT',
+              qtyDelta: -alloc.qty,
+              unitCost: allocCost,
+              totalCost: lineCost !== null ? -lineCost : null,
+              costStatus: allocCost !== null ? 'COMPLETE' : 'INCOMPLETE',
+              documentId: docId,
+              batchId: alloc.batchId,
+              actorId: me.id,
+              reason: `Sản xuất ${outputItem.name}`,
+              idempotencyKey,
+            },
+          ],
+          now,
+        )
+        movements.push(mov)
+        lineSnapshots.push({
+          itemId: item.id,
+          batchId: alloc.batchId,
+          qty: alloc.qty,
+          unit: item.unit,
+          unitCost: allocCost,
+          lineCost,
+        })
+      }
+    } else {
+      const lineCost = unitCost !== null ? Math.round(baseQty * unitCost) : null
+      if (lineCost !== null) totalMaterialCost += lineCost
+      const [mov] = recordInventoryMovements(
+        db,
+        [
+          {
+            txId,
+            itemId: item.id,
+            movementType: 'PRODUCTION_OUT',
+            qtyDelta: -baseQty,
+            unitCost,
+            totalCost: lineCost !== null ? -lineCost : null,
+            costStatus: unitCost !== null ? 'COMPLETE' : 'INCOMPLETE',
+            documentId: docId,
+            actorId: me.id,
+            reason: `Sản xuất ${outputItem.name}`,
+            idempotencyKey,
+          },
+        ],
+        now,
+      )
+      movements.push(mov)
+      lineSnapshots.push({
+        itemId: item.id,
+        qty: baseQty,
+        unit: item.unit,
+        unitCost,
+        lineCost,
+      })
+    }
+  }
+
+  const otherCost = Math.round(req.otherCost ?? recipe?.defaultOtherCost ?? 0)
+  const totalCost = incompleteCost ? null : Math.round(totalMaterialCost + otherCost)
+  const unitCost = totalCost !== null ? totalCost / req.outputQty : null
+  const costStatus: Tables['InventoryDocuments'][number]['costStatus'] = incompleteCost
+    ? 'INCOMPLETE'
+    : 'COMPLETE'
+
+  const priorOutQty = outputItem.onHandQty ?? null
+  const priorOutCost = outputItem.averageUnitCost ?? null
+  if (priorOutQty === null) {
+    const [openMov] = recordInventoryMovements(
+      db,
+      [
+        {
+          txId,
+          itemId: outputItem.id,
+          movementType: 'OPENING_BALANCE',
+          qtyDelta: 0,
+          documentId: docId,
+          actorId: me.id,
+          reason: `Khởi tạo tồn 0 khi sản xuất ${outputItem.name}`,
+          idempotencyKey,
+        },
+      ],
+      now,
+    )
+    movements.push(openMov)
+  }
+
+  let outputBatch: Tables['InventoryBatches'][number] | undefined
+  if (outputItem.trackBatch) {
+    const shelfLifeHours = recipe?.shelfLifeHours ?? outputItem.defaultShelfLifeHours ?? null
+    const expiresAt =
+      req.expiresAt !== undefined
+        ? req.expiresAt
+        : shelfLifeHours
+          ? new Date(Date.parse(now) + shelfLifeHours * 3600 * 1000).toISOString()
+          : null
+    outputBatch = {
+      ...metadata(undefined, now),
+      itemId: outputItem.id,
+      batchCode: req.batchCode ?? `SX-${docDate.replaceAll('-', '')}-${db.InventoryBatches.length + 1}`,
+      sourceType: 'PRODUCTION',
+      sourceDocumentId: docId,
+      receivedAt: now,
+      expiresAt,
+      initialQty: req.outputQty,
+      remainingQty: req.outputQty,
+      qualityStatus: 'GOOD',
+      unitCost,
+      costStatus,
+      allocationConfidence: 'VERIFIED',
+      note: req.note,
+    }
+    db.InventoryBatches.push(outputBatch)
+  }
+
+  const [inMov] = recordInventoryMovements(
+    db,
+    [
+      {
+        txId,
+        itemId: outputItem.id,
+        movementType: 'PRODUCTION_IN',
+        qtyDelta: req.outputQty,
+        unitCost,
+        totalCost,
+        costStatus,
+        documentId: docId,
+        batchId: outputBatch?.id,
+        actorId: me.id,
+        reason: req.note || `Sản xuất ${outputItem.name}`,
+        idempotencyKey,
+      },
+    ],
+    now,
+  )
+  movements.push(inMov)
+
+  const priorKnownOut = priorOutQty ?? 0
+  if (unitCost === null) {
+    outputItem.averageUnitCost = null
+    outputItem.costStatus = 'INCOMPLETE'
+  } else if (priorKnownOut === 0) {
+    outputItem.averageUnitCost = unitCost
+    outputItem.costStatus = 'COMPLETE'
+  } else if (priorOutCost !== null && totalCost !== null) {
+    outputItem.averageUnitCost = (priorKnownOut * priorOutCost + totalCost) / (priorKnownOut + req.outputQty)
+    outputItem.costStatus = 'COMPLETE'
+  } else {
+    outputItem.averageUnitCost = null
+    outputItem.costStatus = 'INCOMPLETE'
+  }
+
+  const doc: Tables['InventoryDocuments'][number] = {
+    ...metadata(docId, now),
+    docType: 'PRODUCTION',
+    status: 'CONFIRMED',
+    docDate,
+    actorId: me.id,
+    note: req.note,
+    lines: lineSnapshots,
+    ...(recipe
+      ? {
+          recipeId: recipe.id,
+          recipeVersion: recipe.recipeVersion,
+          recipeSnapshot: recipe as unknown as Record<string, unknown>,
+        }
+      : {}),
+    ...(req.batchCount !== undefined ? { batchCount: req.batchCount } : {}),
+    outputItemId: outputItem.id,
+    outputQty: req.outputQty,
+    otherCost,
+    totalMaterialCost: incompleteCost ? null : Math.round(totalMaterialCost),
+    totalCost,
+    unitCost,
+    costStatus,
+  }
+  db.InventoryDocuments.push(doc)
+  return { document: doc, movements, outputBatch }
 }
