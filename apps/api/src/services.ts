@@ -370,7 +370,9 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
   const opsCutoff = new Date(clock.getTime() - 30 * 86400000).toISOString()
   const retainOperation = (operation: Tables['Operations'][number]) =>
     isCommitMarker(operation) ||
-    /^(POST|PATCH) (stock-batches|stock-reports|ingredients|salary-rates|payroll-periods)(?:\/|$)/.test(operation.action) ||
+    /^(POST|PATCH) (stock-batches|stock-reports|ingredients|salary-rates|payroll-periods)(?:\/|$)/.test(
+      operation.action,
+    ) ||
     operation.updatedAt >= opsCutoff
   if (db.Operations.some((operation) => !retainOperation(operation)))
     db.Operations = db.Operations.filter(retainOperation)
