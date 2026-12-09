@@ -170,6 +170,15 @@ describe('Quy tắc dùng chung', () => {
     expect((await call('stock-batches', body, 'manager', 'POST', 'legacy-key')).status).toBe(200)
     expect(db().Operations.filter((row) => row.action === 'POST stock-batches')).toHaveLength(1)
   })
+  it('T67 phát lại payload có cùng giá trị khi thứ tự thuộc tính khác nhau', async () => {
+    const { call, db } = fixture()
+    const item = db().Ingredients[0]
+    const first = { mode: 'add', items: [{ ingredientId: item.id, quantity: 1, note: '' }], batchNote: '' }
+    const same = { batchNote: '', items: [{ note: '', quantity: 1, ingredientId: item.id }], mode: 'add' }
+    expect((await call('stock-batches', first, 'manager', 'POST', 't67-reordered')).status).toBe(200)
+    expect((await call('stock-batches', same, 'manager', 'POST', 't67-reordered')).status).toBe(200)
+    expect(db().Operations.filter((row) => row.action === 'POST stock-batches')).toHaveLength(1)
+  })
   it('có 23 bảng và dữ liệu mẫu hợp lệ', () => {
     const db = databaseSchema.parse(seed(now))
     expect(tableNames).toHaveLength(23)
