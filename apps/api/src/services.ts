@@ -47,6 +47,7 @@ import {
 import {
   confirmPayrollPeriodV25,
   createPayrollSupplement,
+  createPayslipDispute,
   handlePayrollAdvance,
   recordPayrollPayment,
 } from './payroll-v25.ts'
@@ -103,6 +104,7 @@ export const writeRoutes = {
   'payroll-confirm': ['POST'],
   'payroll-supplements': ['POST'],
   'payroll-payments': ['POST'],
+  'payslip-disputes': ['POST'],
   checklists: ['POST', 'PATCH', 'DELETE'],
   'checklist-results': ['POST', 'PATCH'],
   ingredients: ['POST', 'PATCH'],
@@ -1408,6 +1410,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'payroll-payments') {
     const res = recordPayrollPayment(db, me, body, now)
     audit(res.transaction.id, 'Thanh toán lương')
+    return res
+  }
+  if (resource === 'payslip-disputes') {
+    const res = createPayslipDispute(db, me, body, now, notify)
+    audit(res.id, 'Yêu cầu đối soát phiếu lương')
     return res
   }
   if (resource === 'payroll-periods') {

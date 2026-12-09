@@ -31,6 +31,7 @@ import { allowed, dashboard, workspace } from './views.ts'
 import { previewPayroll } from './payroll-integration.ts'
 import { reconcileInventoryCache } from './inventory-v25.ts'
 import { reconcileBatches } from './production-v25.ts'
+import { getEmployeePayslip } from './payroll-v25.ts'
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
@@ -472,6 +473,11 @@ export function createApi(options: Options) {
           403,
         )
         return reconcileBatches(db, now.toISOString())
+      }
+      if (resource === 'payslips') {
+        const periodId = id ?? c.req.query('periodId') ?? db.PayrollPeriods[0]?.id ?? ''
+        const employeeId = c.req.query('employeeId') ?? me.id
+        return getEmployeePayslip(db, me, periodId, employeeId)
       }
       if (resource === 'payroll-advances') {
         const canViewAll = allowed(db, me, 'payroll')

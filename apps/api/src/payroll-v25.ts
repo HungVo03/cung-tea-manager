@@ -355,3 +355,113 @@ export function recordPayrollPayment(db: Tables, me: Actor, body: unknown, now: 
   period.updatedAt = now
   return { transaction: tx, period, remaining: statusBefore.remaining - req.amount }
 }
+
+export function getEmployeePayslip(db: Tables, me: Actor, periodId: string, employeeId: string) {
+  const canViewAll = allowed(db, me, 'payroll')
+  if (employeeId !== me.id && !canViewAll) {
+    throw new Problem(403, 'FORBIDDEN', 'Bạn không có quyền xem phiếu lương của nhân viên khác.')
+  }
+  const period = db.PayrollPeriods.find((p) => p.id === periodId)
+  requireThat(period, 'Không tìm thấy kỳ lương.', 404)
+  const employee = db.Employees.find((e) => e.id === employeeId)
+  requireThat(employee, 'Không tìm thấy nhân viên.', 404)
+
+  const details = db.PayrollDetails.filter((d) => d.periodId === periodId && d.employeeId === employeeId)
+  const minutes = details.reduce((s, d) => s + d.minutes, 0)
+  const basePay = details.reduce((s, d) => s + d.basePay, 0)
+  const allowance = details.reduce((s, d) => s + d.allowance, 0)
+  const bonus = details.reduce((s, d) => s + d.bonus, 0)
+  const adjustment = details.reduce((s, d) => s + d.adjustment, 0)
+  const snapshotTotal = details.reduce((s, d) => s + d.total, 0)
+  const rateSegments = details.flatMap((d) => d.rateSegments ?? [])
+
+  const supplements = db.PayrollTransactions.filter(
+    (t) => t.periodId === periodId && t.employeeId === employeeId && t.txType === 'SUPPLEMENT_ADJUSTMENT',
+  )
+  const payments = db.PayrollTransactions.filter(
+    (t) => t.periodId === periodId && t.employeeId === employeeId && t.txType === 'PAYMENT',
+  )
+  const advances = db.PayrollTransactions.filter(
+    (t) => t.periodId === periodId && t.employeeId === employeeId && t.txType === 'ADVANCE',
+  )
+  const disputes = db.PayrollTransactions.filter(
+    (t) => t.periodId === periodId && t.employeeId === employeeId && t.txType === 'DISPUTE',
+  )
+
+  const supplementsSum = supplements.reduce((s, t) => s + t.amount, 0)
+  const paidAmount = payments.reduce((s, t) => s + t.amount, 0)
+  const advancesDeducted = advances.reduce((s, t) => s + (t.deductedAmount ?? 0), 0)
+  const obligation = snapshotTotal + supplementsSum
+  const remainingPayable = obligation - paidAmount
+
+  return {
+    period: {
+      id: period.id,
+      name: period.name,
+      from: period.from,
+      to: period.to,
+      status: period.status,
+      paymentStatus: period.paymentStatus ?? (period.status === 'PAID' ? 'PAID' : 'UNPAID'),
+    },
+    employee: { id: employee.id, name: employee.name, code: employee.code ?? '', role: employee.role },
+    shiftsCount: details.length,
+    minutes,
+    basePay,
+    allowance,
+    bonus,
+    adjustment,
+    advancesDeducted,
+    snapshotTotal,
+    supplements,
+    supplementsSum,
+    payments,
+    paidAmount,
+    obligation,
+    remainingPayable,
+    overpaymentException: remainingPayable < 0,
+    rateSegments,
+    disputes,
+  }
+}
+
+const disputeInput = z.object({
+  periodId: z.string().min(1),
+  reason: z.string().trim().min(1).max(1000),
+})
+
+export function createPayslipDispute(
+  db: Tables,
+  me: Actor,
+  body: unknown,
+  now: string,
+  notifyFn: (
+    db: Tables,
+    employeeId: string,
+    title: string,
+    body: string,
+    page: Tables['Notifications'][number]['page'],
+    now: string,
+  ) => void,
+) {
+  const req = disputeInput.parse(body)
+  const period = db.PayrollPeriods.find((p) => p.id === req.periodId)
+  requireThat(period, 'Không tìm thấy kỳ lương.', 404)
+  const tx: Tables['PayrollTransactions'][number] = {
+    ...metadata(undefined, now),
+    periodId: period.id,
+    employeeId: me.id,
+    txType: 'DISPUTE',
+    status: 'OPEN',
+    amount: 0,
+    reason: req.reason,
+    actorId: me.id,
+  }
+  db.PayrollTransactions.push(tx)
+  for (const person of db.Employees.filter(
+    (e) =>
+      e.active && e.id !== me.id && (allowed(db, e, 'payroll.confirm') || allowed(db, e, 'payroll.edit')),
+  )) {
+    notifyFn(db, person.id, 'Yêu cầu đối soát phiếu lương', `${me.name} · ${period.name}`, 'shifts', now)
+  }
+  return tx
+}
