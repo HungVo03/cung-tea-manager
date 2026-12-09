@@ -122,10 +122,23 @@ export function LoginPage({
             </p>
           </header>
 
-          {bannerError && !showPendingRecovery && config?.mode !== 'demo' && !config?.identity ? (
-            <p className="error-copy" role="alert">
-              {bannerError}
-            </p>
+          {bannerError &&
+          !showPendingRecovery &&
+          (infoError || configError || (config?.mode !== 'demo' && !config?.identity)) ? (
+            <div className="stack" role="alert">
+              <p className="error-copy">{bannerError}</p>
+              {(infoError || configError) && (
+                <div className="actions">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={configError ? onRetryConfig : onRetryWorkspace}
+                  >
+                    Thử lại
+                  </Button>
+                </div>
+              )}
+            </div>
           ) : null}
 
           {showPendingRecovery ? (

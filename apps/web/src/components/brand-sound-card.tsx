@@ -51,7 +51,7 @@ export function BrandSoundPreviewCard() {
       <div className="brand-sound-head">
         <div>
           <strong>Âm thanh thương hiệu · {BRAND_SOUND_SPEC.name}</strong>
-          <small className="tabular">Boba Pop 420–580 Hz · Chuông C6–E6–G6 · 1,2s · -14 LUFS</small>
+          <small>Âm báo khi có thông báo mới</small>
         </div>
         <Button
           type="button"

@@ -830,7 +830,8 @@ export function Work(props: PageProps & { initialTab?: string }) {
               }).length
               return (
                 <FormActions
-                  busy={batchBusy || selectedCount === 0}
+                  busy={batchBusy}
+                  disabled={selectedCount === 0}
                   close={() => setBatchOpen(false)}
                   label={selectedCount > 0 ? `Lưu mẻ mới (${selectedCount})` : 'Lưu mẻ mới'}
                 />
@@ -1166,7 +1167,7 @@ export function More(
   const owner = data.me.role === 'OWNER'
   const availableTabs = [
     ...(canReports ? ['Báo cáo'] : []),
-    ...(settings ? ['Cấu hình', 'Tự động hóa', 'Thông báo'] : []),
+    ...(settings ? ['Cấu hình', 'Tự động hóa', 'Gửi thông báo'] : []),
     ...(canBackup ? ['Dữ liệu'] : []),
     ...(canRoles ? ['Bảo mật'] : []),
     'Tài khoản',
@@ -1175,7 +1176,7 @@ export function More(
   const [tab, setTab] = useState(initialTab && availableTabs.includes(initialTab) ? initialTab : '')
   const activeTab = availableTabs.includes(tab) ? tab : ''
   const groups = [
-    { name: 'Quy tắc & Tự động hóa', pages: ['Cấu hình', 'Tự động hóa'] },
+    { name: 'Quy tắc & Tự động hóa', pages: ['Cấu hình', 'Tự động hóa', 'Gửi thông báo'] },
     { name: 'Dữ liệu & Hệ thống', pages: ['Dữ liệu', 'Hệ thống'] },
     { name: 'Bảo mật & Tài khoản', pages: ['Bảo mật', 'Tài khoản'] },
   ].map((group) => ({ ...group, pages: group.pages.filter((page) => availableTabs.includes(page)) }))
@@ -1648,7 +1649,15 @@ export function More(
               </div>
             </>
           ) : (
-            <Empty>
+            <Empty
+              action={
+                report.isError ? (
+                  <Button variant="secondary" onClick={() => void report.refetch()}>
+                    Thử lại
+                  </Button>
+                ) : undefined
+              }
+            >
               {report.isError
                 ? 'Không thể tải báo cáo.'
                 : report.isFetching
@@ -1916,7 +1925,7 @@ export function More(
           </div>
         </Panel>
       )}
-      {activeTab === 'Thông báo' && settings && (
+      {activeTab === 'Gửi thông báo' && settings && (
         <Panel>
           <SectionTitle title="Gửi thông báo toàn cửa hàng" action={<Bell size={20} />} />
           <BrandSoundPreviewCard />

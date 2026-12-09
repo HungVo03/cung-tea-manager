@@ -273,7 +273,7 @@
 
   .admin-queue-row {
     display: grid;
-    grid-template-columns: 18px minmax(0, 1fr) minmax(112px, 128px);
+    grid-template-columns: 18px minmax(0, 1fr) minmax(92px, auto);
     gap: 8px;
     padding: 12px;
     border: 1px solid var(--border);
@@ -286,9 +286,7 @@
 
   .admin-queue-row :is(strong, small) {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .admin-queue-row .btn {
@@ -579,8 +577,17 @@
     padding-top: 0;
   }
 
-  .admin-v5-settings-page > .admin-more-header {
-    order: 1;
+  .admin-person-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 6px 4px;
+    margin: -6px -4px;
+  }
+
+  .admin-shell .u416-tab,
+  .admin-v5-stock-alert .btn {
+    min-height: 40px;
   }
 
   .admin-v5-settings .settings-section {

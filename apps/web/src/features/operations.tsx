@@ -84,10 +84,12 @@ export function useForm(save: Save, close: () => void) {
 }
 export function FormActions({
   busy,
+  disabled = false,
   close,
   label = 'Lưu thay đổi',
 }: {
   busy: boolean
+  disabled?: boolean
   close: () => void
   label?: string
 }) {
@@ -96,7 +98,7 @@ export function FormActions({
       <Button type="button" variant="secondary" onClick={close}>
         Hủy
       </Button>
-      <Button disabled={busy} type="submit">
+      <Button disabled={busy || disabled} type="submit">
         {busy ? 'Đang lưu…' : label}
       </Button>
     </div>
@@ -182,7 +184,7 @@ export function Employees({
       (roleFilter === 'ALL' || x.role === roleFilter),
   )
   return (
-    <Panel>
+    <Panel className="team-panel">
       <SectionTitle
         title="Đội ngũ cửa hàng"
         sub={`${data.employees.filter((e) => e.active).length} tài khoản đang hoạt động`}
@@ -220,7 +222,7 @@ export function Employees({
           </button>
         ))}
       </fieldset>
-      <div className="toolbar">
+      <div className="toolbar team-filters">
         <input
           type="search"
           aria-label="Tìm nhân viên"
@@ -1253,7 +1255,7 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                               <small className="admin-v5-only">
                                 {s.registered}/{s.capacity} NV
                               </small>
-                              {canAssignShift && s.endsAt > data.now && s.registered < s.capacity ? (
+                              {canAssignShift && s.endsAt > data.now ? (
                                 <Button
                                   variant="secondary"
                                   className="admin-v5-only"
@@ -1354,7 +1356,7 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                             <div className="actions">
                               {canAssignShift && (
                                 <Button variant="secondary" size="sm" onClick={() => setAssign(s)}>
-                                  Đăng ký
+                                  Điều phối
                                 </Button>
                               )}
                               {canEditShift && (
@@ -1933,15 +1935,14 @@ export function ShiftAssignment({
   save,
   shift,
   close,
-  quick = false,
 }: {
   data: Workspace
   save: Save
   shift: ShiftView
   close: () => void
-  quick?: boolean
 }) {
   const { busy, submit } = useForm(save, close)
+  const [employeeSearch, setEmployeeSearch] = useState('')
   const current = data.shifts.find((s) => s.id === shift.id)
   const matches = data.registrations.filter((r) => r.shiftId === shift.id && r.status !== 'CANCELLED')
   const candidates = data.employees
@@ -1961,51 +1962,42 @@ export function ShiftAssignment({
     )
     .map((e) => ({ ...e, hours: weekScheduledHours(data, e.id, shift) }))
     .sort((a, b) => a.hours - b.hours || a.name.localeCompare(b.name, 'vi'))
+  const searchText = employeeSearch.trim().toLocaleLowerCase('vi')
+  const visibleCandidates = candidates.filter((employee) =>
+    employee.name.toLocaleLowerCase('vi').includes(searchText),
+  )
   const roster = matches.filter(
     (r) => !data.attendance.some((a) => a.shiftId === shift.id && a.employeeId === r.employeeId),
   )
   return (
-    <div className="stack">
-      <strong>
-        {shift.name} · {time(shift.startsAt)} – {time(shift.endsAt)}
-      </strong>
-      {current && (!quick || current.registered < current.capacity) && shift.endsAt > data.now ? (
-        candidates.length ? (
-          <div className="list">
-            {candidates.map((e) => (
-              <Button
-                variant="secondary"
-                key={e.id}
-                disabled={busy}
-                onClick={() =>
-                  submit('shift-registrations', { shiftId: shift.id, employeeId: e.id, cancel: false })
-                }
-              >
-                {e.name}
-                <Badge status="ENOUGH">
-                  Rảnh · {Number(e.hours.toFixed(1)).toLocaleString('vi-VN')} giờ đã xếp/tuần
-                </Badge>
-              </Button>
-            ))}
-          </div>
-        ) : (
-          <Empty>Không có nhân viên phù hợp và rảnh trong khung giờ này.</Empty>
-        )
-      ) : (
-        <Empty>Ca đã đủ người hoặc đã kết thúc.</Empty>
-      )}
-      {!quick && roster.length > 0 && (
-        <details>
-          <summary>Quản lý đăng ký hiện có</summary>
+    <div className="stack shift-assignment">
+      <div className="shift-assignment-summary">
+        <strong>{shift.name}</strong>
+        <span>
+          {date(shift.date)} · {time(shift.startsAt)} – {time(shift.endsAt)}
+        </span>
+        {current && (
+          <span>
+            {current.registered}/{current.capacity} người đã xếp
+          </span>
+        )}
+      </div>
+      {roster.length > 0 && (
+        <section aria-labelledby="shift-roster-title">
+          <h3 id="shift-roster-title">Nhân viên trong ca</h3>
           <form
+            className="shift-assignment-remove"
             onSubmit={(e) => {
               e.preventDefault()
               const v = values(e)
               submit('shift-registrations', { shiftId: shift.id, employeeId: v.employee, cancel: true })
             }}
           >
-            <Field label="Nhân viên">
-              <select name="employee" required>
+            <Field label="Chọn nhân viên cần xóa khỏi ca">
+              <select name="employee" required defaultValue="">
+                <option value="" disabled>
+                  Chọn nhân viên
+                </option>
                 {roster.map((r) => (
                   <option key={r.id} value={r.employeeId}>
                     {`${staffName(data, r.employeeId)}${r.status === 'WAITING' ? ' (Đang chờ)' : ''}`}
@@ -2014,10 +2006,55 @@ export function ShiftAssignment({
               </select>
             </Field>
             <Button variant="danger" type="submit" disabled={busy}>
-              Hủy đăng ký
+              Xóa khỏi ca
             </Button>
           </form>
-        </details>
+        </section>
+      )}
+      {matches.length > roster.length && (
+        <p className="muted">Nhân viên đã chấm công không thể xóa khỏi ca.</p>
+      )}
+      <h3>Thêm nhân viên</h3>
+      {current && current.registered >= current.capacity && shift.endsAt > data.now && (
+        <p className="muted">Ca đã đủ người; nhân viên được thêm vào danh sách chờ.</p>
+      )}
+      {candidates.length > 5 && (
+        <Field label="Tìm nhân viên">
+          <input
+            type="search"
+            value={employeeSearch}
+            onChange={(event) => setEmployeeSearch(event.target.value)}
+            placeholder="Tên nhân viên"
+          />
+        </Field>
+      )}
+      {current && shift.endsAt > data.now ? (
+        visibleCandidates.length ? (
+          <div className="list">
+            {visibleCandidates.map((e) => (
+              <Button
+                variant="secondary"
+                key={e.id}
+                className="shift-assignment-candidate"
+                disabled={busy}
+                onClick={() =>
+                  submit('shift-registrations', { shiftId: shift.id, employeeId: e.id, cancel: false })
+                }
+              >
+                <span>{e.name}</span>
+                <small>{Number(e.hours.toFixed(1)).toLocaleString('vi-VN')} giờ đã xếp/tuần</small>
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <Empty>
+            {searchText
+              ? 'Không tìm thấy nhân viên phù hợp.'
+              : 'Không có nhân viên phù hợp và rảnh trong khung giờ này.'}
+          </Empty>
+        )
+      ) : (
+        <Empty>Ca đã đủ người hoặc đã kết thúc.</Empty>
       )}
     </div>
   )

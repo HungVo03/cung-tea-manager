@@ -817,7 +817,7 @@ function App() {
                         : authorizedPage.endsWith('/reports')
                           ? 'Báo cáo'
                           : authorizedPage.endsWith('/notifications')
-                            ? 'Thông báo'
+                            ? 'Gửi thông báo'
                             : authorizedPage.endsWith('/settings')
                               ? 'Cấu hình'
                               : authorizedPage.endsWith('/data')

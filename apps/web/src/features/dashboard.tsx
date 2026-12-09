@@ -149,7 +149,6 @@ export function DashboardPage({
       <section className="admin-overview-hero" aria-label="Tình hình ca làm">
         <div className="admin-live-card">
           <div className="admin-v5-hero-heading">
-            <p>Chào {data.me.name}</p>
             <h1>Tổng quan</h1>
             <p>
               {date(data.today, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}
@@ -221,24 +220,26 @@ export function DashboardPage({
           }
         />
         {actionItems.length ? (
-          actionItems.map(({ icon: Icon, actionIcon: ActionIcon, ...item }) => (
-            <div className="admin-queue-row" key={item.label}>
-              <Icon className="admin-v5-only" size={18} aria-hidden="true" />
-              <div>
-                <strong>{item.label}</strong>
-                <small>{item.description}</small>
+          <div className="admin-queue-list">
+            {actionItems.map(({ icon: Icon, actionIcon: ActionIcon, ...item }) => (
+              <div className="admin-queue-row" key={item.label}>
+                <Icon className="admin-v5-only" size={18} aria-hidden="true" />
+                <div>
+                  <strong>{item.label}</strong>
+                  <small>{item.description}</small>
+                </div>
+                <Button
+                  variant={item.action === 'Duyệt ngay' ? 'primary' : 'secondary'}
+                  size="sm"
+                  aria-label={item.action}
+                  onClick={item.click}
+                >
+                  {ActionIcon && <ActionIcon size={18} className="admin-v5-only" aria-hidden="true" />}
+                  {item.shortAction ?? item.action}
+                </Button>
               </div>
-              <Button
-                variant={item.action === 'Duyệt ngay' ? 'primary' : 'secondary'}
-                size="sm"
-                aria-label={item.action}
-                onClick={item.click}
-              >
-                {ActionIcon && <ActionIcon size={18} className="admin-v5-only" aria-hidden="true" />}
-                {item.shortAction ?? item.action}
-              </Button>
-            </div>
-          ))
+            ))}
+          </div>
         ) : (
           <div className="admin-all-clear">
             <CheckCircle2 size={20} /> Quán đang vận hành ổn định · Không có việc tồn đọng
@@ -273,7 +274,6 @@ export function DashboardPage({
               save={save}
               shift={assignment}
               close={() => setAssignment(undefined)}
-              quick
             />
           ) : shortages.length ? (
             shortages.map((shift) => (
