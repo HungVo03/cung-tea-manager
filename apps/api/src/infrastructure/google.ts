@@ -802,6 +802,36 @@ type Snapshot = {
   positions: Map<Table, Map<string, Row>>
   settingsPositions?: Map<string, { index: number; cells: Cell[]; meaning: string }>
 }
+type AppendedRows = {
+  sheetId: number
+  range: string
+  rowIndex: number
+  columnIndex: number
+  ids: string[]
+}
+type BatchGrid = {
+  updatedSpreadsheet?: {
+    sheets?: {
+      properties?: { sheetId?: number }
+      data?: {
+        startRow?: number
+        startColumn?: number
+        rowData?: { values?: { userEnteredValue?: { stringValue?: string } }[] }[]
+      }[]
+    }[]
+  }
+}
+async function confirmsAppendedRows(response: Response, appends: AppendedRows[]) {
+  if (!appends.length) return true
+  const payload = (await response.json().catch(() => null)) as BatchGrid | null
+  return appends.every(({ sheetId, rowIndex, columnIndex, ids }) => {
+    const sheet = payload?.updatedSpreadsheet?.sheets?.find((item) => item.properties?.sheetId === sheetId)
+    const grid = sheet?.data?.find(
+      (item) => (item.startRow ?? 0) === rowIndex && (item.startColumn ?? 0) === columnIndex,
+    )
+    return ids.every((id, index) => grid?.rowData?.[index]?.values?.[0]?.userEnteredValue?.stringValue === id)
+  })
+}
 type Pending = { id: string }
 const committed = (db: Tables, id: string) =>
   db.Operations.some((row) => row.id === id || (row.id === 'system_sheet_commit' && row.request === id))
@@ -913,11 +943,17 @@ export class GoogleClient {
     }
     throw unavailable('Không thể tạo tài khoản đăng nhập Firebase. Hãy thử lại.')
   }
-  async batch(requests: unknown[]) {
-    return this.request(this.url(':batchUpdate'), {
+  async batch(requests: unknown[], responseRanges: string[] = []) {
+    const responseOptions = responseRanges.length
+      ? { includeSpreadsheetInResponse: true, responseRanges, responseIncludeGridData: true }
+      : {}
+    const fields =
+      'updatedSpreadsheet(sheets(properties(sheetId),data(startRow,startColumn,rowData(values(userEnteredValue))))'
+    const query = responseRanges.length ? `?${new URLSearchParams({ fields })}` : ''
+    return this.request(this.url(`:batchUpdate${query}`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requests }),
+      body: JSON.stringify({ requests, ...responseOptions }),
     })
   }
   async backup(db: Tables, slot: string) {
@@ -1139,9 +1175,15 @@ export class SheetsStore {
     db.Operations = db.Operations.filter((op) => op.id !== markerRow.id && !isCommitMarker(op))
     db.Operations.push(markerRow)
     const requests: unknown[] = []
+    let keepSnapshot = snapshot.sheets.every(
+      (sheet) => sheet.format === 'v4' || sheet.format === 'v4-settings',
+    )
+    const rowUpdates: { rowMap: Map<string, Row>; id: string; row: Row }[] = []
+    const appends: AppendedRows[] = []
     for (const sheet of snapshot.sheets) {
       const { sheetId, actualHeaders } = sheet
       if (sheet.format === 'v4-settings') {
+        const requestCount = requests.length
         const prevMap = snapshot.settingsPositions ?? new Map()
         const current = db.Settings[0]
         const appended: ReturnType<typeof cellData>[] = []
@@ -1183,20 +1225,24 @@ export class SheetsStore {
           if (appended.length)
             requests.push({ appendCells: { sheetId, rows: appended, fields: 'userEnteredValue' } })
         }
+        if (requestCount !== requests.length) keepSnapshot = false
         continue
       }
       const appended: ReturnType<typeof cellData>[] = []
       for (const table of sheet.tables) {
         const rowMap = snapshot.positions.get(table) ?? new Map<string, Row>()
         const newIds = new Set<string>()
+        const appendedRows: { id: string; cells: Cell[] }[] = []
         for (const row of db[table]) {
           newIds.add(row.id)
           const prev = rowMap.get(row.id)
           const cells = encodeRow(sheet, table, row, actualHeaders)
           if (prev && cells.every((value, i) => value === (prev.cells[i] ?? ''))) continue
           const values = cellData(cells)
-          if (!prev) appended.push(values)
-          else
+          if (!prev) {
+            appended.push(values)
+            if (keepSnapshot) appendedRows.push({ id: row.id, cells })
+          } else {
             requests.push({
               updateCells: {
                 start: { sheetId, rowIndex: prev.index, columnIndex: 0 },
@@ -1204,9 +1250,14 @@ export class SheetsStore {
                 fields: 'userEnteredValue',
               },
             })
+            if (keepSnapshot) rowUpdates.push({ rowMap, id: row.id, row: { index: prev.index, cells } })
+          }
         }
-        for (const [id, old] of rowMap)
-          if (!newIds.has(id))
+        let lastRowIndex = 0
+        for (const [id, old] of rowMap) {
+          lastRowIndex = Math.max(lastRowIndex, old.index)
+          if (!newIds.has(id)) {
+            keepSnapshot = false
             requests.push({
               updateCells: {
                 range: {
@@ -1219,6 +1270,17 @@ export class SheetsStore {
                 fields: 'userEnteredValue',
               },
             })
+          }
+        }
+        if (keepSnapshot && appendedRows.length) {
+          const rowIndex = lastRowIndex + 1
+          const columnIndex = actualHeaders.indexOf('id')
+          const column = endColumn(columnIndex + 1)
+          const range = `${sheet.title}!${column}${rowIndex + 1}:${column}${rowIndex + appendedRows.length}`
+          appends.push({ sheetId, range, rowIndex, columnIndex, ids: appendedRows.map(({ id }) => id) })
+          for (const [offset, { id, cells }] of appendedRows.entries())
+            rowUpdates.push({ rowMap, id, row: { index: rowIndex + offset, cells } })
+        }
       }
       if (appended.length)
         requests.push({ appendCells: { sheetId, rows: appended, fields: 'userEnteredValue' } })
@@ -1229,13 +1291,21 @@ export class SheetsStore {
     for (let attempt = 0; attempt < 3; attempt++) {
       let result: Response
       try {
-        result = await this.google.batch(requests)
+        result = await this.google.batch(requests, keepSnapshot ? appends.map(({ range }) => range) : [])
       } catch {
         break
       }
       if (result.ok) {
         this.snapshot = undefined
         await this.pending.clear()
+        // Use the original read TTL. The write response must confirm physical positions of appended rows.
+        const positionsConfirmed =
+          keepSnapshot && (await confirmsAppendedRows(result, appends).catch(() => false))
+        if (positionsConfirmed) {
+          for (const { rowMap, id, row } of rowUpdates) rowMap.set(id, row)
+          snapshot.db = db
+          this.snapshot = snapshot
+        }
         return
       }
       if (result.status === 429) {

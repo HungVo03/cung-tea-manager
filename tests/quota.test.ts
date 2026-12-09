@@ -7,6 +7,7 @@ import {
   v4Sheets,
   v4SettingsSpec,
   encodeV4SheetRow,
+  endColumn,
   encodeV4SettingsRow,
 } from '../apps/api/src/infrastructure/google'
 import { seed } from '../apps/api/src/seed'
@@ -221,7 +222,7 @@ function encodeReadableValueRanges(db: Tables) {
 }
 
 describe('T67 cache 35 items and 90 days', () => {
-  it.each(['readable', 'v4'] as const)(
+  it.each(['readable', 'v4', 'v4-unconfirmed'] as const)(
     'measures %s mock Sheets requests and latency after each write',
     async (layout) => {
       const db = build90DayDataset()
@@ -239,7 +240,7 @@ describe('T67 cache 35 items and 90 days', () => {
           })
         }
       }
-      const sheets = layout === 'v4' ? v4Sheets : readableSheets
+      const sheets = layout === 'readable' ? readableSheets : v4Sheets
       const encoded =
         layout === 'readable'
           ? encodeReadableValueRanges(db)
@@ -277,28 +278,34 @@ describe('T67 cache 35 items and 90 days', () => {
         return { valueRanges: encoded } as T
       }
       let markerAppends = 0
-      client.batch = async (requests) => {
+      client.batch = async (requests, responseRanges) => {
         writes++
-        if (layout !== 'v4') return new Response('{}', { status: 200 })
-        const _sheetId = sheets.findIndex((sheet) => sheet.title === 'Operations')
+        if (layout === 'readable') {
+          expect(responseRanges).toEqual([])
+          return new Response('{}', { status: 200 })
+        }
+        const sheetId = sheets.findIndex((sheet) => sheet.title === 'Operations')
         const append = requests.find(
           (request): request is { appendCells: { sheetId: number; rows: unknown[] } } =>
             typeof request === 'object' &&
             request !== null &&
             'appendCells' in request &&
-            (request.appendCells as { sheetId: number }).sheetId === _sheetId,
+            (request.appendCells as { sheetId: number }).sheetId === sheetId,
         )
         if (!append) return new Response('{}', { status: 200 })
         markerAppends++
-        const idColumn = sheets[_sheetId].headers.indexOf('id')
+        const idColumn = sheets[sheetId].headers.indexOf('id')
+        const firstCell = endColumn(idColumn + 1) + (encoded[sheetId].values.length + 1)
+        expect(responseRanges).toEqual([`Operations!${firstCell}:${firstCell}`])
+        if (layout === 'v4-unconfirmed') return Response.json({})
         return Response.json({
           updatedSpreadsheet: {
             sheets: [
               {
-                properties: { sheetId: _sheetId },
+                properties: { sheetId },
                 data: [
                   {
-                    startRow: encoded[_sheetId].values.length,
+                    startRow: encoded[sheetId].values.length,
                     startColumn: idColumn,
                     rowData: [{ values: [{ userEnteredValue: { stringValue: 'system_sheet_commit' } }] }],
                   },
