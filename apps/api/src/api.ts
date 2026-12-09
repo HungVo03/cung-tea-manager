@@ -30,6 +30,15 @@ import type { Repository } from './repository.ts'
 import { mutate, notify, Problem, requireThat, stockReportShift, writeRoutes } from './services.ts'
 import { allowed, dashboard, workspace } from './views.ts'
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  return `{${Object.keys(value)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(Reflect.get(value, key))}`)
+    .join(',')}}`
+}
+
 type Options = {
   repository: Repository
   mode: 'demo' | 'production'
@@ -337,11 +346,12 @@ export function createApi(options: Options) {
         const encoded = JSON.stringify(body, (key, value) =>
           employeeCredentials && key === 'password' ? undefined : value,
         )
-        const hash = Array.from(
-          new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(encoded))),
-        )
-          .map((x) => x.toString(16).padStart(2, '0'))
-          .join('')
+        const digest = async (text: string) =>
+          Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))))
+            .map((x) => x.toString(16).padStart(2, '0'))
+            .join('')
+        const hash = `v2:${await digest(canonicalJson(JSON.parse(encoded)))}`
+        const legacyHash = await digest(encoded)
         const previous = operationId
           ? (db.Operations.find((x) => x.id === operationId && x.employeeId === me.id) ??
             db.Operations.find((x) => x.id === `${me.id}_${op}` && x.employeeId === me.id))
@@ -373,7 +383,7 @@ export function createApi(options: Options) {
             requireThat(canWrite, 'Bạn không có quyền thực hiện thao tác này.', 403)
           }
           requireThat(
-            previous.action === path && previous.request === hash,
+            previous.action === path && (previous.request === hash || previous.request === legacyHash),
             'Mã thao tác đã dùng cho yêu cầu khác.',
           )
           return previous.result

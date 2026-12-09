@@ -167,6 +167,11 @@ describe('Quy tắc dùng chung', () => {
     const operation = db().Operations.find((row) => row.action === 'POST stock-batches')
     if (!operation) throw new Error('Thiếu thao tác')
     operation.id = 'manager_legacy-key'
+    operation.request = Array.from(
+      new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(body)))),
+    )
+      .map((byte) => byte.toString(16).padStart(2, '0'))
+      .join('')
     expect((await call('stock-batches', body, 'manager', 'POST', 'legacy-key')).status).toBe(200)
     expect(db().Operations.filter((row) => row.action === 'POST stock-batches')).toHaveLength(1)
   })
