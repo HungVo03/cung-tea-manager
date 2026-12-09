@@ -220,7 +220,7 @@ function encodeReadableValueRanges(db: Tables) {
   })
 }
 
-describe('T67 baseline 35 items and 90 days', () => {
+describe('T67 cache 35 items and 90 days', () => {
   it.each(['readable', 'v4'] as const)(
     'measures %s mock Sheets requests and latency after each write',
     async (layout) => {
@@ -276,9 +276,37 @@ describe('T67 baseline 35 items and 90 days', () => {
         ranges.push(...new URL(url).searchParams.getAll('ranges'))
         return { valueRanges: encoded } as T
       }
-      client.batch = async () => {
+      let markerAppends = 0
+      client.batch = async (requests) => {
         writes++
-        return new Response('{}', { status: 200 })
+        if (layout !== 'v4') return new Response('{}', { status: 200 })
+        const _sheetId = sheets.findIndex((sheet) => sheet.title === 'Operations')
+        const append = requests.find(
+          (request): request is { appendCells: { sheetId: number; rows: unknown[] } } =>
+            typeof request === 'object' &&
+            request !== null &&
+            'appendCells' in request &&
+            (request.appendCells as { sheetId: number }).sheetId === _sheetId,
+        )
+        if (!append) return new Response('{}', { status: 200 })
+        markerAppends++
+        const idColumn = sheets[_sheetId].headers.indexOf('id')
+        return Response.json({
+          updatedSpreadsheet: {
+            sheets: [
+              {
+                properties: { sheetId: _sheetId },
+                data: [
+                  {
+                    startRow: encoded[_sheetId].values.length,
+                    startColumn: idColumn,
+                    rowData: [{ values: [{ userEnteredValue: { stringValue: 'system_sheet_commit' } }] }],
+                  },
+                ],
+              },
+            ],
+          },
+        })
       }
       const store = new SheetsStore(client, {
         get: async () => undefined,
@@ -302,10 +330,11 @@ describe('T67 baseline 35 items and 90 days', () => {
       durations.sort((a, b) => a - b)
       expect(db.Ingredients).toHaveLength(35)
       expect(db.StockReportDetails).toHaveLength(9450)
-      expect(reads).toBe(10)
+      expect(reads).toBe(layout === 'v4' ? 1 : 10)
+      if (layout === 'v4') expect(markerAppends).toBe(1)
       expect(writes).toBe(10)
       process.stdout.write(
-        `[t67-baseline] layout=${layout} items=35 days=90 operations=10 metadata=${metadata} batchGet=${reads} batchUpdate=${writes} 429=${rateLimited} p95MockMs=${durations[9].toFixed(1)} rangesPerRead=${ranges.length / reads} sample=${ranges[0]}\n`,
+        `[t67-cache] layout=${layout} items=35 days=90 operations=10 metadata=${metadata} batchGet=${reads} batchUpdate=${writes} 429=${rateLimited} p95MockMs=${durations[9].toFixed(1)} rangesPerRead=${ranges.length / reads} sample=${ranges[0]}\n`,
       )
     },
     30000,
