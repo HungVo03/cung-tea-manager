@@ -395,3 +395,86 @@ export function buildV4SpreadsheetRequests(
   if (options.deleteSheetIdZero) requests.push({ deleteSheet: { sheetId: 0 } })
   return requests
 }
+
+export function prepareV25Migration(sourceDb: Tables): {
+  migrated: Tables
+  audit: V4AuditReport
+  backup: Tables
+} {
+  const backup = structuredClone(sourceDb)
+  const auditBefore = auditV4Database(backup)
+  if (auditBefore.errors.length > 0) {
+    throw new Error(`Dữ liệu nguồn không hợp lệ: ${auditBefore.errors.join('; ')}`)
+  }
+  const migrated = prepareV4Database(backup)
+  // Explicitly preserve unknown stock/cost/expiry: never infer onHandQty, availableQty, averageUnitCost, or STOCK_IN from old StockReports.
+  for (const ing of migrated.Ingredients) {
+    if (ing.itemType === undefined) ing.itemType = 'RAW_MATERIAL'
+    if (ing.onHandQty === undefined) ing.onHandQty = null
+    if (ing.availableQty === undefined) ing.availableQty = null
+    if (ing.averageUnitCost === undefined) ing.averageUnitCost = null
+    if (ing.costStatus === undefined) ing.costStatus = 'UNKNOWN'
+    if (ing.replenishMethod === undefined) ing.replenishMethod = 'PURCHASE'
+    if (ing.staffCountEnabled === undefined) ing.staffCountEnabled = true
+    if (ing.staffWasteAllowed === undefined) ing.staffWasteAllowed = false
+    if (ing.trackBatch === undefined) ing.trackBatch = false
+  }
+  const auditAfter = auditV4Database(migrated)
+  if (auditAfter.errors.length > 0) {
+    throw new Error(`Kiểm tra sau chuẩn bị V2.5 thất bại: ${auditAfter.errors.join('; ')}`)
+  }
+  return { migrated, audit: auditAfter, backup }
+}
+
+export function auditV25Migration(
+  before: Tables,
+  after: Tables,
+): {
+  ok: boolean
+  errors: string[]
+  preservedTables: number
+} {
+  const errors: string[] = []
+  let preservedTables = 0
+  for (const table of tableNames) {
+    const beforeIds = before[table].map((r) => r.id)
+    const afterIds = after[table].map((r) => r.id)
+    if (beforeIds.length !== afterIds.length || beforeIds.some((id, i) => id !== afterIds[i])) {
+      errors.push(`Bảng ${table} lệch ID hoặc số lượng bản ghi (${beforeIds.length} -> ${afterIds.length}).`)
+    } else {
+      preservedTables++
+    }
+  }
+  if (
+    after.InventoryDocuments.some((d) => d.docType === 'STOCK_IN') &&
+    before.InventoryDocuments.length === 0
+  ) {
+    errors.push('Không được tự suy diễn phiếu nhập từ báo cáo cũ.')
+  }
+  for (const ing of after.Ingredients) {
+    const prev = before.Ingredients.find((x) => x.id === ing.id)
+    if (prev && prev.onHandQty === undefined && ing.onHandQty !== null) {
+      errors.push(`Nguyên liệu ${ing.id} bị tự suy diễn tồn đầu kỳ (${String(ing.onHandQty)}).`)
+    }
+    if (prev && prev.averageUnitCost === undefined && ing.averageUnitCost !== null) {
+      errors.push(`Nguyên liệu ${ing.id} bị tự suy diễn giá vốn (${String(ing.averageUnitCost)}).`)
+    }
+  }
+  const audit = auditV4Database(after)
+  errors.push(...audit.errors)
+  return { ok: errors.length === 0, errors, preservedTables }
+}
+
+export function rollbackV25DryRun(backup: Tables, _mutated: Tables): Tables {
+  const restored = structuredClone(backup)
+  const audit = auditV4Database(restored)
+  if (audit.errors.length > 0) {
+    throw new Error(`Rollback V2.5 phát hiện lỗi toàn vẹn: ${audit.errors.join('; ')}`)
+  }
+  for (const table of tableNames) {
+    if (!isDeepStrictEqual(restored[table], backup[table])) {
+      throw new Error(`Rollback V2.5 không khớp bảng ${table}.`)
+    }
+  }
+  return restored
+}

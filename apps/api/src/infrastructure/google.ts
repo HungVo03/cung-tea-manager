@@ -32,13 +32,70 @@ const mergedTables = {
   System: ['Devices', 'AuditLogs', 'Operations', 'ScheduledJobs'],
 } satisfies Record<string, Table[]>
 const merged = new Set<Table>(Object.values(mergedTables).flat())
-export const legacySheets: Sheet[] = tableNames.map((table) => ({
+export const v25OnlyTables = new Set<Table>([
+  'InventoryMovements',
+  'InventoryDocuments',
+  'InventoryBatches',
+  'Recipes',
+  'PayrollTransactions',
+])
+const v20TableNames = tableNames.filter((t) => !v25OnlyTables.has(t))
+const v20IngredientExtra = new Set([
+  'code',
+  'itemType',
+  'imageUrl',
+  'displayUnit',
+  'conversionFactor',
+  'onHandQty',
+  'availableQty',
+  'targetQty',
+  'replenishMethod',
+  'staffCountEnabled',
+  'staffWasteAllowed',
+  'trackBatch',
+  'defaultShelfLifeHours',
+  'averageUnitCost',
+  'costStatus',
+  'storageNote',
+  'abnormalDropPercent',
+])
+const v20SettingsExtra = new Set([
+  'registrationNotifyEnabled',
+  'automationRules',
+  'staffWasteEnabled',
+  'abnormalDropPercent',
+  'aiAssistantEnabled',
+  'aiMonthlyBudgetVnd',
+  'aiDailyLimit',
+  'overtimeMultiplier',
+  'nightShiftMultiplier',
+])
+const v20StockExtra = new Set([
+  'reportStatus',
+  'assignedIngredientIds',
+  'countedAt',
+  'reviewedBy',
+  'reviewedAt',
+  'referenceQty',
+  'referenceVersion',
+  'deltaQty',
+  'reconcileStatus',
+  'movementId',
+])
+const v20PayrollPeriodExtra = new Set(['paymentStatus', 'confirmedAt', 'confirmedBy'])
+export const legacySheets: Sheet[] = v20TableNames.map((table) => ({
   title: table,
   tables: [table],
   headers:
     table === 'Settings'
-      ? headersFor(table).filter((h) => h !== 'registrationNotifyEnabled' && h !== 'automationRules')
-      : headersFor(table),
+      ? headersFor(table).filter((h) => !v20SettingsExtra.has(h))
+      : table === 'Ingredients'
+        ? headersFor(table).filter((h) => !v20IngredientExtra.has(h))
+        : table === 'StockReports' || table === 'StockReportDetails'
+          ? headersFor(table).filter((h) => !v20StockExtra.has(h))
+          : table === 'PayrollPeriods'
+            ? headersFor(table).filter((h) => !v20PayrollPeriodExtra.has(h))
+            : headersFor(table),
   format: 'legacy',
 }))
 export const readableSheets: Sheet[] = [
@@ -66,6 +123,7 @@ export const readableSheets: Sheet[] = [
                   .filter(
                     (field) =>
                       !(title === 'ShiftSchedule' && (field === 'note' || field === 'deletedAt')) &&
+                      !(title === 'InventoryReports' && v20StockExtra.has(field)) &&
                       ![
                         'outstandingReason',
                         'approval',
@@ -119,6 +177,13 @@ export const v4SettingsSpec: {
   { key: 'closeTime', valueType: 'string', meaning: 'Giờ đóng cửa' },
   { key: 'registrationNotifyEnabled', valueType: 'boolean', meaning: 'Thông báo mở đăng ký ca' },
   { key: 'automationRules', valueType: 'json-string', meaning: 'Quy tắc thông báo tự động' },
+  { key: 'staffWasteEnabled', valueType: 'boolean', meaning: 'Cho phép nhân viên trừ thành phẩm lỗi' },
+  { key: 'abnormalDropPercent', valueType: 'number', meaning: 'Ngưỡng giảm tồn bất thường (%)' },
+  { key: 'aiAssistantEnabled', valueType: 'boolean', meaning: 'Bật trợ lý AI điều hành' },
+  { key: 'aiMonthlyBudgetVnd', valueType: 'number', meaning: 'Ngân sách AI tháng (VND)' },
+  { key: 'aiDailyLimit', valueType: 'number', meaning: 'Giới hạn lượt AI mỗi ngày' },
+  { key: 'overtimeMultiplier', valueType: 'number', meaning: 'Hệ số tăng ca' },
+  { key: 'nightShiftMultiplier', valueType: 'number', meaning: 'Hệ số làm đêm' },
   { key: 'id', valueType: 'string', meaning: 'Khóa cấu hình gốc; giữ nguyên' },
   { key: 'version', valueType: 'number', meaning: 'Phiên bản bản ghi cấu hình' },
   { key: 'createdAt', valueType: 'timestamp-utc', meaning: 'Thời điểm tạo cấu hình (UTC)' },
@@ -426,6 +491,40 @@ export const v4Sheets: Sheet[] = [
   },
 ]
 
+export const v25ExtraSheets: Sheet[] = [
+  {
+    title: 'InventoryMovements',
+    tables: ['InventoryMovements'],
+    format: 'v4',
+    headers: headersFor('InventoryMovements'),
+  },
+  {
+    title: 'InventoryDocuments',
+    tables: ['InventoryDocuments'],
+    format: 'v4',
+    headers: headersFor('InventoryDocuments'),
+  },
+  {
+    title: 'InventoryBatches',
+    tables: ['InventoryBatches'],
+    format: 'v4',
+    headers: headersFor('InventoryBatches'),
+  },
+  {
+    title: 'Recipes',
+    tables: ['Recipes'],
+    format: 'v4',
+    headers: headersFor('Recipes'),
+  },
+  {
+    title: 'PayrollTransactions',
+    tables: ['PayrollTransactions'],
+    format: 'v4',
+    headers: headersFor('PayrollTransactions'),
+  },
+]
+export const v25Sheets: Sheet[] = [...v4Sheets, ...v25ExtraSheets]
+
 // Only additive changes from the previous released schema may be upgraded in place.
 export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | null {
   if (JSON.stringify(current) === JSON.stringify(sheet.headers)) return null
@@ -551,9 +650,11 @@ export function sheetLayout(meta: SheetMetadata) {
     rawTitles.has('HUONG_DAN') ||
     rawTitles.has('TU_DIEN') ||
     settingsSheet?.gridProperties?.columnCount === 4
-  )
-    return v4Sheets
-  return legacy || tableNames.some((title) => titles.has(title)) ? legacySheets : readableSheets
+  ) {
+    const extra = v25ExtraSheets.filter((sheet) => rawTitles.has(sheet.title))
+    return extra.length ? [...v4Sheets, ...extra] : v4Sheets
+  }
+  return legacy || v20TableNames.some((title) => titles.has(title)) ? legacySheets : readableSheets
 }
 type Cell = string | boolean | number
 const cellData = (cells: Cell[]) => ({
@@ -573,7 +674,7 @@ const encodeJson = (value: unknown) => {
   return text
 }
 export function encodeV4SheetRow(table: Table, row: Tables[Table][number], headers?: string[]): Cell[] {
-  const sheet = v4Sheets.find((s) => s.tables[0] === table)
+  const sheet = v25Sheets.find((s) => s.tables[0] === table)
   if (!sheet) throw new Error(`Missing V4 sheet definition for ${table}`)
   return encodeRow(sheet, table, row, headers ?? sheet.headers)
 }
@@ -599,16 +700,12 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number], heade
       }
       const value = Reflect.get(row, col)
       if (
-        col === 'approval' ||
-        col === 'rateSegments' ||
-        col === 'allowedIps' ||
-        col === 'weekdays' ||
-        col === 'allowedRoles' ||
-        col === 'automationRules' ||
+        v4JsonCols.has(col) ||
         (table === 'Operations' && col === 'result') ||
         (col === 'uid' && value === '')
       )
         return value === undefined ? '' : encodeJson(value)
+      if (value === null && v4NullableCols.has(col)) return ''
       return value ?? ''
     })
   }
@@ -626,8 +723,36 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number], heade
     return value ?? ''
   })
 }
+const v4JsonCols = new Set([
+  'approval',
+  'rateSegments',
+  'allowedIps',
+  'weekdays',
+  'allowedRoles',
+  'automationRules',
+  'assignedIngredientIds',
+  'lines',
+  'recipeSnapshot',
+  'ingredients',
+])
+const v4NullableCols = new Set([
+  'outAt',
+  'onHandQty',
+  'availableQty',
+  'targetQty',
+  'defaultShelfLifeHours',
+  'averageUnitCost',
+  'qtyBefore',
+  'unitCost',
+  'totalCost',
+  'totalMaterialCost',
+  'referenceQty',
+  'deltaQty',
+  'expiresAt',
+  'shelfLifeHours',
+])
 const emptyStrings = new Set(['phone', 'address', 'note', 'body'])
-const v4EmptyStrings = new Set(['phone', 'note', 'body'])
+const v4EmptyStrings = new Set(['phone', 'note', 'body', 'reason'])
 const v4Booleans = new Set([
   'active',
   'enabled',
@@ -636,6 +761,10 @@ const v4Booleans = new Set([
   'requiresReview',
   'requiresPhoto',
   'read',
+  'staffCountEnabled',
+  'staffWasteAllowed',
+  'trackBatch',
+  'overpaymentException',
 ])
 const v4Numbers = new Set([
   'version',
@@ -655,6 +784,36 @@ const v4Numbers = new Set([
   'minimum',
   'order',
   'quantity',
+  'conversionFactor',
+  'onHandQty',
+  'availableQty',
+  'targetQty',
+  'defaultShelfLifeHours',
+  'averageUnitCost',
+  'abnormalDropPercent',
+  'referenceQty',
+  'referenceVersion',
+  'deltaQty',
+  'qtyBefore',
+  'qtyDelta',
+  'qtyAfter',
+  'unitCost',
+  'totalCost',
+  'recipeVersion',
+  'batchCount',
+  'outputQty',
+  'otherCost',
+  'totalMaterialCost',
+  'initialQty',
+  'remainingQty',
+  'standardOutputQty',
+  'defaultOtherCost',
+  'shelfLifeHours',
+  'requestedAmount',
+  'approvedAmount',
+  'disbursedAmount',
+  'deductedAmount',
+  'amount',
 ])
 const decodeBool = (value: unknown) => {
   if (typeof value === 'boolean') return value
@@ -750,7 +909,7 @@ function decodeV4Settings(headers: string[], rows: unknown[][]) {
   }
 }
 export function decodeV4SheetRow(table: Table, cells: unknown[], headers: string[]) {
-  const sheet = v4Sheets.find((s) => s.tables[0] === table)
+  const sheet = v25Sheets.find((s) => s.tables[0] === table)
   if (!sheet) throw new Error('Missing V4 sheet definition')
   return entities[table].parse(decodeRow(sheet, table, cells, headers))
 }
@@ -771,14 +930,7 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet
             : typeof value === 'string'
               ? (parseCell(value) ?? null)
               : value
-      } else if (
-        column === 'approval' ||
-        column === 'rateSegments' ||
-        column === 'allowedIps' ||
-        column === 'weekdays' ||
-        column === 'allowedRoles' ||
-        column === 'automationRules'
-      ) {
+      } else if (v4JsonCols.has(column)) {
         row[column] = typeof value === 'string' ? parseCell(value) : value
       } else if (column === 'uid' && value === '""') {
         row[column] = ''
@@ -786,7 +938,7 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet
         if (v4Booleans.has(column)) row[column] = decodeBool(value)
         else if (v4Numbers.has(column)) row[column] = decodeNum(value)
         else row[column] = String(value)
-      } else if (column === 'outAt') {
+      } else if (v4NullableCols.has(column) && (headers.includes(column) || column === 'outAt')) {
         row[column] = null
       } else if (
         v4EmptyStrings.has(column) &&
@@ -1363,6 +1515,14 @@ export class SheetsStore {
     if (!snapshot) throw unavailable('Chưa tải bảng dữ liệu để ghi.')
     if (JSON.stringify(db) === JSON.stringify(before)) return
     const isV4 = snapshot.sheets.every((sheet) => sheet.format === 'v4' || sheet.format === 'v4-settings')
+    if (isV4) {
+      const activeTables = new Set(snapshot.sheets.flatMap((sheet) => sheet.tables))
+      for (const table of v25OnlyTables) {
+        if (!activeTables.has(table) && db[table].length > 0) {
+          throw unavailable('Cần nâng cấp bảng Google Sheets V2.5 trước khi ghi dữ liệu mới.')
+        }
+      }
+    }
     const previousMarker = before.Operations.find(isCommitMarker)?.request
     const marker = isV4
       ? `ctm_tx_${crypto.randomUUID().replaceAll('-', '')}`

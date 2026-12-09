@@ -3,9 +3,12 @@ import { empty } from '../apps/api/src/domain'
 import { GoogleClient, SheetsStore, v4Sheets } from '../apps/api/src/infrastructure/google'
 import { seed } from '../apps/api/src/seed'
 import {
+  auditV25Migration,
   auditV4Database,
   buildV4SpreadsheetRequests,
+  prepareV25Migration,
   prepareV4Database,
+  rollbackV25DryRun,
   verifyV4Migration,
 } from '../apps/api/src/v4-migration'
 
@@ -162,5 +165,40 @@ describe('V4 DB migration & audit', () => {
     })
     const actual = await store.load()
     verifyV4Migration(source, actual)
+  })
+
+  it('T68: dry-run V2.5 giữ 100% ID/FK, không suy diễn tồn/giá/mẻ/phiếu nhập, bác lỗi và rollback sạch', () => {
+    const emptyDb = empty()
+    const emptyRes = prepareV25Migration(emptyDb)
+    expect(auditV25Migration(emptyDb, emptyRes.migrated).ok).toBe(true)
+
+    const source = seed(new Date('2026-12-08T03:00:00Z'))
+    if (source.StockReportDetails[0]) {
+      source.StockReportDetails[0].quantity = 0
+    }
+    const { migrated, backup } = prepareV25Migration(source)
+    const report = auditV25Migration(source, migrated)
+    expect(report.ok).toBe(true)
+    expect(migrated.InventoryDocuments).toHaveLength(0)
+    expect(migrated.InventoryBatches).toHaveLength(0)
+    expect(migrated.InventoryMovements).toHaveLength(0)
+    for (const ing of migrated.Ingredients) {
+      expect(ing.onHandQty).toBeNull()
+      expect(ing.availableQty).toBeNull()
+      expect(ing.averageUnitCost).toBeNull()
+      expect(ing.costStatus).toBe('UNKNOWN')
+    }
+    expect(migrated.StockReportDetails[0]?.quantity).toBe(0)
+
+    const rolledBack = rollbackV25DryRun(backup, migrated)
+    expect(rolledBack).toEqual(source)
+
+    const brokenFk = structuredClone(source)
+    brokenFk.StockReportDetails[0].ingredientId = 'missing-ing-id'
+    expect(() => prepareV25Migration(brokenFk)).toThrow()
+
+    const dupId = structuredClone(source)
+    dupId.Ingredients.push(structuredClone(dupId.Ingredients[0]))
+    expect(() => prepareV25Migration(dupId)).toThrow()
   })
 })
