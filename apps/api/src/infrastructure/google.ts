@@ -35,7 +35,10 @@ const merged = new Set<Table>(Object.values(mergedTables).flat())
 export const legacySheets: Sheet[] = tableNames.map((table) => ({
   title: table,
   tables: [table],
-  headers: headersFor(table),
+  headers:
+    table === 'Settings'
+      ? headersFor(table).filter((h) => h !== 'registrationNotifyEnabled' && h !== 'automationRules')
+      : headersFor(table),
   format: 'legacy',
 }))
 export const readableSheets: Sheet[] = [
@@ -113,6 +116,8 @@ export const v4SettingsSpec: {
   { key: 'checkInEarlyMinutes', valueType: 'number', meaning: 'Cho chấm công sớm (phút)' },
   { key: 'openTime', valueType: 'string', meaning: 'Giờ mở cửa' },
   { key: 'closeTime', valueType: 'string', meaning: 'Giờ đóng cửa' },
+  { key: 'registrationNotifyEnabled', valueType: 'boolean', meaning: 'Thông báo mở đăng ký ca' },
+  { key: 'automationRules', valueType: 'json-string', meaning: 'Quy tắc thông báo tự động' },
   { key: 'id', valueType: 'string', meaning: 'Khóa cấu hình gốc; giữ nguyên' },
   { key: 'version', valueType: 'number', meaning: 'Phiên bản bản ghi cấu hình' },
   { key: 'createdAt', valueType: 'timestamp-utc', meaning: 'Thời điểm tạo cấu hình (UTC)' },
@@ -571,6 +576,7 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number], heade
         col === 'allowedIps' ||
         col === 'weekdays' ||
         col === 'allowedRoles' ||
+        col === 'automationRules' ||
         (table === 'Operations' && col === 'result') ||
         (col === 'uid' && value === '')
       )
@@ -585,9 +591,10 @@ function encodeRow(sheet: Sheet, table: Table, row: Tables[Table][number], heade
       col === 'allowedIps' ||
       col === 'weekdays' ||
       col === 'allowedRoles' ||
+      col === 'automationRules' ||
       (col === 'uid' && value === '')
     )
-      return encodeJson(value)
+      return value === undefined && col === 'automationRules' ? '' : encodeJson(value)
     return value ?? ''
   })
 }
@@ -731,7 +738,12 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet
             : typeof value === 'string'
               ? (parseCell(value) ?? null)
               : value
-      } else if (column === 'allowedIps' || column === 'weekdays' || column === 'allowedRoles') {
+      } else if (
+        column === 'allowedIps' ||
+        column === 'weekdays' ||
+        column === 'allowedRoles' ||
+        column === 'automationRules'
+      ) {
         row[column] = typeof value === 'string' ? parseCell(value) : value
       } else if (column === 'uid' && value === '""') {
         row[column] = ''
@@ -759,7 +771,12 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet
   const row: Record<string, unknown> = {}
   for (const column of headersFor(table)) {
     const value = cells[headers.indexOf(column)]
-    if (column === 'allowedIps' || column === 'weekdays' || column === 'allowedRoles')
+    if (
+      column === 'allowedIps' ||
+      column === 'weekdays' ||
+      column === 'allowedRoles' ||
+      column === 'automationRules'
+    )
       row[column] = parseCell(value)
     else if (column === 'uid' && value === '""') row[column] = ''
     else if (value !== undefined && value !== '') row[column] = value

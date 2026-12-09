@@ -17,7 +17,13 @@ import {
   Trash2,
   Wifi,
 } from 'lucide-react'
-import { checklistDue, type Dashboard, type Tables } from '../../../../packages/contracts/src/index'
+import {
+  checklistDue,
+  defaultAutomationRules,
+  type AutomationRule,
+  type Dashboard,
+  type Tables,
+} from '../../../../packages/contracts/src/index'
 import { permissionParent, type permissions } from '../../../../packages/contracts/src/permissions'
 import { BrandSoundPreviewCard } from '../components/brand-sound-card'
 import { SegmentedTabs, SwitchControl } from '../components/lucian'
@@ -1149,6 +1155,207 @@ export function Work(props: PageProps & { initialTab?: string }) {
     </div>
   )
 }
+const automationTriggerLabels: Record<AutomationRule['trigger'], string> = {
+  BEFORE_SHIFT_START: 'Trước giờ vào ca',
+  AFTER_SHIFT_START_MISSED_CHECKIN: 'Sau giờ vào ca (chưa chấm công)',
+  AFTER_SHIFT_START_STOCK: 'Sau giờ vào ca (chưa báo cáo nguyên liệu)',
+  BEFORE_SHIFT_END_CHECKLIST: 'Trước giờ kết thúc ca (còn checklist)',
+  CHECKLIST_OVERDUE: 'Công việc checklist quá hạn',
+  AFTER_SHIFT_END_CHECKOUT: 'Sau giờ kết thúc ca (chưa chấm công ra)',
+  SHIFT_UNDERSTAFFED: 'Ca sắp tới còn thiếu người',
+  DAILY_TIME: 'Theo giờ cố định hằng ngày',
+}
+
+const automationTargetLabels: Record<AutomationRule['target'], string> = {
+  SHIFT_STAFF: 'Nhân viên trong ca',
+  MANAGERS: 'Quản lý & Chủ quán',
+  SHIFT_AND_MANAGERS: 'Nhân viên ca & Quản lý',
+  ALL_STAFF: 'Toàn bộ nhân viên',
+}
+
+const minuteTriggers = new Set<AutomationRule['trigger']>([
+  'BEFORE_SHIFT_START',
+  'AFTER_SHIFT_START_MISSED_CHECKIN',
+  'AFTER_SHIFT_START_STOCK',
+  'BEFORE_SHIFT_END_CHECKLIST',
+  'AFTER_SHIFT_END_CHECKOUT',
+])
+
+function describeAutomationRule(rule: AutomationRule) {
+  if (rule.trigger === 'DAILY_TIME') return `Hằng ngày lúc ${rule.timeOfDay ?? '08:00'}`
+  if (minuteTriggers.has(rule.trigger)) {
+    const mins = rule.offsetMinutes ?? 0
+    return `${automationTriggerLabels[rule.trigger]} · ${mins} phút`
+  }
+  return automationTriggerLabels[rule.trigger]
+}
+
+const automationPresets: Array<Omit<AutomationRule, 'id' | 'enabled'>> = [
+  {
+    name: 'Nhắc vào ca',
+    trigger: 'BEFORE_SHIFT_START',
+    offsetMinutes: 30,
+    target: 'SHIFT_STAFF',
+    title: 'Sắp đến giờ vào ca',
+    body: '',
+  },
+  {
+    name: 'Nhắc báo cáo nguyên liệu',
+    trigger: 'AFTER_SHIFT_START_STOCK',
+    offsetMinutes: 15,
+    target: 'SHIFT_STAFF',
+    title: 'Cần báo cáo nguyên liệu',
+    body: '',
+  },
+  {
+    name: 'Nhắc checklist cuối ca',
+    trigger: 'BEFORE_SHIFT_END_CHECKLIST',
+    offsetMinutes: 30,
+    target: 'SHIFT_STAFF',
+    title: 'Còn công việc cần hoàn thành',
+    body: '',
+  },
+  {
+    name: 'Nhắc chấm công ra',
+    trigger: 'AFTER_SHIFT_END_CHECKOUT',
+    offsetMinutes: 0,
+    target: 'SHIFT_STAFF',
+    title: 'Đã đến giờ chấm công ra',
+    body: '',
+  },
+  {
+    name: 'Báo ca thiếu người',
+    trigger: 'SHIFT_UNDERSTAFFED',
+    target: 'MANAGERS',
+    title: 'Ca thiếu nhân viên',
+    body: '',
+  },
+  {
+    name: 'Nhắc kiểm tra đầu ngày',
+    trigger: 'DAILY_TIME',
+    timeOfDay: '08:00',
+    target: 'ALL_STAFF',
+    title: 'Nhắc việc đầu ngày',
+    body: 'Kiểm tra lịch ca và công việc hôm nay.',
+  },
+]
+
+function AutomationRuleDialog({
+  editing,
+  busy,
+  onSave,
+  onClose,
+}: {
+  editing?: AutomationRule
+  busy: boolean
+  onSave: (rule: AutomationRule) => void
+  onClose: () => void
+}) {
+  const [name, setName] = useState(editing?.name ?? '')
+  const [trigger, setTrigger] = useState<AutomationRule['trigger']>(editing?.trigger ?? 'DAILY_TIME')
+  const [offsetMinutes, setOffsetMinutes] = useState(String(editing?.offsetMinutes ?? 15))
+  const [timeOfDay, setTimeOfDay] = useState(editing?.timeOfDay ?? '08:00')
+  const [target, setTarget] = useState<AutomationRule['target']>(editing?.target ?? 'ALL_STAFF')
+  const [title, setTitle] = useState(editing?.title ?? '')
+  const [body, setBody] = useState(editing?.body ?? '')
+
+  const applyPreset = (preset: Omit<AutomationRule, 'id' | 'enabled'>) => {
+    setName(preset.name)
+    setTrigger(preset.trigger)
+    setOffsetMinutes(String(preset.offsetMinutes ?? 15))
+    setTimeOfDay(preset.timeOfDay ?? '08:00')
+    setTarget(preset.target)
+    setTitle(preset.title)
+    setBody(preset.body)
+  }
+
+  return (
+    <Dialog title={editing ? 'Sửa thông báo tự động' : 'Thêm thông báo tự động'} onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          onSave({
+            id: editing?.id ?? `rule-${Date.now()}`,
+            name: name.trim(),
+            enabled: editing?.enabled ?? true,
+            trigger,
+            ...(minuteTriggers.has(trigger)
+              ? { offsetMinutes: Math.max(0, Math.min(240, Number(offsetMinutes) || 0)) }
+              : {}),
+            ...(trigger === 'DAILY_TIME' ? { timeOfDay: timeOfDay || '08:00' } : {}),
+            target,
+            title: title.trim(),
+            body: body.trim(),
+          })
+        }}
+      >
+        {!editing && (
+          <div className="stack-xs">
+            <small className="muted">Mẫu nhanh</small>
+            <div className="chip-row">
+              {automationPresets.map((preset) => (
+                <Button key={preset.name} variant="secondary" size="sm" onClick={() => applyPreset(preset)}>
+                  {preset.name}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+        <Field label="Tên thông báo">
+          <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={150} />
+        </Field>
+        <Field label="Điều kiện chạy">
+          <select value={trigger} onChange={(e) => setTrigger(e.target.value as AutomationRule['trigger'])}>
+            {Object.entries(automationTriggerLabels).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {trigger === 'DAILY_TIME' && (
+          <Field label="Giờ gửi hằng ngày">
+            <input type="time" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value)} required />
+          </Field>
+        )}
+        {minuteTriggers.has(trigger) && (
+          <Field label="Số phút so với mốc ca">
+            <input
+              type="number"
+              min={0}
+              max={240}
+              value={offsetMinutes}
+              onChange={(e) => setOffsetMinutes(e.target.value)}
+              required
+            />
+          </Field>
+        )}
+        <Field label="Người nhận">
+          <select value={target} onChange={(e) => setTarget(e.target.value as AutomationRule['target'])}>
+            {Object.entries(automationTargetLabels).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Tiêu đề thông báo">
+          <input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={150} />
+        </Field>
+        <Field label="Nội dung (tùy chọn)">
+          <textarea
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            maxLength={1000}
+            placeholder="Để trống để tự điền tên ca và ngày"
+          />
+        </Field>
+        <FormActions busy={busy} close={onClose} label="Lưu thông báo" />
+      </form>
+    </Dialog>
+  )
+}
+
 export function More(
   props: PageProps & {
     identity?: { apiKey: string; push?: PushConfig }
@@ -1227,6 +1434,7 @@ export function More(
   const [logoUrl, setLogoUrl] = useState(settings?.logoUrl ?? '')
   const [logoBusy, setLogoBusy] = useState(false)
   const [settingsBusy, setSettingsBusy] = useState(false)
+  const [ruleDialog, setRuleDialog] = useState<{ open: boolean; editing?: AutomationRule }>({ open: false })
   const [latitudeInput, setLatitudeInput] = useState(() => String(settings?.latitude ?? ''))
   const [longitudeInput, setLongitudeInput] = useState(() => String(settings?.longitude ?? ''))
   const [allowedIpsInput, setAllowedIpsInput] = useState(() => settings?.allowedIps.join(', ') ?? '')
@@ -1901,30 +2109,148 @@ export function More(
           </form>
         </Panel>
       )}
-      {activeTab === 'Tự động hóa' && settings && (
-        <Panel>
-          <SectionTitle
-            title="Tự động hóa cửa hàng"
-            sub="Tạo lịch và nhắc việc dựa trên lịch làm hiện tại."
-            action={<Button onClick={() => void save('jobs', {})}>Chạy tác vụ ngay</Button>}
-          />
-          <div className="list">
-            {[
-              'Tạo lịch tuần mới',
-              'Thông báo mở đăng ký',
-              `Nhắc vào ca trước ${settings?.shiftReminderMinutes ?? 30} phút`,
-              `Nhắc báo cáo nguyên liệu sau ${settings?.stockReminderMinutes ?? 15} phút`,
-              `Nhắc checklist trước khi kết thúc ca ${settings?.checklistReminderMinutes ?? 30} phút`,
-              'Nhắc chấm công ra',
-              'Tổng hợp giờ công và lương theo dữ liệu',
-            ].map((x) => (
-              <div className="list-row" key={x}>
-                <span>{x}</span>
+      {activeTab === 'Tự động hóa' &&
+        settings &&
+        (() => {
+          const rules = settings.automationRules ?? defaultAutomationRules(settings)
+          const enabledRulesCount = rules.filter((r) => r.enabled).length
+          const saveAutomationPatch = async (patch: Partial<Tables['Settings'][number]>) => {
+            setSettingsBusy(true)
+            try {
+              return await save(
+                'settings',
+                {
+                  ...settings,
+                  ...patch,
+                  version: settings.version,
+                },
+                'PATCH',
+              )
+            } finally {
+              setSettingsBusy(false)
+            }
+          }
+          const saveRules = (nextRules: AutomationRule[]) =>
+            saveAutomationPatch({ automationRules: nextRules })
+          return (
+            <Panel>
+              <SectionTitle
+                title="Tự động hóa cửa hàng"
+                sub="Chỉ các dòng đang bật mới chạy tự động hoặc khi bấm Chạy tác vụ ngay."
+                action={<Button onClick={() => void save('jobs', {})}>Chạy tác vụ ngay</Button>}
+              />
+              <div className="automation-section">
+                <div className="automation-section-head">
+                  <h3>Tác vụ cốt lõi</h3>
+                  <small className="muted">2 việc nền tảng của lịch làm</small>
+                </div>
+                <div className="automation-list">
+                  <div className="automation-row">
+                    <SwitchControl
+                      label={
+                        <span className="automation-rule-label">
+                          <strong>Tạo lịch tuần mới</strong>
+                          <small>Tự sinh ca cuốn chiếu 21 ngày theo mẫu ca đang bật</small>
+                        </span>
+                      }
+                      checked={settings.autoSchedule}
+                      disabled={settingsBusy}
+                      onChange={(autoSchedule) => void saveAutomationPatch({ autoSchedule })}
+                    />
+                  </div>
+                  <div className="automation-row">
+                    <SwitchControl
+                      label={
+                        <span className="automation-rule-label">
+                          <strong>Thông báo mở đăng ký</strong>
+                          <small>Báo nhân viên phù hợp khi ca làm bước vào khung mở đăng ký</small>
+                        </span>
+                      }
+                      checked={settings.registrationNotifyEnabled ?? true}
+                      disabled={settingsBusy}
+                      onChange={(registrationNotifyEnabled) =>
+                        void saveAutomationPatch({ registrationNotifyEnabled })
+                      }
+                    />
+                  </div>
+                </div>
               </div>
-            ))}
-          </div>
-        </Panel>
-      )}
+              <div className="automation-section">
+                <div className="automation-section-head">
+                  <div>
+                    <h3>Thông báo tự động khác</h3>
+                    <small className="muted">
+                      {enabledRulesCount}/{rules.length} đang bật · chỉ các dòng bật mới chạy
+                    </small>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => setRuleDialog({ open: true })}>
+                    <Plus size={16} /> Thêm thông báo
+                  </Button>
+                </div>
+                {rules.length ? (
+                  <div className="automation-list">
+                    {rules.map((rule) => (
+                      <div className="automation-row" key={rule.id}>
+                        <SwitchControl
+                          label={
+                            <span className="automation-rule-label">
+                              <strong>{rule.name}</strong>
+                              <small>
+                                {describeAutomationRule(rule)} · {automationTargetLabels[rule.target]}
+                              </small>
+                            </span>
+                          }
+                          checked={rule.enabled}
+                          disabled={settingsBusy}
+                          onChange={(enabled) =>
+                            void saveRules(rules.map((x) => (x.id === rule.id ? { ...x, enabled } : x)))
+                          }
+                        />
+                        <div className="automation-row-actions">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Sửa ${rule.name}`}
+                            disabled={settingsBusy}
+                            onClick={() => setRuleDialog({ open: true, editing: rule })}
+                          >
+                            <Pencil size={15} />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Xóa ${rule.name}`}
+                            disabled={settingsBusy}
+                            onClick={() => void saveRules(rules.filter((x) => x.id !== rule.id))}
+                          >
+                            <Trash2 size={15} />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <Empty title="Chưa có thông báo tự động">Chỉ các tác vụ cốt lõi đang bật sẽ chạy.</Empty>
+                )}
+              </div>
+              {ruleDialog.open && (
+                <AutomationRuleDialog
+                  editing={ruleDialog.editing}
+                  busy={settingsBusy}
+                  onClose={() => setRuleDialog({ open: false })}
+                  onSave={(nextRule) => {
+                    const nextRules = ruleDialog.editing
+                      ? rules.map((x) => (x.id === ruleDialog.editing?.id ? nextRule : x))
+                      : [...rules, nextRule]
+                    void saveRules(nextRules).then((ok) => {
+                      if (ok) setRuleDialog({ open: false })
+                    })
+                  }}
+                />
+              )}
+            </Panel>
+          )
+        })()}
       {activeTab === 'Gửi thông báo' && settings && (
         <Panel>
           <SectionTitle title="Gửi thông báo toàn cửa hàng" action={<Bell size={20} />} />

@@ -2225,4 +2225,74 @@ describe('T62 — Đăng ký ca, danh sách chờ và điều phối ca', () => 
     expect(db().StockReportDetails[0].quantityStatus).toBe('OUT')
     expect(db().StockReportDetails[0].status).toBe('BAD')
   })
+
+  it('tự động hóa chỉ chạy tác vụ cốt lõi và các quy tắc thông báo đang bật', async () => {
+    const { call, db } = fixture()
+    const base = db()
+    base.Notifications = []
+    base.ScheduledJobs = []
+    base.Settings[0].autoSchedule = false
+    base.Settings[0].registrationNotifyEnabled = false
+    base.Settings[0].automationRules = []
+
+    const emptyRes = runJobs(base, now, true)
+    expect(emptyRes.count).toBe(0)
+    expect(base.Notifications).toHaveLength(0)
+
+    const rules = [
+      {
+        id: 'rule-daily-on',
+        name: 'Nhắc kiểm tra đầu ngày',
+        enabled: true,
+        trigger: 'DAILY_TIME' as const,
+        timeOfDay: '08:00',
+        target: 'MANAGERS' as const,
+        title: 'Kiểm tra mở quán',
+        body: 'Kiểm tra quầy pha chế',
+      },
+      {
+        id: 'rule-daily-off',
+        name: 'Nhắc đã tắt',
+        enabled: false,
+        trigger: 'DAILY_TIME' as const,
+        timeOfDay: '08:00',
+        target: 'ALL_STAFF' as const,
+        title: 'Thông báo không được gửi',
+        body: 'Không được gửi',
+      },
+    ]
+    const patchRes = await call(
+      'settings',
+      {
+        ...base.Settings[0],
+        registrationNotifyEnabled: false,
+        automationRules: rules,
+      },
+      'owner',
+      'PATCH',
+    )
+    expect(patchRes.status).toBe(200)
+
+    const afterRun = runJobs(db(), now, true)
+    expect(afterRun.count).toBe(1)
+    expect(db().Notifications.some((n) => n.title === 'Kiểm tra mở quán')).toBe(true)
+    expect(db().Notifications.some((n) => n.title === 'Thông báo không được gửi')).toBe(false)
+    expect(runJobs(db(), now, true).count).toBe(0)
+
+    // Cập nhật trường khác không làm mất automationRules và registrationNotifyEnabled
+    const keepRes = await call(
+      'settings',
+      {
+        ...db().Settings[0],
+        name: 'Cưng Tea Đổi Tên',
+        registrationNotifyEnabled: undefined,
+        automationRules: undefined,
+      },
+      'owner',
+      'PATCH',
+    )
+    expect(keepRes.status).toBe(200)
+    expect(db().Settings[0].registrationNotifyEnabled).toBe(false)
+    expect(db().Settings[0].automationRules).toHaveLength(2)
+  })
 })

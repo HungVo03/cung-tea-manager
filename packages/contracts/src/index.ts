@@ -77,6 +77,132 @@ export const ingredientInput = z.object({
   order: count.max(99999).optional(),
 })
 export const allowedIpSchema = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()])
+export const automationRuleTriggerSchema = z.enum([
+  'BEFORE_SHIFT_START',
+  'AFTER_SHIFT_START_MISSED_CHECKIN',
+  'AFTER_SHIFT_START_STOCK',
+  'BEFORE_SHIFT_END_CHECKLIST',
+  'CHECKLIST_OVERDUE',
+  'AFTER_SHIFT_END_CHECKOUT',
+  'SHIFT_UNDERSTAFFED',
+  'DAILY_TIME',
+])
+export const automationRuleTargetSchema = z.enum([
+  'SHIFT_STAFF',
+  'MANAGERS',
+  'SHIFT_AND_MANAGERS',
+  'ALL_STAFF',
+])
+export const automationRuleSchema = z.object({
+  id,
+  name,
+  enabled: z.boolean(),
+  trigger: automationRuleTriggerSchema,
+  offsetMinutes: count.max(240).optional(),
+  timeOfDay: clock.optional(),
+  target: automationRuleTargetSchema,
+  title: name,
+  body: note,
+})
+export type AutomationRule = z.infer<typeof automationRuleSchema>
+export function defaultAutomationRules(settings?: {
+  shiftReminderMinutes?: number
+  stockReminderMinutes?: number
+  checklistReminderMinutes?: number
+  checkoutReminder?: boolean
+}): AutomationRule[] {
+  const checkoutEnabled = settings?.checkoutReminder ?? true
+  return [
+    {
+      id: 'rule-clock-in',
+      name: 'Nhắc vào ca',
+      enabled: true,
+      trigger: 'BEFORE_SHIFT_START',
+      offsetMinutes: settings?.shiftReminderMinutes ?? 30,
+      target: 'SHIFT_STAFF',
+      title: 'Sắp đến giờ vào ca',
+      body: '',
+    },
+    {
+      id: 'rule-missed-checkin',
+      name: 'Nhắc quên chấm công vào',
+      enabled: true,
+      trigger: 'AFTER_SHIFT_START_MISSED_CHECKIN',
+      offsetMinutes: 5,
+      target: 'SHIFT_STAFF',
+      title: 'Nhắc chấm công vào',
+      body: '',
+    },
+    {
+      id: 'rule-stock',
+      name: 'Nhắc báo cáo nguyên liệu',
+      enabled: true,
+      trigger: 'AFTER_SHIFT_START_STOCK',
+      offsetMinutes: settings?.stockReminderMinutes ?? 15,
+      target: 'SHIFT_STAFF',
+      title: 'Cần báo cáo nguyên liệu',
+      body: '',
+    },
+    {
+      id: 'rule-checklist',
+      name: 'Nhắc checklist cho nhân viên',
+      enabled: true,
+      trigger: 'BEFORE_SHIFT_END_CHECKLIST',
+      offsetMinutes: settings?.checklistReminderMinutes ?? 30,
+      target: 'SHIFT_STAFF',
+      title: 'Còn công việc cần hoàn thành',
+      body: '',
+    },
+    {
+      id: 'rule-checklist-manager',
+      name: 'Báo quản lý khi chưa xong checklist',
+      enabled: true,
+      trigger: 'BEFORE_SHIFT_END_CHECKLIST',
+      offsetMinutes: settings?.checklistReminderMinutes ?? 30,
+      target: 'MANAGERS',
+      title: 'Checklist chưa hoàn thành',
+      body: '',
+    },
+    {
+      id: 'rule-overdue',
+      name: 'Báo công việc quá hạn',
+      enabled: true,
+      trigger: 'CHECKLIST_OVERDUE',
+      target: 'SHIFT_AND_MANAGERS',
+      title: 'Công việc quá hạn',
+      body: '',
+    },
+    {
+      id: 'rule-checkout',
+      name: 'Nhắc chấm công ra',
+      enabled: checkoutEnabled,
+      trigger: 'AFTER_SHIFT_END_CHECKOUT',
+      offsetMinutes: 0,
+      target: 'SHIFT_STAFF',
+      title: 'Đã đến giờ chấm công ra',
+      body: '',
+    },
+    {
+      id: 'rule-checkout-manager',
+      name: 'Báo quản lý nhân viên chưa chấm công ra',
+      enabled: checkoutEnabled,
+      trigger: 'AFTER_SHIFT_END_CHECKOUT',
+      offsetMinutes: 15,
+      target: 'MANAGERS',
+      title: 'Nhân viên chưa chấm công ra',
+      body: '',
+    },
+    {
+      id: 'rule-understaffed',
+      name: 'Báo ca thiếu nhân viên',
+      enabled: true,
+      trigger: 'SHIFT_UNDERSTAFFED',
+      target: 'MANAGERS',
+      title: 'Ca thiếu nhân viên',
+      body: '',
+    },
+  ]
+}
 export const settingsInput = z.object({
   name,
   address: note,
@@ -100,6 +226,8 @@ export const settingsInput = z.object({
   checkInEarlyMinutes: count.max(240).optional(),
   openTime: clock.optional(),
   closeTime: clock.optional(),
+  registrationNotifyEnabled: z.boolean().optional(),
+  automationRules: z.array(automationRuleSchema).max(30).optional(),
 })
 export const detailInput = z.object({
   ingredientId: id,

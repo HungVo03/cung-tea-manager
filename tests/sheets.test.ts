@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  encodeV4SettingsRow,
   endColumn,
   GoogleClient,
   legacySheets,
@@ -1094,4 +1095,37 @@ it('nhận diện v4Sheets và round-trip Settings dọc, StockReportDetails.qua
   expect(batches).toHaveLength(1)
   // Chỉ update 2 dòng Settings thay đổi (name, version) + append 1 dòng marker commit vào Operations
   expect(batches[0]).toHaveLength(3)
+
+  // Lưu và đọc lại registrationNotifyEnabled + automationRules trong V4 Settings
+  const rules = [
+    {
+      id: 'rule-1',
+      name: 'Nhắc đầu ca',
+      enabled: true,
+      trigger: 'DAILY_TIME' as const,
+      timeOfDay: '08:00',
+      target: 'ALL_STAFF' as const,
+      title: 'Kiểm tra đầu ngày',
+      body: 'Nội dung mẫu',
+    },
+  ]
+  const settingsRows = tableData.get('Settings')
+  if (!settingsRows) throw new Error('Missing V4 Settings')
+  settingsRows.push(
+    encodeV4SettingsRow(
+      ['key', 'value', 'valueType', 'meaning'],
+      'registrationNotifyEnabled',
+      false,
+      'Thông báo mở đăng ký ca',
+    ),
+    encodeV4SettingsRow(
+      ['key', 'value', 'valueType', 'meaning'],
+      'automationRules',
+      rules,
+      'Quy tắc thông báo tự động',
+    ),
+  )
+  const reloaded = await store.load()
+  expect(reloaded.Settings[0].registrationNotifyEnabled).toBe(false)
+  expect(reloaded.Settings[0].automationRules).toEqual(rules)
 })

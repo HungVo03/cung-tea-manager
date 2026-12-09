@@ -1,6 +1,8 @@
 import {
   type Actor,
+  type AutomationRule,
   type Tables,
+  defaultAutomationRules,
   employeeInput,
   checklistDue,
   inputs,
@@ -151,9 +153,12 @@ function copyPreviousWeek(db: Tables, from: string, now: string) {
   return { created }
 }
 
+const vietnamTime = (clock: Date) => new Date(clock.getTime() + 7 * 3600000).toISOString().slice(11, 16)
+
 export function runJobs(db: Tables, clock: Date, manual = false) {
   const now = clock.toISOString(),
     today = vietnamDay(clock),
+    currentHHMM = vietnamTime(clock),
     settings = db.Settings[0],
     shiftReminder = settings?.shiftReminderMinutes ?? 30,
     stockReminder = settings?.stockReminderMinutes ?? 15,
@@ -173,85 +178,185 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
       })
     }
   }
-  for (const s of activeShifts(db).filter(
-    (shift) => (manual || now >= shift.opensAt) && now < shift.closesAt,
-  )) {
-    job('registration', s.id, () => {
-      const tpl = db.ShiftTemplates.find((t) => t.id === s.templateId)
-      for (const e of db.Employees.filter(
-        (x) => x.active && (!tpl?.allowedRoles?.length || tpl.allowedRoles.includes(x.role)),
-      ))
-        notify(db, e.id, 'Đã mở đăng ký ca', `${s.name} · ${s.date}`, 'shifts', now)
+  if (settings?.registrationNotifyEnabled ?? true) {
+    for (const s of activeShifts(db).filter(
+      (shift) => (manual || now >= shift.opensAt) && now < shift.closesAt,
+    )) {
+      job('registration', s.id, () => {
+        const tpl = db.ShiftTemplates.find((t) => t.id === s.templateId)
+        for (const e of db.Employees.filter(
+          (x) => x.active && (!tpl?.allowedRoles?.length || tpl.allowedRoles.includes(x.role)),
+        ))
+          notify(db, e.id, 'Đã mở đăng ký ca', `${s.name} · ${s.date}`, 'shifts', now)
+      })
+    }
+  }
+  const enabledRules = (settings?.automationRules ?? defaultAutomationRules(settings)).filter(
+    (r) => r.enabled,
+  )
+  const managerIds = (right: Right) =>
+    db.Employees.filter((e) => e.active && allowed(db, e, right)).map((e) => e.id)
+  const notifyRule = (
+    rule: AutomationRule,
+    recipientIds: string[],
+    page: 'employees' | 'shifts' | 'work' | 'today' | 'history' | 'more',
+    fallbackBody: string,
+  ) => {
+    const body = rule.body.trim() || fallbackBody
+    for (const id of new Set(recipientIds)) notify(db, id, rule.title, body, page, now)
+  }
+  for (const rule of enabledRules) {
+    if (rule.trigger !== 'DAILY_TIME') continue
+    if (!rule.timeOfDay || (!manual && currentHHMM < rule.timeOfDay)) continue
+    job(`rule:${rule.id}`, today, () => {
+      const recipients =
+        rule.target === 'MANAGERS'
+          ? managerIds('shifts')
+          : db.Employees.filter((e) => e.active).map((e) => e.id)
+      notifyRule(
+        rule,
+        recipients,
+        rule.target === 'MANAGERS' ? 'shifts' : 'today',
+        `${today} · ${rule.timeOfDay}`,
+      )
     })
   }
-  activeShifts(db)
-    .filter((s) => s.date >= addDays(today, -1) && s.date <= addDays(today, 1))
-    .forEach((s) => {
-      const begin = (Date.parse(s.startsAt) - clock.getTime()) / 60000
-      const end = (Date.parse(s.endsAt) - clock.getTime()) / 60000
-      const regs = activeRegistrations(db, s.id)
-      if (s.startsAt > now && regs.length < s.capacity) {
-        job('understaffed', s.id, () => {
-          for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'shifts')))
-            notify(
-              db,
-              manager.id,
-              'Ca thiếu nhân viên',
-              `${s.name} · ${s.date} (${regs.length}/${s.capacity})`,
-              'shifts',
-              now,
-            )
-        })
-      }
-      for (const item of tasksFor(db, s)) {
-        if (
-          !item.dueTime ||
-          checklistDue(s, item.dueTime) > now ||
-          db.ChecklistResults.some((x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE')
-        )
-          continue
-        job('overdue', `${s.id}_${item.id}`, () => {
-          const recipients = new Set([
-            ...regs.map((r) => r.employeeId),
-            ...db.Employees.filter((e) => e.active && allowed(db, e, 'work')).map((e) => e.id),
-          ])
-          for (const id of recipients)
-            notify(db, id, 'Công việc quá hạn', `${s.name} · ${item.name}`, 'work', now)
-        })
-      }
-      const hasUnfinished = tasksFor(db, s).some(
-        (item) =>
-          !db.ChecklistResults.some((x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE'),
-      )
-      if (end >= 0 && end <= checklistReminder && hasUnfinished) {
-        job('checklist-manager', s.id, () => {
-          for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'work')))
-            notify(db, manager.id, 'Checklist chưa hoàn thành', `${s.name} · ${s.date}`, 'work', now)
-        })
-      }
-      for (const r of regs) {
-        const event = db.Attendance.find((a) => a.shiftId === s.id && a.employeeId === r.employeeId)
-        const send = (key: string, title: string) =>
-          job(key, `${s.id}_${r.employeeId}`, () =>
-            notify(db, r.employeeId, title, `${s.name} · ${s.date}`, 'today', now),
-          )
-        if (!event && begin >= 0 && begin <= shiftReminder) send('clock-in', 'Sắp đến giờ vào ca')
-        if (!event && begin <= -5 && end > 0) send('missed-checkin', 'Nhắc chấm công vào')
-        if (begin <= -stockReminder && end > 0 && !db.StockReports.some((x) => x.shiftId === s.id))
-          send('stock', 'Cần báo cáo nguyên liệu')
-        if (end >= 0 && end <= checklistReminder && hasUnfinished)
-          send('checklist', 'Còn công việc cần hoàn thành')
-        if (settings?.checkoutReminder && event && !event.outAt && end <= 0)
-          send('checkout', 'Đã đến giờ chấm công ra')
-        if (settings?.checkoutReminder && event && !event.outAt && end <= -15) {
-          job('checkout-manager', `${s.id}_${r.employeeId}`, () => {
-            const empName = db.Employees.find((e) => e.id === r.employeeId)?.name ?? 'Nhân viên'
-            for (const manager of db.Employees.filter((e) => e.active && allowed(db, e, 'attendance')))
-              notify(db, manager.id, 'Nhân viên chưa chấm công ra', `${s.name} · ${empName}`, 'shifts', now)
-          })
+  if (enabledRules.some((r) => r.trigger !== 'DAILY_TIME')) {
+    activeShifts(db)
+      .filter((s) => s.date >= addDays(today, -1) && s.date <= addDays(today, 1))
+      .forEach((s) => {
+        const begin = (Date.parse(s.startsAt) - clock.getTime()) / 60000
+        const end = (Date.parse(s.endsAt) - clock.getTime()) / 60000
+        const regs = activeRegistrations(db, s.id)
+        const shiftStaffIds = regs.map((r) => r.employeeId)
+        const targetIds = (rule: AutomationRule, managerRight: Right, specificStaffId?: string) => {
+          if (rule.target === 'ALL_STAFF') return db.Employees.filter((e) => e.active).map((e) => e.id)
+          if (rule.target === 'MANAGERS') return managerIds(managerRight)
+          const staffList = specificStaffId ? [specificStaffId] : shiftStaffIds
+          return rule.target === 'SHIFT_AND_MANAGERS'
+            ? [...staffList, ...managerIds(managerRight)]
+            : staffList
         }
-      }
-    })
+        const tasks = tasksFor(db, s)
+        const hasUnfinished = tasks.some(
+          (item) =>
+            !db.ChecklistResults.some(
+              (x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE',
+            ),
+        )
+        const hasStockReport = db.StockReports.some((x) => x.shiftId === s.id)
+        for (const rule of enabledRules) {
+          if (rule.trigger === 'SHIFT_UNDERSTAFFED') {
+            if (s.startsAt > now && regs.length < s.capacity) {
+              job(`rule:${rule.id}`, s.id, () =>
+                notifyRule(
+                  rule,
+                  targetIds(rule, 'shifts'),
+                  'shifts',
+                  `${s.name} · ${s.date} (${regs.length}/${s.capacity})`,
+                ),
+              )
+            }
+          } else if (rule.trigger === 'CHECKLIST_OVERDUE') {
+            for (const item of tasks) {
+              if (
+                !item.dueTime ||
+                checklistDue(s, item.dueTime) > now ||
+                db.ChecklistResults.some(
+                  (x) => x.shiftId === s.id && x.itemId === item.id && x.status === 'DONE',
+                )
+              )
+                continue
+              job(`rule:${rule.id}`, `${s.id}_${item.id}`, () =>
+                notifyRule(rule, targetIds(rule, 'work'), 'work', `${s.name} · ${item.name}`),
+              )
+            }
+          } else if (rule.trigger === 'BEFORE_SHIFT_END_CHECKLIST') {
+            const limit = rule.offsetMinutes ?? checklistReminder
+            if (end >= 0 && end <= limit && hasUnfinished) {
+              if (rule.target === 'MANAGERS') {
+                job(`rule:${rule.id}`, s.id, () =>
+                  notifyRule(rule, managerIds('work'), 'work', `${s.name} · ${s.date}`),
+                )
+              } else {
+                for (const r of regs) {
+                  job(`rule:${rule.id}`, `${s.id}_${r.employeeId}`, () =>
+                    notifyRule(rule, targetIds(rule, 'work', r.employeeId), 'today', `${s.name} · ${s.date}`),
+                  )
+                }
+              }
+            }
+          } else if (rule.trigger === 'AFTER_SHIFT_START_STOCK') {
+            const limit = rule.offsetMinutes ?? stockReminder
+            if (begin <= -limit && end > 0 && !hasStockReport) {
+              if (rule.target === 'MANAGERS') {
+                job(`rule:${rule.id}`, s.id, () =>
+                  notifyRule(rule, managerIds('work'), 'work', `${s.name} · ${s.date}`),
+                )
+              } else {
+                for (const r of regs) {
+                  job(`rule:${rule.id}`, `${s.id}_${r.employeeId}`, () =>
+                    notifyRule(rule, targetIds(rule, 'work', r.employeeId), 'today', `${s.name} · ${s.date}`),
+                  )
+                }
+              }
+            }
+          } else if (rule.trigger === 'BEFORE_SHIFT_START') {
+            const limit = rule.offsetMinutes ?? shiftReminder
+            if (begin >= 0 && begin <= limit) {
+              for (const r of regs) {
+                const event = db.Attendance.find((a) => a.shiftId === s.id && a.employeeId === r.employeeId)
+                if (!event) {
+                  job(`rule:${rule.id}`, `${s.id}_${r.employeeId}`, () =>
+                    notifyRule(
+                      rule,
+                      targetIds(rule, 'attendance', r.employeeId),
+                      'today',
+                      `${s.name} · ${s.date}`,
+                    ),
+                  )
+                }
+              }
+            }
+          } else if (rule.trigger === 'AFTER_SHIFT_START_MISSED_CHECKIN') {
+            const limit = rule.offsetMinutes ?? 5
+            if (begin <= -limit && end > 0) {
+              for (const r of regs) {
+                const event = db.Attendance.find((a) => a.shiftId === s.id && a.employeeId === r.employeeId)
+                if (!event) {
+                  job(`rule:${rule.id}`, `${s.id}_${r.employeeId}`, () =>
+                    notifyRule(
+                      rule,
+                      targetIds(rule, 'attendance', r.employeeId),
+                      'today',
+                      `${s.name} · ${s.date}`,
+                    ),
+                  )
+                }
+              }
+            }
+          } else if (rule.trigger === 'AFTER_SHIFT_END_CHECKOUT') {
+            const limit = rule.offsetMinutes ?? 0
+            if (end <= -limit) {
+              for (const r of regs) {
+                const event = db.Attendance.find((a) => a.shiftId === s.id && a.employeeId === r.employeeId)
+                if (event && !event.outAt) {
+                  const empName = db.Employees.find((e) => e.id === r.employeeId)?.name ?? 'Nhân viên'
+                  job(`rule:${rule.id}`, `${s.id}_${r.employeeId}`, () =>
+                    notifyRule(
+                      rule,
+                      targetIds(rule, 'attendance', r.employeeId),
+                      rule.target === 'MANAGERS' ? 'shifts' : 'today',
+                      rule.target === 'MANAGERS' ? `${s.name} · ${empName}` : `${s.name} · ${s.date}`,
+                    ),
+                  )
+                }
+              }
+            }
+          }
+        }
+      })
+  }
   const opsCutoff = new Date(clock.getTime() - 30 * 86400000).toISOString()
   if (db.Operations.some((x) => !isCommitMarker(x) && x.updatedAt < opsCutoff))
     db.Operations = db.Operations.filter((x) => isCommitMarker(x) || x.updatedAt >= opsCutoff)
@@ -1513,8 +1618,15 @@ export function mutate(db: Tables, input: Mutation): unknown {
       'Cần nhập ít nhất một địa chỉ IP của mạng cửa hàng khi bật giới hạn mạng.',
       400,
     )
-    return update(byId(db.Settings, 'store'), {
+    const existing = byId(db.Settings, 'store')
+    return update(existing, {
       ...parsed,
+      ...(parsed.registrationNotifyEnabled === undefined && existing.registrationNotifyEnabled !== undefined
+        ? { registrationNotifyEnabled: existing.registrationNotifyEnabled }
+        : {}),
+      ...(parsed.automationRules === undefined && existing.automationRules !== undefined
+        ? { automationRules: existing.automationRules }
+        : {}),
       ...(parsed.contactPhone !== undefined ? { contactPhone: parsed.contactPhone.trim() || undefined } : {}),
       allowedIps,
     })
