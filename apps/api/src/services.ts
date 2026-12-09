@@ -37,6 +37,7 @@ import {
 import { seed } from './seed.ts'
 import { buildPayrollForPeriod } from './payroll-integration.ts'
 import { handleInventoryAdjustment, handleInventoryReversal } from './inventory-v25.ts'
+import { handlePayrollAdvance } from './payroll-v25.ts'
 import { allowed, canReceiveNotification, rolePermissions, type Right } from './views.ts'
 
 export class Problem extends Error {
@@ -79,6 +80,7 @@ export const writeRoutes = {
   'attendance-requests': ['POST', 'PATCH'],
   'salary-rates': ['POST'],
   'payroll-periods': ['POST', 'PATCH'],
+  'payroll-advances': ['POST', 'PATCH'],
   checklists: ['POST', 'PATCH', 'DELETE'],
   'checklist-results': ['POST', 'PATCH'],
   ingredients: ['POST', 'PATCH'],
@@ -434,6 +436,28 @@ export function assertWriteAuthorized(
     return
   }
   if (resource === 'salary-rates') return right('payroll.edit')
+  if (resource === 'payroll-advances') {
+    if (method === 'POST') {
+      const req = body as { employeeId?: string } | null
+      if (req?.employeeId && req.employeeId !== me.id) {
+        requireThat(
+          allowed(db, me, 'payroll.edit') || allowed(db, me, 'payroll.confirm'),
+          'Bạn không có quyền tạo tạm ứng cho nhân viên khác.',
+          403,
+        )
+      }
+      return
+    }
+    const action = body && typeof body === 'object' && 'action' in body ? body.action : undefined
+    if (action !== 'CANCEL') {
+      requireThat(
+        allowed(db, me, 'payroll.edit') || allowed(db, me, 'payroll.confirm'),
+        'Bạn không có quyền xét duyệt hoặc chi tạm ứng.',
+        403,
+      )
+    }
+    return
+  }
   if (resource === 'payroll-periods') {
     const status =
       method === 'PATCH' && body && typeof body === 'object' && 'status' in body ? body.status : undefined
@@ -1312,6 +1336,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
       )
     audit(rate.id, 'Thiết lập đơn giá lương')
     return rate
+  }
+  if (resource === 'payroll-advances') {
+    const res = handlePayrollAdvance(db, me, method === 'PATCH' ? 'PATCH' : 'POST', id, body, now)
+    audit(res.id, `Tạm ứng (${res.status})`)
+    return res
   }
   if (resource === 'payroll-periods') {
     const requestedStatus = method === 'PATCH' ? (body as { status?: string }).status : undefined

@@ -464,6 +464,18 @@ export function createApi(options: Options) {
         )
         return reconcileInventoryCache(db)
       }
+      if (resource === 'payroll-advances') {
+        const canViewAll = allowed(db, me, 'payroll')
+        const employeeId = c.req.query('employeeId')
+        if (employeeId && employeeId !== me.id && !canViewAll) {
+          throw new Problem(403, 'FORBIDDEN', 'Bạn không có quyền xem tạm ứng của nhân viên khác.')
+        }
+        return db.PayrollTransactions.filter(
+          (t) =>
+            t.txType === 'ADVANCE' &&
+            (canViewAll ? !employeeId || t.employeeId === employeeId : t.employeeId === me.id),
+        )
+      }
       if (resource === 'dashboard') {
         requireThat(allowed(db, me, 'reports'), 'Bạn không có quyền xem báo cáo.', 403)
         const filter = dashboardFilter.parse(c.req.query())

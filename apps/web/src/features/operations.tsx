@@ -61,6 +61,7 @@ import {
   weekScheduledHours,
 } from './admin-mobile-ui'
 import { UndoReview, useSwipeReview } from './review-swipe'
+import { PayrollAdvancesSection } from './payroll-v25'
 export type Save = (path: string, body: unknown, method?: 'POST' | 'PATCH' | 'DELETE') => Promise<boolean>
 export type PageProps = {
   data: Workspace
@@ -1493,8 +1494,9 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
         </div>
       )}
       {(activeTab === 'Tiền lương' || activeTab === 'Thu nhập') && (
-        <div className="tab-motion">
+        <div className="tab-motion stack">
           <Payroll {...props} />
+          <PayrollAdvancesSection data={data} save={save} />
         </div>
       )}
       {modal === 'generate' && <Generate data={data} save={save} close={close} />}
