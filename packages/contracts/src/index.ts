@@ -812,7 +812,12 @@ export const inputs = {
     evidenceUrl: mediaUrl.optional(),
   }),
   ingredients: ingredientInput,
-  'stock-reports': z.object({ shiftId: id, items: z.array(detailInput).min(1).max(200) }),
+  'stock-reports': z.object({
+    shiftId: id,
+    reportStatus: z.enum(['DRAFT', 'SUBMITTED']).optional(),
+    countedAt: instant.optional(),
+    items: z.array(detailInput).max(200),
+  }),
   'stock-batches': z
     .object({
       shiftId: id.optional(),

@@ -1,7 +1,8 @@
 import { z } from 'zod'
-import type { Actor, Tables } from '../../../packages/contracts/src/index.ts'
-import { metadata, vietnamDay } from './domain.ts'
-import { Problem, requireThat } from './services.ts'
+import { inputs, type Actor, type Tables } from '../../../packages/contracts/src/index.ts'
+import { classify, metadata, stockStatusFromQuantity, vietnamDay } from './domain.ts'
+import { Problem, requireThat, stockReportShift } from './services.ts'
+import { allowed } from './views.ts'
 
 export type MovementEntry = {
   txId: string
@@ -270,4 +271,245 @@ export function reconcileInventoryCache(db: Tables) {
     }
   }
   return { ok: mismatches.length === 0, checked: db.Ingredients.length, mismatches }
+}
+
+export function handleStockReportSubmission(
+  db: Tables,
+  me: Actor,
+  body: unknown,
+  now: string,
+  notifyFn: (
+    db: Tables,
+    employeeId: string,
+    title: string,
+    body: string,
+    page: Tables['Notifications'][number]['page'],
+    now: string,
+  ) => void,
+) {
+  const req = inputs['stock-reports'].parse(body)
+  const shift = stockReportShift(db, me, req.shiftId)
+  const mode = req.reportStatus ?? 'SUBMITTED'
+  const countedAt = req.countedAt ?? now
+
+  const existing = db.StockReports.find((x) => x.shiftId === shift.id)
+  if (existing) {
+    requireThat(existing.reportStatus === 'DRAFT', 'Ca này đã có báo cáo nguyên liệu.', 409)
+  }
+
+  const assigned = existing?.assignedIngredientIds?.length
+    ? db.Ingredients.filter((x) => existing.assignedIngredientIds?.includes(x.id))
+    : db.Ingredients.filter((x) => x.active && x.staffCountEnabled !== false)
+
+  if (mode === 'SUBMITTED') {
+    requireThat(req.items.length > 0, 'Vui lòng nhập số lượng kiểm kê trước khi gửi.', 400)
+    requireThat(
+      req.items.length === assigned.length &&
+        new Set(req.items.map((x) => x.ingredientId)).size === assigned.length &&
+        req.items.every((x) => assigned.some((i) => i.id === x.ingredientId)),
+      'Vui lòng báo cáo đủ các nguyên liệu đang hoạt động.',
+    )
+  }
+
+  let report = existing
+  if (!report) {
+    report = {
+      ...metadata(undefined, now),
+      shiftId: shift.id,
+      employeeId: me.id,
+      date: shift.date,
+      reportStatus: mode,
+      assignedIngredientIds: assigned.map((i) => i.id),
+      countedAt,
+    }
+    db.StockReports.push(report)
+  } else {
+    report.reportStatus = mode
+    report.countedAt = countedAt
+    report.version += 1
+    report.updatedAt = now
+    db.StockReportDetails = db.StockReportDetails.filter((d) => d.reportId !== report?.id)
+  }
+
+  const thresholdDefault = db.Settings[0]?.abnormalDropPercent ?? 30
+  let pendingReviews = 0
+  const details: Tables['StockReportDetails'][number][] = []
+
+  for (const x of req.items) {
+    const item = db.Ingredients.find((i) => i.id === x.ingredientId)
+    requireThat(item, 'Không tìm thấy nguyên liệu.', 404)
+    const qtyStatus = classify(x.quantity, item.minimum, true) as 'ENOUGH' | 'LOW' | 'OUT'
+    const status = stockStatusFromQuantity(x.good, qtyStatus)
+
+    let reconcileStatus: Tables['StockReportDetails'][number]['reconcileStatus']
+    let movementId: string | undefined
+    const refQty = item.onHandQty ?? null
+    const refVersion = item.version
+    const deltaQty = refQty === null ? null : x.quantity - refQty
+
+    if (mode === 'SUBMITTED') {
+      if (refQty === null) {
+        reconcileStatus = 'PENDING_REVIEW'
+        pendingReviews++
+      } else if (x.quantity === refQty) {
+        reconcileStatus = 'CONFIRMED'
+      } else if (x.quantity < refQty) {
+        const dropPct = ((refQty - x.quantity) / Math.max(refQty, 1)) * 100
+        const threshold = item.abnormalDropPercent ?? thresholdDefault
+        if (dropPct <= threshold) {
+          const [mov] = recordInventoryMovements(
+            db,
+            [
+              {
+                txId: crypto.randomUUID(),
+                itemId: item.id,
+                movementType: 'STOCKTAKE_ADJUSTMENT',
+                qtyDelta: x.quantity - refQty,
+                documentId: report.id,
+                actorId: me.id,
+                reason: `Kiểm kê đầu ca ${shift.name} (${shift.date})`,
+              },
+            ],
+            now,
+          )
+          movementId = mov.id
+          reconcileStatus = 'AUTO_APPLIED'
+        } else {
+          reconcileStatus = 'PENDING_REVIEW'
+          pendingReviews++
+        }
+      } else {
+        reconcileStatus = 'PENDING_REVIEW'
+        pendingReviews++
+      }
+    }
+
+    const detail: Tables['StockReportDetails'][number] = {
+      ...metadata(undefined, now),
+      reportId: report.id,
+      ...x,
+      status,
+      quantityStatus: qtyStatus,
+      referenceQty: refQty,
+      referenceVersion: refVersion,
+      deltaQty,
+      ...(reconcileStatus ? { reconcileStatus } : {}),
+      ...(movementId ? { movementId } : {}),
+    }
+    db.StockReportDetails.push(detail)
+    details.push(detail)
+  }
+
+  if (mode === 'SUBMITTED') {
+    report.reportStatus = pendingReviews > 0 ? 'SUBMITTED' : 'RECONCILED'
+    const alerts = details.filter((x) => x.status !== 'ENOUGH').length
+    const summaryParts = [
+      alerts ? `${alerts} mặt hàng cần chú ý` : 'Kho đủ',
+      ...(pendingReviews ? [`${pendingReviews} dòng chờ xác nhận`] : []),
+    ]
+    for (const person of db.Employees.filter((e) => e.active && e.id !== me.id && allowed(db, e, 'work'))) {
+      notifyFn(
+        db,
+        person.id,
+        alerts || pendingReviews ? 'Cảnh báo nguyên liệu' : 'Báo cáo nguyên liệu mới',
+        `${shift.name} · ${summaryParts.join(' · ')}`,
+        'work',
+        now,
+      )
+    }
+  }
+
+  return { report, details, alerts: details.filter((x) => x.status !== 'ENOUGH').length, pendingReviews }
+}
+
+const reviewInput = z.object({
+  action: z.enum(['APPROVE', 'RECOUNT', 'REJECT']),
+  confirmInterimTransactions: z.boolean().optional(),
+  note: z.string().max(1000).optional(),
+})
+
+export function handleStockReportReview(
+  db: Tables,
+  me: Actor,
+  detailId: string | undefined,
+  body: unknown,
+  now: string,
+) {
+  requireThat(
+    allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work.review'),
+    'Bạn không có quyền đối soát kiểm kê.',
+    403,
+  )
+  const detail = db.StockReportDetails.find((d) => d.id === detailId)
+  requireThat(detail, 'Không tìm thấy dòng kiểm kê.', 404)
+  requireThat(
+    !detail.movementId &&
+      detail.reconcileStatus !== 'AUTO_APPLIED' &&
+      detail.reconcileStatus !== 'APPROVED' &&
+      detail.reconcileStatus !== 'CONFIRMED',
+    'Dòng kiểm kê này đã được xử lý, không thể áp dụng lại.',
+    409,
+  )
+  const report = db.StockReports.find((r) => r.id === detail.reportId)
+  requireThat(report, 'Không tìm thấy báo cáo kiểm kê.', 404)
+  const item = db.Ingredients.find((i) => i.id === detail.ingredientId)
+  requireThat(item, 'Không tìm thấy nguyên liệu.', 404)
+
+  const req = reviewInput.parse(body)
+  if (req.action === 'APPROVE') {
+    const countedAt = report.countedAt ?? report.createdAt
+    const hasInterim =
+      db.InventoryMovements.some((m) => m.itemId === item.id && m.createdAt > countedAt) ||
+      (detail.referenceVersion !== undefined && item.version !== detail.referenceVersion)
+    if (hasInterim && !req.confirmInterimTransactions) {
+      throw new Problem(
+        409,
+        'INTERIM_TRANSACTIONS',
+        `Đã có giao dịch phát sinh trên "${item.name}" sau thời điểm đếm. Hãy xác nhận đã tính gộp giao dịch mới hoặc yêu cầu đếm lại.`,
+      )
+    }
+    const currentOnHand = item.onHandQty ?? null
+    const movementType = currentOnHand === null ? 'OPENING_BALANCE' : 'STOCKTAKE_ADJUSTMENT'
+    const qtyDelta = currentOnHand === null ? detail.quantity : detail.quantity - currentOnHand
+    if (qtyDelta !== 0 || currentOnHand === null) {
+      const [mov] = recordInventoryMovements(
+        db,
+        [
+          {
+            txId: crypto.randomUUID(),
+            itemId: item.id,
+            movementType,
+            qtyDelta,
+            documentId: report.id,
+            actorId: me.id,
+            reason: req.note ?? `Duyệt kiểm kê (${report.date})`,
+          },
+        ],
+        now,
+      )
+      detail.movementId = mov.id
+    }
+    detail.reconcileStatus = 'APPROVED'
+  } else {
+    detail.reconcileStatus = req.action === 'RECOUNT' ? 'RECOUNT_REQUIRED' : 'REJECTED'
+    if (req.note) detail.note = req.note
+  }
+
+  detail.reviewedBy = me.id
+  detail.reviewedAt = now
+  detail.version += 1
+  detail.updatedAt = now
+
+  const remainingPending = db.StockReportDetails.some(
+    (d) => d.reportId === report.id && d.reconcileStatus === 'PENDING_REVIEW',
+  )
+  if (!remainingPending) {
+    report.reportStatus = 'RECONCILED'
+    report.reviewedBy = me.id
+    report.reviewedAt = now
+    report.version += 1
+    report.updatedAt = now
+  }
+
+  return { detail, report }
 }

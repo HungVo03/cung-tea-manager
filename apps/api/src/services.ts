@@ -36,7 +36,12 @@ import {
 } from './domain.ts'
 import { seed } from './seed.ts'
 import { buildPayrollForPeriod } from './payroll-integration.ts'
-import { handleInventoryAdjustment, handleInventoryReversal } from './inventory-v25.ts'
+import {
+  handleInventoryAdjustment,
+  handleInventoryReversal,
+  handleStockReportReview,
+  handleStockReportSubmission,
+} from './inventory-v25.ts'
 import { handlePayrollAdvance } from './payroll-v25.ts'
 import { allowed, canReceiveNotification, rolePermissions, type Right } from './views.ts'
 
@@ -87,6 +92,7 @@ export const writeRoutes = {
   'inventory-adjustments': ['POST'],
   'inventory-reversals': ['POST'],
   'stock-reports': ['POST'],
+  'stock-report-reviews': ['POST'],
   'stock-batches': ['POST'],
   notifications: ['POST', 'PATCH'],
   devices: ['POST', 'PATCH'],
@@ -478,6 +484,14 @@ export function assertWriteAuthorized(
     return right('ingredients.edit')
   if (resource === 'stock-reports') {
     stockReportShift(db, me, inputs['stock-reports'].parse(body).shiftId)
+    return
+  }
+  if (resource === 'stock-report-reviews') {
+    requireThat(
+      allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work.review'),
+      'Bạn không có quyền đối soát kiểm kê.',
+      403,
+    )
     return
   }
   if (resource === 'stock-batches') {
@@ -1635,39 +1649,17 @@ export function mutate(db: Tables, input: Mutation): unknown {
     return res
   }
   if (resource === 'stock-reports') {
-    const req = inputs[resource].parse(body),
-      shift = stockReportShift(db, me, req.shiftId)
-    requireThat(!db.StockReports.some((x) => x.shiftId === shift.id), 'Ca này đã có báo cáo nguyên liệu.')
-    const active = db.Ingredients.filter((x) => x.active && x.staffCountEnabled !== false)
-    requireThat(
-      req.items.length === active.length &&
-        new Set(req.items.map((x) => x.ingredientId)).size === active.length &&
-        req.items.every((x) => active.some((i) => i.id === x.ingredientId)),
-      'Vui lòng báo cáo đủ các nguyên liệu đang hoạt động.',
+    const res = handleStockReportSubmission(db, me, body, now, notify)
+    audit(
+      res.report.id,
+      res.report.reportStatus === 'DRAFT' ? 'Lưu nháp báo cáo nguyên liệu' : 'Gửi báo cáo nguyên liệu',
     )
-    const report = insert(db.StockReports, { shiftId: shift.id, employeeId: me.id, date: shift.date })
-    const details = req.items.map((x) =>
-      insert(db.StockReportDetails, {
-        ...x,
-        reportId: report.id,
-        status: classify(x.quantity, byId(active, x.ingredientId).minimum, x.good),
-        quantityStatus: classify(x.quantity, byId(active, x.ingredientId).minimum, true) as
-          | 'ENOUGH'
-          | 'LOW'
-          | 'OUT',
-      }),
-    )
-    const alerts = details.filter((x) => x.status !== 'ENOUGH').length
-    for (const person of db.Employees.filter((e) => e.active && e.id !== me.id && allowed(db, e, 'work')))
-      notify(
-        db,
-        person.id,
-        alerts ? 'Cảnh báo nguyên liệu' : 'Báo cáo nguyên liệu mới',
-        `${shift.name} · ${alerts ? `${alerts} mặt hàng cần kiểm tra` : 'Đã gửi báo cáo'}`,
-        'work',
-        now,
-      )
-    return report
+    return { ...res.report, details: res.details, alerts: res.alerts }
+  }
+  if (resource === 'stock-report-reviews') {
+    const res = handleStockReportReview(db, me, id, body, now)
+    audit(res.detail.id, `Đối soát kiểm kê (${res.detail.reconcileStatus ?? ''})`)
+    return res
   }
   if (resource === 'stock-batches') {
     requireThat(

@@ -613,7 +613,11 @@ export function Work(props: PageProps & { initialTab?: string }) {
       )}
       {tab === 'Nguyên liệu' && (
         <div className="stack tab-motion">
-          <KhoV25Section data={data} onEditItem={canEditIngredients ? (item) => setEdit(item) : undefined} />
+          <KhoV25Section
+            data={data}
+            save={save}
+            onEditItem={canEditIngredients ? (item) => setEdit(item) : undefined}
+          />
           <div className="stock-health-strip">
             <div className="stock-health-counts tabular">
               <span>Kho hiện tại:</span>
