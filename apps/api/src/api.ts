@@ -32,7 +32,12 @@ import { previewPayroll } from './payroll-integration.ts'
 import { reconcileInventoryCache } from './inventory-v25.ts'
 import { reconcileBatches } from './production-v25.ts'
 import { getEmployeePayslip } from './payroll-v25.ts'
-import { aggregateProductionMaterials, buildOpsOverview } from './ops-v25.ts'
+import {
+  aggregateProductionMaterials,
+  buildOpsOverview,
+  buildV25ExcelTabs,
+  buildV25Report,
+} from './ops-v25.ts'
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
@@ -485,6 +490,20 @@ export function createApi(options: Options) {
         )
         return reconcileBatches(db, now.toISOString())
       }
+      if (resource === 'reports-v25') {
+        const kind = id ?? 'inventory'
+        const q = c.req.query()
+        if (kind === 'movements' && repository.readPage && !q.from && !q.to && !q.group) {
+          requireThat(
+            allowed(db, me, 'reports') || allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work'),
+            'Bạn không có quyền xem sổ biến động kho.',
+            403,
+          )
+          const { page, limit } = pagination.parse(q)
+          return repository.readPage('InventoryMovements', { page, limit })
+        }
+        return buildV25Report(db, me, kind, q)
+      }
       if (resource === 'ops-overview') {
         requireThat(
           allowed(db, me, 'reports') || allowed(db, me, 'work'),
@@ -543,6 +562,16 @@ export function createApi(options: Options) {
             headers: {
               'Content-Type': 'application/json',
               'Content-Disposition': 'attachment; filename="cung-tea-backup.json"',
+            },
+          })
+        }
+        if (kind === 'inventory-v25' || kind === 'movements' || kind === 'cogs') {
+          const tabs = buildV25ExcelTabs(db, me, kind, c.req.query())
+          const bytes = xlsx(tabs)
+          return new Response(Uint8Array.from(bytes).buffer, {
+            headers: {
+              'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'Content-Disposition': `attachment; filename="cung-tea-${kind}.xlsx"`,
             },
           })
         }
