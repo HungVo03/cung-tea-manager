@@ -31,6 +31,7 @@ function fixture(outcome: 'reject' | 'timeout-before' | 'timeout-after') {
   ])
   const original = structuredClone(rows)
   let pending: { id: string } | undefined
+  let guard: { namedRangeId: string; name: string; range: unknown } | undefined
   const batches: unknown[][] = []
   const client = new GoogleClient({
     SHEETS_ID: 'fixture-v4',
@@ -40,6 +41,7 @@ function fixture(outcome: 'reject' | 'timeout-before' | 'timeout-after') {
   client.read = async <T>(url: string) => {
     if (!url.includes('batchGet'))
       return {
+        namedRanges: guard ? [structuredClone(guard)] : [],
         sheets: v4Sheets.map((sheet, sheetId) => ({
           properties: { title: sheet.title, sheetId, gridProperties: { columnCount: sheet.headers.length } },
         })),
@@ -58,8 +60,28 @@ function fixture(outcome: 'reject' | 'timeout-before' | 'timeout-after') {
     batches.push(structuredClone(requests))
     if (outcome === 'timeout-before') throw new Error('simulated timeout before commit')
     const next = structuredClone(rows)
-    for (const entry of requests as Record<string, Update>[]) {
-      const op = entry.updateCells ?? entry.appendCells
+    let nextGuard = guard ? structuredClone(guard) : undefined
+    for (const entry of requests as Record<string, unknown>[]) {
+      if (entry.updateNamedRange) {
+        const update = entry.updateNamedRange as { namedRange: { namedRangeId: string } }
+        if (update.namedRange.namedRangeId !== nextGuard?.namedRangeId)
+          return new Response('missing named range', { status: 400 })
+        continue
+      }
+      if (entry.deleteNamedRange) {
+        const del = entry.deleteNamedRange as { namedRangeId: string }
+        if (del.namedRangeId === nextGuard?.namedRangeId) nextGuard = undefined
+        continue
+      }
+      if (entry.addNamedRange) {
+        const add = entry.addNamedRange as {
+          namedRange: { namedRangeId: string; name: string; range: unknown }
+        }
+        if (nextGuard) return new Response('duplicate named range name', { status: 400 })
+        nextGuard = structuredClone(add.namedRange)
+        continue
+      }
+      const op = (entry.updateCells ?? entry.appendCells) as Update
       if (!op) throw new Error('unexpected fixture request')
       const sheetId = op.start?.sheetId ?? op.sheetId
       if (sheetId === undefined || !next[sheetId] || !op.rows) throw new Error('invalid fixture request')
@@ -80,6 +102,7 @@ function fixture(outcome: 'reject' | 'timeout-before' | 'timeout-after') {
       }
     }
     rows = next
+    guard = nextGuard
     throw new Error('simulated timeout after commit')
   }
   const sheets = new SheetsStore(client, {
@@ -98,13 +121,13 @@ function fixture(outcome: 'reject' | 'timeout-before' | 'timeout-after') {
   const app = createApi({ repository, mode: 'demo', clock: () => now })
   const item = db.Ingredients[0]
   const body = { mode: 'add', items: [{ ingredientId: item.id, quantity: 1, note: '' }], batchNote: '' }
-  const call = () =>
+  const call = (key = 'fixture-t17') =>
     app.request('/api/v1/stock-batches', {
       method: 'POST',
       headers: {
         Authorization: 'Bearer demo-manager',
         'Content-Type': 'application/json',
-        'Idempotency-Key': 'fixture-t17',
+        'Idempotency-Key': key,
       },
       body: JSON.stringify(body),
     })
@@ -117,7 +140,8 @@ describe('T67 T05/T17 mocked V4 transaction boundary', () => {
     expect((await f.call()).status).toBe(503)
     expect(f.batches).toHaveLength(1)
     const text = JSON.stringify(f.batches[0])
-    expect(text).toContain('commit_')
+    expect(text).toContain('ctm_tx_')
+    expect(text).toContain('addNamedRange')
     const ids = new Set(
       (f.batches[0] as Record<string, Update>[]).map(
         (request) => request.appendCells?.sheetId ?? request.updateCells?.start?.sheetId,
@@ -127,13 +151,24 @@ describe('T67 T05/T17 mocked V4 transaction boundary', () => {
     expect(f.rows()).toEqual(f.original)
     expect(f.pending()).toBeUndefined()
   })
-  it('does not send again after a timeout before commit when outcome is unknown', async () => {
+  it('retries at most once with identical fenced batch after timeout before commit', async () => {
     const f = fixture('timeout-before')
     expect((await f.call()).status).toBe(503)
     expect(f.pending()).toBeDefined()
     expect(f.rows()).toEqual(f.original)
     expect((await f.call()).status).toBe(503)
-    expect(f.batches).toHaveLength(1)
+    expect(f.batches).toHaveLength(2)
+    expect(f.batches[1]).toEqual(f.batches[0])
+  })
+  it('rotates a previously committed fence atomically with the next transaction', async () => {
+    const f = fixture('timeout-after')
+    expect((await f.call('first')).status).toBe(200)
+    expect((await f.call('second')).status).toBe(200)
+    expect(f.batches).toHaveLength(2)
+    const batch = f.batches[1] as Record<string, unknown>[]
+    expect(batch.some((entry) => entry.updateNamedRange)).toBe(true)
+    expect(batch.some((entry) => entry.deleteNamedRange)).toBe(true)
+    expect(batch.some((entry) => entry.addNamedRange)).toBe(true)
   })
   it('finds marker after timeout after commit and replays the same key once', async () => {
     const f = fixture('timeout-after')
