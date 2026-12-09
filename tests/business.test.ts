@@ -122,6 +122,41 @@ describe('Quy tắc dùng chung', () => {
     const different = { ...body, batchNote: 'khác' }
     expect((await call('stock-batches', different, 'manager', 'POST', 't67-concurrent')).status).toBe(409)
   })
+  it('T67 không nhầm khóa của hai nhân viên có dấu gạch dưới', async () => {
+    let state = seed(now)
+    const manager = state.Employees.find((employee) => employee.id === 'manager')
+    if (!manager) throw new Error('Thiếu quản lý')
+    manager.uid = 'manager'
+    state.Employees.push({ ...manager, id: 'manager_a', uid: 'manager_a' })
+    const repository = coordinated(
+      async () => state,
+      async (db) => {
+        state = db
+      },
+    )
+    const app = createApi({
+      repository,
+      mode: 'production',
+      identity: { apiKey: 'fixture' },
+      verify: async (token) => token,
+      clock: () => now,
+    })
+    const call = (path: string, body: unknown, actor: string, method: string, key: string) =>
+      app.request(`/api/v1/${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${actor}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(body),
+      })
+    const item = state.Ingredients[0]
+    const body = { mode: 'add', items: [{ ingredientId: item.id, quantity: 1, note: '' }], batchNote: '' }
+    expect((await call('stock-batches', body, 'manager', 'POST', 'a_b')).status).toBe(200)
+    expect((await call('stock-batches', body, 'manager_a', 'POST', 'b')).status).toBe(200)
+    expect(state.StockReports.filter((report) => report.shiftId.startsWith('batch:'))).toHaveLength(2)
+  })
   it('có 23 bảng và dữ liệu mẫu hợp lệ', () => {
     const db = databaseSchema.parse(seed(now))
     expect(tableNames).toHaveLength(23)
