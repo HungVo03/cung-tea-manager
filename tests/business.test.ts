@@ -58,6 +58,19 @@ function fixture(mode: 'demo' | 'production' = 'demo') {
   }
 }
 describe('Quy tắc dùng chung', () => {
+  it('T67 từ chối phát lại thao tác kho sau khi quyền bị thu hồi', async () => {
+    const { call, db } = fixture()
+    const item = db().Ingredients[0]
+    const body = { mode: 'add', items: [{ ingredientId: item.id, quantity: 1, note: '' }], batchNote: '' }
+    const permission = db().Permissions.find((p) => p.role === 'MANAGER' && p.key === 'ingredients.edit')
+    const parent = db().Permissions.find((p) => p.role === 'MANAGER' && p.key === 'work')
+    if (!permission || !parent) throw new Error('Thiếu quyền thử nghiệm')
+    permission.enabled = true
+    parent.enabled = true
+    expect((await call('stock-batches', body, 'manager', 'POST', 't67-revoked')).status).toBe(200)
+    for (const p of db().Permissions.filter((p) => p.role === 'MANAGER' && ['ingredients', 'work'].includes(p.key))) p.enabled = false
+    expect((await call('stock-batches', body, 'manager', 'POST', 't67-revoked')).status).toBe(403)
+  })
   it('có 23 bảng và dữ liệu mẫu hợp lệ', () => {
     const db = databaseSchema.parse(seed(now))
     expect(tableNames).toHaveLength(23)
