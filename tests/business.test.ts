@@ -74,6 +74,20 @@ describe('Quy tắc dùng chung', () => {
       p.enabled = false
     expect((await call('stock-batches', body, 'manager', 'POST', 't67-revoked')).status).toBe(403)
   })
+  it('T67 từ chối phát lại lương sau khi thu hồi quyền', async () => {
+    const { call, db } = fixture()
+    const body = { employeeId: 'employee-1', effective: '2030-01-01', hourly: 32000 }
+    const parent = db().Permissions.find((p) => p.role === 'MANAGER' && p.key === 'payroll')
+    const edit = db().Permissions.find((p) => p.role === 'MANAGER' && p.key === 'payroll.edit')
+    if (!parent || !edit) throw new Error('Thiếu quyền thử nghiệm')
+    parent.enabled = true
+    edit.enabled = true
+    expect((await call('salary-rates', body, 'manager', 'POST', 't67-payroll-revoked')).status).toBe(200)
+    const currentParent = db().Permissions.find((p) => p.role === 'MANAGER' && p.key === 'payroll')
+    if (!currentParent) throw new Error('Thiếu quyền thử nghiệm')
+    currentParent.enabled = false
+    expect((await call('salary-rates', body, 'manager', 'POST', 't67-payroll-revoked')).status).toBe(403)
+  })
   it('có 23 bảng và dữ liệu mẫu hợp lệ', () => {
     const db = databaseSchema.parse(seed(now))
     expect(tableNames).toHaveLength(23)
