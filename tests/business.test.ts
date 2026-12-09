@@ -93,7 +93,9 @@ describe('Quy tắc dùng chung', () => {
     const body = { employeeId: 'employee-1', effective: '2030-01-01', hourly: 32000 }
     expect((await call('salary-rates', body, 'manager', 'POST', 't67-payroll-retention')).status).toBe(200)
     runJobs(db(), new Date('2027-03-01T00:00:00Z'), true)
-    expect(db().Operations.some((op) => op.id.endsWith('_t67-payroll-retention'))).toBe(true)
+    expect(
+      db().Operations.some((op) => op.action === 'POST salary-rates' && op.employeeId === 'manager'),
+    ).toBe(true)
     expect((await call('salary-rates', body, 'manager', 'POST', 't67-payroll-retention')).status).toBe(200)
     expect(db().SalaryRates.filter((rate) => rate.effective === body.effective)).toHaveLength(1)
   })
@@ -155,7 +157,18 @@ describe('Quy tắc dùng chung', () => {
     const body = { mode: 'add', items: [{ ingredientId: item.id, quantity: 1, note: '' }], batchNote: '' }
     expect((await call('stock-batches', body, 'manager', 'POST', 'a_b')).status).toBe(200)
     expect((await call('stock-batches', body, 'manager_a', 'POST', 'b')).status).toBe(200)
-    expect(state.StockReports.filter((report) => report.shiftId.startsWith('batch:'))).toHaveLength(2)
+    expect(state.Operations.filter((operation) => operation.action === 'POST stock-batches')).toHaveLength(2)
+  })
+  it('T67 vẫn nhận khóa cũ thuộc đúng nhân viên', async () => {
+    const { call, db } = fixture()
+    const item = db().Ingredients[0]
+    const body = { mode: 'add', items: [{ ingredientId: item.id, quantity: 1, note: '' }], batchNote: '' }
+    expect((await call('stock-batches', body, 'manager', 'POST', 'legacy-key')).status).toBe(200)
+    const operation = db().Operations.find((row) => row.action === 'POST stock-batches')
+    if (!operation) throw new Error('Thiếu thao tác')
+    operation.id = 'manager_legacy-key'
+    expect((await call('stock-batches', body, 'manager', 'POST', 'legacy-key')).status).toBe(200)
+    expect(db().Operations.filter((row) => row.action === 'POST stock-batches')).toHaveLength(1)
   })
   it('có 23 bảng và dữ liệu mẫu hợp lệ', () => {
     const db = databaseSchema.parse(seed(now))

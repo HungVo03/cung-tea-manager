@@ -323,7 +323,15 @@ export function createApi(options: Options) {
       const me: Actor = { id: row.id, name: row.name, email: row.email, role: row.role }
       if (write) {
         const path = `${method} ${resource}${id ? `/${id}` : ''}`
-        const operationId = op ? `${me.id}_${op}` : ''
+        const operationId = op
+          ? `v2:${Array.from(
+              new Uint8Array(
+                await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([me.id, op]))),
+              ),
+            )
+              .map((x) => x.toString(16).padStart(2, '0'))
+              .join('')}`
+          : ''
         const employeeCredentials =
           resource === 'employees' && method === 'POST' ? employeeCredentialsInput.parse(body) : undefined
         const encoded = JSON.stringify(body, (key, value) =>
@@ -334,7 +342,10 @@ export function createApi(options: Options) {
         )
           .map((x) => x.toString(16).padStart(2, '0'))
           .join('')
-        const previous = operationId ? db.Operations.find((x) => x.id === operationId) : undefined
+        const previous = operationId
+          ? (db.Operations.find((x) => x.id === operationId && x.employeeId === me.id) ??
+            db.Operations.find((x) => x.id === `${me.id}_${op}` && x.employeeId === me.id))
+          : undefined
         if (previous) {
           if (resource === 'stock-batches')
             requireThat(
