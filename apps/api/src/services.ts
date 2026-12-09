@@ -44,7 +44,12 @@ import {
   handleStockReportReview,
   handleStockReportSubmission,
 } from './inventory-v25.ts'
-import { handlePayrollAdvance } from './payroll-v25.ts'
+import {
+  confirmPayrollPeriodV25,
+  createPayrollSupplement,
+  handlePayrollAdvance,
+  recordPayrollPayment,
+} from './payroll-v25.ts'
 import { handleInventoryBatch, handleRecipe } from './production-v25.ts'
 import { allowed, canReceiveNotification, rolePermissions, type Right } from './views.ts'
 
@@ -89,6 +94,9 @@ export const writeRoutes = {
   'salary-rates': ['POST'],
   'payroll-periods': ['POST', 'PATCH'],
   'payroll-advances': ['POST', 'PATCH'],
+  'payroll-confirm': ['POST'],
+  'payroll-supplements': ['POST'],
+  'payroll-payments': ['POST'],
   checklists: ['POST', 'PATCH', 'DELETE'],
   'checklist-results': ['POST', 'PATCH'],
   ingredients: ['POST', 'PATCH'],
@@ -470,6 +478,13 @@ export function assertWriteAuthorized(
       )
     }
     return
+  }
+  if (
+    resource === 'payroll-confirm' ||
+    resource === 'payroll-supplements' ||
+    resource === 'payroll-payments'
+  ) {
+    return right('payroll.confirm')
   }
   if (resource === 'payroll-periods') {
     const status =
@@ -1365,6 +1380,21 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'payroll-advances') {
     const res = handlePayrollAdvance(db, me, method === 'PATCH' ? 'PATCH' : 'POST', id, body, now)
     audit(res.id, `Tạm ứng (${res.status})`)
+    return res
+  }
+  if (resource === 'payroll-confirm') {
+    const res = confirmPayrollPeriodV25(db, me, id, now)
+    audit(res.period.id, 'Chốt bảng lương V2.5')
+    return res
+  }
+  if (resource === 'payroll-supplements') {
+    const res = createPayrollSupplement(db, me, body, now)
+    audit(res.transaction.id, 'Bổ sung sau chốt lương')
+    return res
+  }
+  if (resource === 'payroll-payments') {
+    const res = recordPayrollPayment(db, me, body, now)
+    audit(res.transaction.id, 'Thanh toán lương')
     return res
   }
   if (resource === 'payroll-periods') {

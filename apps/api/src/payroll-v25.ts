@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import type { Actor, Tables } from '../../../packages/contracts/src/index.ts'
-import { metadata } from './domain.ts'
-import { requireThat } from './services.ts'
+import { addDays, metadata, vietnamDay } from './domain.ts'
+import { buildPayrollForPeriod, summarizePayrollByEmployee } from './payroll-integration.ts'
+import { Problem, requireThat } from './services.ts'
 import { allowed } from './views.ts'
 
 export const advanceCreateInput = z.object({
@@ -159,4 +160,198 @@ export function deductAdvancesForPeriod(
   )
 
   return { totalDeducted, remainingUnsettled, deductedIds }
+}
+
+export function employeeObligationInPeriod(db: Tables, periodId: string, employeeId: string) {
+  const snapshotTotal = db.PayrollDetails.filter(
+    (d) => d.periodId === periodId && d.employeeId === employeeId,
+  ).reduce((sum, d) => sum + d.total, 0)
+  const supplementsSum = db.PayrollTransactions.filter(
+    (t) => t.periodId === periodId && t.employeeId === employeeId && t.txType === 'SUPPLEMENT_ADJUSTMENT',
+  ).reduce((sum, t) => sum + t.amount, 0)
+  const paidSum = db.PayrollTransactions.filter(
+    (t) => t.periodId === periodId && t.employeeId === employeeId && t.txType === 'PAYMENT',
+  ).reduce((sum, t) => sum + t.amount, 0)
+  const obligation = snapshotTotal + supplementsSum
+  return { snapshotTotal, supplementsSum, paidSum, obligation, remaining: obligation - paidSum }
+}
+
+export function confirmPayrollPeriodV25(db: Tables, me: Actor, periodId: string | undefined, now: string) {
+  requireThat(allowed(db, me, 'payroll.confirm'), 'Bạn không có quyền chốt kỳ lương.', 403)
+  const period = db.PayrollPeriods.find((p) => p.id === periodId)
+  requireThat(period, 'Không tìm thấy kỳ lương.', 404)
+  requireThat(
+    period.status !== 'CONFIRMED' && period.status !== 'PAID',
+    'Kỳ lương đã được chốt trước đó.',
+    409,
+  )
+
+  const pendingAdvances = db.PayrollTransactions.filter(
+    (t) =>
+      t.txType === 'ADVANCE' &&
+      (t.targetPeriodId === period.id || t.periodId === period.id) &&
+      (t.status === 'PENDING' || t.status === 'APPROVED'),
+  )
+  requireThat(pendingAdvances.length === 0, 'Còn yêu cầu tạm ứng chưa hoàn tất chi/hủy trong kỳ.', 409)
+
+  let rows: ReturnType<typeof buildPayrollForPeriod>
+  try {
+    rows = buildPayrollForPeriod(db.Attendance, db.SalaryRates, period, db.Shifts)
+  } catch (error) {
+    const code = error instanceof Error ? error.message : 'PAYROLL_ERROR'
+    throw new Problem(
+      409,
+      code,
+      code === 'MISSING_RATE'
+        ? 'Thiếu đơn giá lương cho nhân viên trong kỳ.'
+        : 'Còn chấm công chưa duyệt, đang mở hoặc chồng lấn trong kỳ.',
+    )
+  }
+
+  const summaries = summarizePayrollByEmployee(rows)
+  db.PayrollDetails = db.PayrollDetails.filter((d) => d.periodId !== period.id)
+
+  const lockedRows: Tables['PayrollDetails'][number][] = []
+  for (const summary of summaries) {
+    const empRows = rows.filter((r) => r.employeeId === summary.employeeId)
+    const bonusSum = db.PayrollTransactions.filter(
+      (t) => t.periodId === period.id && t.employeeId === summary.employeeId && t.txType === 'BONUS',
+    ).reduce((s, t) => s + t.amount, 0)
+    const allowanceSum = db.PayrollTransactions.filter(
+      (t) => t.periodId === period.id && t.employeeId === summary.employeeId && t.txType === 'ALLOWANCE',
+    ).reduce((s, t) => s + t.amount, 0)
+    const deductionSum = db.PayrollTransactions.filter(
+      (t) => t.periodId === period.id && t.employeeId === summary.employeeId && t.txType === 'DEDUCTION',
+    ).reduce((s, t) => s + t.amount, 0)
+
+    const gross = summary.basePay + allowanceSum + bonusSum - deductionSum
+    const { totalDeducted } = deductAdvancesForPeriod(db, summary.employeeId, period.id, gross, now)
+
+    for (const [idx, r] of empRows.entries()) {
+      const att = db.Attendance.find((a) => a.id === r.attendanceId)
+      const rowDate = att ? vietnamDay(att.inAt) : period.from
+      const isFirst = idx === 0
+      const allowance = isFirst ? allowanceSum : 0
+      const bonus = isFirst ? bonusSum : 0
+      const adjustment = isFirst ? -(deductionSum + totalDeducted) : 0
+      const rowBase = isFirst ? summary.basePay : 0
+      const total = isFirst ? Math.max(0, gross - totalDeducted) : 0
+      const detail: Tables['PayrollDetails'][number] = {
+        ...metadata(undefined, now),
+        periodId: period.id,
+        employeeId: summary.employeeId,
+        attendanceId: r.attendanceId,
+        date: rowDate,
+        minutes: r.minutes,
+        hourly: r.segments[0]?.hourly ?? 0,
+        basePay: rowBase,
+        allowance,
+        bonus,
+        adjustment,
+        total,
+        rateSegments: r.segments,
+      }
+      db.PayrollDetails.push(detail)
+      lockedRows.push(detail)
+    }
+  }
+
+  period.status = 'CONFIRMED'
+  period.paymentStatus = 'UNPAID'
+  period.confirmedAt = now
+  period.confirmedBy = me.id
+  period.version += 1
+  period.updatedAt = now
+  void addDays
+  return { period, details: lockedRows }
+}
+
+const supplementInput = z.object({
+  periodId: z.string().min(1),
+  employeeId: z.string().min(1),
+  amount: z
+    .number()
+    .int()
+    .refine((n) => n !== 0, 'Số tiền bổ sung phải khác 0.'),
+  reason: z.string().trim().min(1).max(1000),
+})
+
+export function createPayrollSupplement(db: Tables, me: Actor, body: unknown, now: string) {
+  requireThat(allowed(db, me, 'payroll.confirm'), 'Bạn không có quyền điều chỉnh sau chốt lương.', 403)
+  const req = supplementInput.parse(body)
+  const period = db.PayrollPeriods.find((p) => p.id === req.periodId)
+  requireThat(period, 'Không tìm thấy kỳ lương.', 404)
+  requireThat(
+    period.status === 'CONFIRMED' || period.status === 'PAID',
+    'Chỉ tạo điều chỉnh bổ sung sau khi đã chốt kỳ lương.',
+    409,
+  )
+  const before = employeeObligationInPeriod(db, period.id, req.employeeId)
+  const newObligation = before.obligation + req.amount
+  const overpaymentException = before.paidSum > newObligation
+  const tx: Tables['PayrollTransactions'][number] = {
+    ...metadata(undefined, now),
+    periodId: period.id,
+    employeeId: req.employeeId,
+    txType: 'SUPPLEMENT_ADJUSTMENT',
+    status: 'CONFIRMED',
+    amount: req.amount,
+    reason: req.reason,
+    actorId: me.id,
+    reviewedBy: me.id,
+    reviewedAt: now,
+    ...(overpaymentException ? { overpaymentException: true } : {}),
+  }
+  db.PayrollTransactions.push(tx)
+  return { transaction: tx, overpaymentException, remaining: newObligation - before.paidSum }
+}
+
+const paymentInput = z.object({
+  periodId: z.string().min(1),
+  employeeId: z.string().min(1),
+  amount: z.number().int().positive(),
+  reference: z.string().max(150).optional(),
+  reason: z.string().max(1000).default('Thanh toán lương'),
+})
+
+export function recordPayrollPayment(db: Tables, me: Actor, body: unknown, now: string) {
+  requireThat(allowed(db, me, 'payroll.confirm'), 'Bạn không có quyền ghi nhận thanh toán lương.', 403)
+  const req = paymentInput.parse(body)
+  const period = db.PayrollPeriods.find((p) => p.id === req.periodId)
+  requireThat(period, 'Không tìm thấy kỳ lương.', 404)
+  requireThat(
+    period.status === 'CONFIRMED' || period.status === 'PAID',
+    'Chỉ thanh toán sau khi kỳ lương đã được chốt.',
+    409,
+  )
+  const statusBefore = employeeObligationInPeriod(db, period.id, req.employeeId)
+  requireThat(
+    statusBefore.paidSum + req.amount <= statusBefore.obligation,
+    'Số tiền thanh toán vượt quá nghĩa vụ còn phải trả.',
+    409,
+  )
+  const tx: Tables['PayrollTransactions'][number] = {
+    ...metadata(undefined, now),
+    periodId: period.id,
+    employeeId: req.employeeId,
+    txType: 'PAYMENT',
+    status: 'CONFIRMED',
+    amount: req.amount,
+    ...(req.reference ? { reference: req.reference } : {}),
+    reason: req.reason,
+    actorId: me.id,
+    disbursedAt: now,
+  }
+  db.PayrollTransactions.push(tx)
+
+  const employeeIds = [
+    ...new Set(db.PayrollDetails.filter((d) => d.periodId === period.id).map((d) => d.employeeId)),
+  ]
+  const allSettled = employeeIds.every(
+    (empId) => employeeObligationInPeriod(db, period.id, empId).remaining <= 0,
+  )
+  period.paymentStatus = allSettled ? 'PAID' : 'PARTIAL'
+  period.version += 1
+  period.updatedAt = now
+  return { transaction: tx, period, remaining: statusBefore.remaining - req.amount }
 }
