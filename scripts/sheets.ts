@@ -4,6 +4,7 @@ import {
   sheetLayout,
   sheetMetadata,
   v4Sheets,
+  v25Sheets,
   type SheetMetadata,
 } from '../apps/api/src/infrastructure/google.ts'
 
@@ -12,13 +13,16 @@ if (!GOOGLE_CLIENT_EMAIL || !GOOGLE_PRIVATE_KEY || !SHEETS_ID)
   throw new Error('Cần cấu hình SHEETS_ID, GOOGLE_CLIENT_EMAIL và GOOGLE_PRIVATE_KEY.')
 const client = new GoogleClient({ GOOGLE_CLIENT_EMAIL, GOOGLE_PRIVATE_KEY, SHEETS_ID })
 const apply = process.argv.includes('--apply')
-const useV4 = process.argv.includes('--v4')
+const useV25 = process.argv.includes('--v25')
+const useV4 = process.argv.includes('--v4') || useV25
 const meta = await client.read<SheetMetadata>(client.url(sheetMetadata))
 const sheets = meta.sheets ?? []
 const detected = sheetLayout(meta)
 const layout =
   useV4 && (sheets.length === 0 || (sheets.length === 1 && sheets[0].properties.title === 'Sheet1'))
-    ? v4Sheets
+    ? useV25
+      ? v25Sheets
+      : v4Sheets
     : detected
 const changes: unknown[] = []
 let added = 0

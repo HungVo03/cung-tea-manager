@@ -41,7 +41,7 @@ function setup() {
 }
 
 describe('T71 Shift Start Stocktake & Reconciliation (INV-02/03)', () => {
-  it('supports draft -> submit, equal=0 movement, normal drop=1 movement, abnormal/unknown=PENDING_REVIEW', async () => {
+  it('chỉ cập nhật tồn sau khi duyệt toàn bộ, lưu riêng số đếm và số xác nhận', async () => {
     const { app, getDb, shiftId } = setup()
     const items = getDb().Ingredients.slice(0, 3)
 
@@ -90,37 +90,40 @@ describe('T71 Shift Start Stocktake & Reconciliation (INV-02/03)', () => {
       }),
     })
     expect(submit.status).toBe(200)
-    const body = (await submit.json()) as {
-      data: { details: { id: string; ingredientId: string; reconcileStatus: string }[] }
-    }
-    const d0 = body.data.details.find((d) => d.ingredientId === items[0].id)
-    const d1 = body.data.details.find((d) => d.ingredientId === items[1].id)
-    const d2 = body.data.details.find((d) => d.ingredientId === items[2].id)
-    expect(d0?.reconcileStatus).toBe('CONFIRMED')
-    expect(d1?.reconcileStatus).toBe('AUTO_APPLIED')
-    expect(d2?.reconcileStatus).toBe('PENDING_REVIEW')
+    const report = getDb().StockReports.find((entry) => entry.shiftId === shiftId)
+    if (!report) throw new Error('Thiếu báo cáo kiểm kê đã gửi.')
+    const details = getDb().StockReportDetails.filter((line) => line.reportId === report.id)
+    expect(details.map((line) => line.reconcileStatus)).toEqual(Array(3).fill('PENDING_REVIEW'))
+    expect(getDb().InventoryMovements).toHaveLength(0)
+    expect(getDb().Ingredients[1].onHandQty).toBe(100)
 
-    // Only item[1] generated 1 STOCKTAKE_ADJUSTMENT movement; item[2] remains null until owner approves
-    expect(getDb().InventoryMovements).toHaveLength(1)
-    expect(getDb().Ingredients[1].onHandQty).toBe(90)
-    expect(getDb().Ingredients[2].onHandQty).toBeNull()
+    const headers = { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' }
+    const lines = details.map((line, index) => ({
+      id: line.id,
+      quantity: index === 1 ? 95 : line.quantity,
+      itemVersion: items[index].version,
+    }))
+    const request = (reviewId: string, payload: unknown) =>
+      app.request(`/api/v1/stock-report-reviews/${reviewId}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      })
+    expect((await request(details[1].id, { action: 'APPROVE' })).status).toBe(409)
+    expect(
+      (await request(report.id, { action: 'APPROVE', version: report.version, lines: lines.slice(0, 2) }))
+        .status,
+    ).toBe(400)
+    expect(getDb().InventoryMovements).toHaveLength(0)
 
-    // Owner approves item[2] -> creates OPENING_BALANCE with 0 (distinct from null)
-    const approve = await app.request(`/api/v1/stock-report-reviews/${d2?.id}`, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'APPROVE' }),
-    })
-    expect(approve.status).toBe(200)
+    const approval = { action: 'APPROVE', version: report.version, lines, note: 'Sửa số đếm sau đối soát' }
+    expect((await request(report.id, approval)).status).toBe(200)
+    expect(getDb().Ingredients[1].onHandQty).toBe(95)
     expect(getDb().Ingredients[2].onHandQty).toBe(0)
-
-    // Cannot double-apply already approved line
-    const doubleApprove = await app.request(`/api/v1/stock-report-reviews/${d2?.id}`, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'APPROVE' }),
-    })
-    expect(doubleApprove.status).toBe(409)
+    expect(getDb().InventoryMovements).toHaveLength(2)
+    const edited = getDb().StockReportDetails.find((line) => line.id === details[1].id)
+    expect(edited).toMatchObject({ quantity: 90, confirmedQuantity: 95, reconcileStatus: 'APPROVED' })
+    expect((await request(report.id, approval)).status).toBe(409)
   })
 
   it('blocks blind late approval when interim stock movement occurred after countedAt', async () => {
@@ -142,8 +145,9 @@ describe('T71 Shift Start Stocktake & Reconciliation (INV-02/03)', () => {
         ],
       }),
     })
-    const d0 = ((await submit.json()) as { data: { details: { id: string; ingredientId: string }[] } }).data
-      .details[0]
+    expect(submit.status).toBe(200)
+    const report = getDb().StockReports.find((entry) => entry.shiftId === shiftId)
+    if (!report) throw new Error('Thiếu báo cáo kiểm kê đã gửi.')
 
     // Interim adjustment occurs at 03:00 (after countedAt 02:30)
     const adj = await app.request('/api/v1/inventory-adjustments', {
@@ -155,19 +159,29 @@ describe('T71 Shift Start Stocktake & Reconciliation (INV-02/03)', () => {
     expect(getDb().Ingredients[0].onHandQty).toBe(150)
 
     // Blind approve is rejected 409
-    const blindApprove = await app.request(`/api/v1/stock-report-reviews/${d0.id}`, {
+    const blindApprove = await app.request(`/api/v1/stock-report-reviews/${report.id}`, {
       method: 'POST',
       headers: { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'APPROVE' }),
+      body: JSON.stringify({
+        action: 'APPROVE',
+        version: report.version,
+        lines: getDb()
+          .StockReportDetails.filter((line) => line.reportId === report.id)
+          .map((line) => ({
+            id: line.id,
+            quantity: line.quantity,
+            itemVersion: getDb().Ingredients.find((item) => item.id === line.ingredientId)?.version,
+          })),
+      }),
     })
     expect(blindApprove.status).toBe(409)
     expect(getDb().Ingredients[0].onHandQty).toBe(150)
 
     // Owner requests RECOUNT -> stock stays 150
-    const recount = await app.request(`/api/v1/stock-report-reviews/${d0.id}`, {
+    const recount = await app.request(`/api/v1/stock-report-reviews/${report.id}`, {
       method: 'POST',
       headers: { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'RECOUNT', note: 'Đếm lại sau nhập bổ sung' }),
+      body: JSON.stringify({ action: 'RECOUNT', version: report.version, note: 'Đếm lại sau nhập bổ sung' }),
     })
     expect(recount.status).toBe(200)
     expect(getDb().Ingredients[0].onHandQty).toBe(150)

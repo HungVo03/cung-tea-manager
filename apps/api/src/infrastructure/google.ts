@@ -80,8 +80,11 @@ const v20StockExtra = new Set([
   'referenceVersion',
   'deltaQty',
   'reconcileStatus',
+  'reviewMode',
+  'confirmedQuantity',
   'movementId',
 ])
+const v25ChecklistExtra = new Set(['applyFrom', 'applyTo', 'assignedEmployeeId', 'instructions'])
 const v20PayrollPeriodExtra = new Set(['paymentStatus', 'confirmedAt', 'confirmedBy'])
 export const legacySheets: Sheet[] = v20TableNames.map((table) => ({
   title: table,
@@ -95,7 +98,9 @@ export const legacySheets: Sheet[] = v20TableNames.map((table) => ({
           ? headersFor(table).filter((h) => !v20StockExtra.has(h))
           : table === 'PayrollPeriods'
             ? headersFor(table).filter((h) => !v20PayrollPeriodExtra.has(h))
-            : headersFor(table),
+            : table === 'ChecklistTemplates' || table === 'ChecklistItems'
+              ? headersFor(table).filter((h) => !v25ChecklistExtra.has(h))
+              : headersFor(table),
   format: 'legacy',
 }))
 export const readableSheets: Sheet[] = [
@@ -124,6 +129,7 @@ export const readableSheets: Sheet[] = [
                     (field) =>
                       !(title === 'ShiftSchedule' && (field === 'note' || field === 'deletedAt')) &&
                       !(title === 'InventoryReports' && v20StockExtra.has(field)) &&
+                      !(title === 'Checklists' && v25ChecklistExtra.has(field)) &&
                       ![
                         'outstandingReason',
                         'approval',
@@ -177,7 +183,11 @@ export const v4SettingsSpec: {
   { key: 'closeTime', valueType: 'string', meaning: 'Giờ đóng cửa' },
   { key: 'registrationNotifyEnabled', valueType: 'boolean', meaning: 'Thông báo mở đăng ký ca' },
   { key: 'automationRules', valueType: 'json-string', meaning: 'Quy tắc thông báo tự động' },
-  { key: 'staffWasteEnabled', valueType: 'boolean', meaning: 'Cho phép nhân viên trừ thành phẩm lỗi' },
+  {
+    key: 'staffWasteEnabled',
+    valueType: 'boolean',
+    meaning: 'Cho phép nhân viên gửi báo cáo hao hụt thành phẩm',
+  },
   { key: 'abnormalDropPercent', valueType: 'number', meaning: 'Ngưỡng giảm tồn bất thường (%)' },
   { key: 'aiAssistantEnabled', valueType: 'boolean', meaning: 'Bật trợ lý AI điều hành' },
   { key: 'aiMonthlyBudgetVnd', valueType: 'number', meaning: 'Ngân sách AI tháng (VND)' },
@@ -523,7 +533,24 @@ export const v25ExtraSheets: Sheet[] = [
     headers: headersFor('PayrollTransactions'),
   },
 ]
-export const v25Sheets: Sheet[] = [...v4Sheets, ...v25ExtraSheets]
+const v25SharedTables = new Set<Table>([
+  'Ingredients',
+  'StockReports',
+  'StockReportDetails',
+  'PayrollPeriods',
+  'PayrollDetails',
+  'ChecklistTemplates',
+  'ChecklistItems',
+])
+const v25SharedSheets = v4Sheets.map((sheet) => {
+  const table = sheet.tables[0]
+  if (!v25SharedTables.has(table)) return sheet
+  const additions = headersFor(table).filter(
+    (column) => !sheet.headers.includes(column) && !(table === 'StockReportDetails' && column === 'status'),
+  )
+  return { ...sheet, headers: [...sheet.headers, ...additions] }
+})
+export const v25Sheets: Sheet[] = [...v25SharedSheets, ...v25ExtraSheets]
 
 // Only additive changes from the previous released schema may be upgraded in place.
 export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | null {
@@ -652,7 +679,7 @@ export function sheetLayout(meta: SheetMetadata) {
     settingsSheet?.gridProperties?.columnCount === 4
   ) {
     const extra = v25ExtraSheets.filter((sheet) => rawTitles.has(sheet.title))
-    return extra.length ? [...v4Sheets, ...extra] : v4Sheets
+    return extra.length ? [...v25SharedSheets, ...extra] : v4Sheets
   }
   return legacy || v20TableNames.some((title) => titles.has(title)) ? legacySheets : readableSheets
 }
@@ -793,6 +820,7 @@ const v4Numbers = new Set([
   'abnormalDropPercent',
   'referenceQty',
   'referenceVersion',
+  'confirmedQuantity',
   'deltaQty',
   'qtyBefore',
   'qtyDelta',
@@ -1521,6 +1549,29 @@ export class SheetsStore {
         if (!activeTables.has(table) && db[table].length > 0) {
           throw unavailable('Cần nâng cấp bảng Google Sheets V2.5 trước khi ghi dữ liệu mới.')
         }
+      }
+    }
+    for (const [table, column, required] of [
+      ['StockReports', 'reviewMode', db.StockReports.some((row) => row.reviewMode === 'REPORT')],
+      [
+        'StockReportDetails',
+        'confirmedQuantity',
+        db.StockReportDetails.some((row) => row.confirmedQuantity !== undefined),
+      ],
+      ['ChecklistTemplates', 'applyFrom', db.ChecklistTemplates.some((row) => row.applyFrom !== undefined)],
+      ['ChecklistTemplates', 'applyTo', db.ChecklistTemplates.some((row) => row.applyTo !== undefined)],
+      [
+        'ChecklistTemplates',
+        'assignedEmployeeId',
+        db.ChecklistTemplates.some((row) => row.assignedEmployeeId !== undefined),
+      ],
+      ['ChecklistItems', 'instructions', db.ChecklistItems.some((row) => row.instructions !== undefined)],
+    ] as const) {
+      if (
+        required &&
+        !snapshot.sheets.some((sheet) => sheet.tables.includes(table) && sheet.actualHeaders.includes(column))
+      ) {
+        throw unavailable('Cần nâng cấp cột Google Sheets V2.5 trước khi ghi thay đổi.')
       }
     }
     const previousMarker = before.Operations.find(isCommitMarker)?.request

@@ -101,7 +101,7 @@ export function DashboardPage({
       label: alerts.length ? `${alerts.length} nguyên liệu cần kiểm tra` : 'Báo cáo nguyên liệu còn thiếu',
       description: `${alerts.length} cảnh báo · ${summary.missingStockReports} ca chưa báo cáo`,
       action: 'Kiểm tra',
-      click: () => go('work/stock'),
+      click: () => go('stock'),
     },
     {
       icon: Clock3,
@@ -461,7 +461,7 @@ export function DashboardPage({
             )}
           </div>
           {canWork && (
-            <button type="button" className="text-button" onClick={() => go('work/stock')}>
+            <button type="button" className="text-button" onClick={() => go('stock')}>
               Xem báo cáo nguyên liệu <ArrowRight size={15} />
             </button>
           )}

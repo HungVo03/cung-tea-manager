@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { empty } from '../apps/api/src/domain'
-import { GoogleClient, SheetsStore, v4Sheets } from '../apps/api/src/infrastructure/google'
+import {
+  decodeV4SheetRow,
+  encodeV4SheetRow,
+  GoogleClient,
+  SheetsStore,
+  v4Sheets,
+  v25Sheets,
+} from '../apps/api/src/infrastructure/google'
 import { seed } from '../apps/api/src/seed'
 import {
   auditV25Migration,
@@ -201,4 +208,41 @@ describe('V4 DB migration & audit', () => {
     dupId.Ingredients.push(structuredClone(dupId.Ingredients[0]))
     expect(() => prepareV25Migration(dupId)).toThrow()
   })
+})
+
+it('bảng thử V2.5 giữ phạm vi checklist và số duyệt kiểm kê qua round-trip', () => {
+  const db = seed(new Date('2026-12-11T03:00:00Z'))
+  const report = {
+    ...db.StockReports[0],
+    reviewMode: 'REPORT' as const,
+    reportStatus: 'RECONCILED' as const,
+    assignedIngredientIds: [db.Ingredients[0].id],
+  }
+  const detail = { ...db.StockReportDetails[0], confirmedQuantity: 0, reconcileStatus: 'APPROVED' as const }
+  const template = {
+    ...db.ChecklistTemplates[0],
+    applyFrom: report.date,
+    applyTo: report.date,
+    assignedEmployeeId: report.employeeId,
+  }
+  const item = { ...db.ChecklistItems[0], instructions: 'Lau khô trước khi cất.' }
+  const rows = {
+    StockReports: report,
+    StockReportDetails: detail,
+    ChecklistTemplates: template,
+    ChecklistItems: item,
+  }
+  for (const table of [
+    'StockReports',
+    'StockReportDetails',
+    'ChecklistTemplates',
+    'ChecklistItems',
+  ] as const) {
+    const sheet = v25Sheets.find((entry) => entry.title === table)
+    if (!sheet) throw new Error('Thiếu header V2.5.')
+    const encoded = encodeV4SheetRow(table, rows[table], sheet.headers)
+    expect(decodeV4SheetRow(table, encoded, sheet.headers)).toMatchObject(rows[table])
+  }
+  const requests = buildV4SpreadsheetRequests(db, { v25: true, includeDocs: false })
+  expect(requests.some((request) => JSON.stringify(request).includes('confirmedQuantity'))).toBeTruthy()
 })

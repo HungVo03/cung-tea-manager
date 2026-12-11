@@ -27,6 +27,31 @@ export function checklistDue(shift: { date: string; startsAt: string }, dueTime:
   if (due < Date.parse(shift.startsAt)) due += 86400000
   return new Date(due).toISOString()
 }
+const checklistScope = {
+  applyFrom: day.optional(),
+  applyTo: day.optional(),
+  assignedEmployeeId: id.optional(),
+}
+
+export function checklistApplies(
+  template: {
+    active: boolean
+    templateId: string
+    applyFrom?: string
+    applyTo?: string
+    assignedEmployeeId?: string
+  },
+  shift: { templateId: string; date: string },
+  employeeId?: string,
+) {
+  return (
+    template.active &&
+    template.templateId === shift.templateId &&
+    (!template.applyFrom || template.applyFrom <= shift.date) &&
+    (!template.applyTo || template.applyTo >= shift.date) &&
+    (!employeeId || !template.assignedEmployeeId || template.assignedEmployeeId === employeeId)
+  )
+}
 export const stockBatchShiftId = (date: string) => `batch:${date}`
 export const isStockBatchShiftId = (shiftId: string) => shiftId.startsWith('batch:')
 const count = z.number().int().nonnegative()
@@ -396,6 +421,7 @@ export const entities = {
       .optional(),
   }),
   ChecklistTemplates: base.extend({
+    ...checklistScope,
     templateId: id,
     name,
     active: z.boolean(),
@@ -408,6 +434,7 @@ export const entities = {
     active: z.boolean(),
     requiresReview: z.boolean().optional(),
     dueTime: clock.optional(),
+    instructions: note.optional(),
     requiresPhoto: z.boolean().optional(),
     order: count.max(99999).optional(),
   }),
@@ -426,6 +453,7 @@ export const entities = {
     date: day,
     reportStatus: z.enum(['DRAFT', 'SUBMITTED', 'RECONCILED']).optional(),
     assignedIngredientIds: z.array(id).optional(),
+    reviewMode: z.literal('REPORT').optional(),
     countedAt: instant.optional(),
     reviewedBy: id.optional(),
     reviewedAt: instant.optional(),
@@ -437,6 +465,7 @@ export const entities = {
     quantityStatus: z.enum(['ENOUGH', 'LOW', 'OUT']).optional(),
     referenceQty: z.number().nonnegative().nullable().optional(),
     referenceVersion: positive.optional(),
+    confirmedQuantity: z.number().nonnegative().optional(),
     deltaQty: z.number().nullable().optional(),
     reconcileStatus: z
       .enum(['CONFIRMED', 'AUTO_APPLIED', 'PENDING_REVIEW', 'APPROVED', 'RECOUNT_REQUIRED', 'REJECTED'])
@@ -474,7 +503,7 @@ export const entities = {
   }),
   InventoryDocuments: base.extend({
     docType: z.enum(['STOCK_IN', 'PRODUCTION', 'WASTE', 'ADJUSTMENT', 'REVERSAL', 'OPENING_BALANCE']),
-    status: z.enum(['DRAFT', 'CONFIRMED', 'REVERSED']),
+    status: z.enum(['DRAFT', 'CONFIRMED', 'REVERSED', 'PENDING_REVIEW', 'REJECTED']),
     docDate: day,
     actorId: id,
     supplier: z.string().max(150).optional(),
@@ -732,6 +761,19 @@ export const exportFilter = z.object({
 })
 export const dashboardFilter = exportFilter.extend({ days: exportFilter.shape.days.default(7) })
 export type ApiResult<T> = { data: T } | { error: { code: string; message: string } }
+export const stockCountConfigInput = z.object({
+  items: z
+    .array(
+      z.object({
+        id,
+        version: positive,
+        enabled: z.boolean(),
+        order: count.max(99999),
+      }),
+    )
+    .min(1)
+    .max(200),
+})
 export const inputs = {
   employees: employeeInput.extend(employeeCredentials.shape),
   roles: z.object({ code: roleSchema, name, permissions: z.array(z.enum(permissions)) }),
@@ -792,6 +834,7 @@ export const inputs = {
     .object({ name, from: day, to: day })
     .refine((v) => v.from <= v.to, 'Khoảng ngày không hợp lệ'),
   checklists: z.object({
+    ...checklistScope,
     templateId: id,
     name,
     items: z.array(name).min(1).max(30),
@@ -808,6 +851,7 @@ export const inputs = {
         z.object({
           name,
           dueTime: clock.optional(),
+          instructions: note.optional(),
           requiresReview: z.boolean().optional(),
           requiresPhoto: z.boolean().optional(),
         }),

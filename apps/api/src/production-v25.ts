@@ -352,9 +352,10 @@ export function handleProductionOrder(
   requireThat(outputItem.active, 'Thành phẩm đã ngừng hoạt động.', 409)
   requireThat(outputItem.itemType === 'PREPARED_PRODUCT', 'Chỉ sản xuất được mặt hàng loại Thành phẩm.', 400)
 
-  const recipe = req.recipeId
-    ? db.Recipes.find((r) => r.id === req.recipeId)
-    : db.Recipes.find((r) => r.outputItemId === outputItem.id && r.active)
+  const recipe = db.Recipes.find(
+    (r) => r.outputItemId === outputItem.id && r.active && (!req.recipeId || r.id === req.recipeId),
+  )
+  requireThat(!req.recipeId || recipe, 'Công thức đã đổi. Tải lại trước khi xác nhận sản xuất.', 409)
 
   let rawLines: { itemId: string; qty: number; unit: string }[]
   if (req.actualIngredients && req.actualIngredients.length > 0) {
@@ -631,9 +632,20 @@ const wasteInput = z.object({
   fromUnusable: z.boolean().optional(),
 })
 
+const wasteReviewInput = z.object({
+  action: z.enum(['APPROVE', 'REJECT']),
+  version: z.number().int().positive(),
+  qty: z.number().positive().optional(),
+  batchId: z.string().min(1).optional(),
+  note: z.string().trim().max(1000).optional(),
+})
+
+export function canReviewWaste(db: Tables, me: Actor) {
+  return allowed(db, me, 'ingredients.edit')
+}
+
 export function assertWasteAuthorized(db: Tables, me: Actor, body: unknown) {
-  const isManager = allowed(db, me, 'ingredients.edit') || allowed(db, me, 'work.edit')
-  if (isManager) return
+  if (canReviewWaste(db, me)) return
   requireThat(
     db.Settings[0]?.staffWasteEnabled === true,
     'Chức năng nhân viên trừ thành phẩm lỗi đang tắt.',
@@ -664,17 +676,71 @@ export function handleInventoryWaste(
     now: string,
   ) => void,
   idempotencyKey?: string,
+  reviewId?: string,
 ) {
-  assertWasteAuthorized(db, me, body)
-  const req = wasteInput.parse(body)
+  let report: Tables['InventoryDocuments'][number] | undefined
+  let req: z.infer<typeof wasteInput>
+  if (reviewId) {
+    requireThat(canReviewWaste(db, me), 'Bạn không có quyền duyệt hao hụt.', 403)
+    const review = wasteReviewInput.parse(body)
+    report = db.InventoryDocuments.find((entry) => entry.id === reviewId && entry.docType === 'WASTE')
+    requireThat(report, 'Không tìm thấy báo cáo hao hụt.', 404)
+    requireThat(
+      report.status === 'PENDING_REVIEW' && report.version === review.version,
+      'Báo cáo hao hụt đã được xử lý hoặc đã thay đổi.',
+      409,
+    )
+    if (review.action === 'REJECT') {
+      report.status = 'REJECTED'
+      report.updatedAt = now
+      report.version += 1
+      notifyFn(db, report.actorId, 'Hao hụt bị từ chối', review.note ?? report.note, 'work', now)
+      return { document: report }
+    }
+    const original = wasteInput.parse(report.lines[0])
+    req = {
+      ...original,
+      qty: review.qty ?? original.qty,
+      batchId: review.batchId ?? original.batchId,
+      note: review.note ?? report.note,
+    }
+  } else {
+    assertWasteAuthorized(db, me, body)
+    req = wasteInput.parse(body)
+  }
   const item = db.Ingredients.find((i) => i.id === req.itemId)
   requireThat(item, 'Không tìm thấy mặt hàng.', 404)
   requireThat(item.onHandQty !== null && item.onHandQty !== undefined, 'Mặt hàng chưa xác định tồn kho.', 409)
 
-  const docId = crypto.randomUUID()
+  if (!canReviewWaste(db, me)) {
+    requireThat(req.qty <= item.onHandQty, 'Số lượng báo hao hụt vượt tồn vật lý.', 409)
+    const document: Tables['InventoryDocuments'][number] = {
+      ...metadata(undefined, now),
+      docType: 'WASTE',
+      status: 'PENDING_REVIEW',
+      docDate: vietnamDay(now),
+      actorId: me.id,
+      note: req.note,
+      evidenceUrl: req.evidenceUrl,
+      lines: [{ itemId: req.itemId, qty: req.qty, reasonCode: req.reasonCode, batchId: req.batchId }],
+    }
+    db.InventoryDocuments.push(document)
+    for (const person of db.Employees.filter((entry) => entry.active && canReviewWaste(db, entry))) {
+      notifyFn(db, person.id, 'Hao hụt chờ duyệt', item.name, 'work', now)
+    }
+    return { document }
+  }
+
+  const docId = report?.id ?? crypto.randomUUID()
   const docDate = vietnamDay(now)
   const txId = crypto.randomUUID()
   let movement: Tables['InventoryMovements'][number] | undefined
+
+  const batch = req.batchId
+    ? db.InventoryBatches.find((b) => b.id === req.batchId && b.itemId === item.id)
+    : undefined
+  requireThat(!req.batchId || batch, 'Không tìm thấy lô/mẻ.', 404)
+  requireThat(!item.trackBatch || batch, 'Chọn lô/mẻ khi xử lý hao hụt.', 400)
 
   if (req.mode === 'MARK_UNUSABLE') {
     const avail = item.availableQty ?? item.onHandQty
@@ -682,18 +748,28 @@ export function handleInventoryWaste(
     item.availableQty = Math.max(0, avail - req.qty)
     item.version += 1
     item.updatedAt = now
-    if (req.batchId) {
-      const batch = db.InventoryBatches.find((b) => b.id === req.batchId && b.itemId === item.id)
-      requireThat(batch, 'Không tìm thấy lô/mẻ.', 404)
+    if (batch) {
+      requireThat(
+        batch.qualityStatus === 'GOOD' && req.qty === batch.remainingQty,
+        'Chỉ đánh dấu hỏng toàn bộ mẻ còn dùng được.',
+        409,
+      )
       batch.qualityStatus = req.reasonCode === 'EXPIRED' ? 'EXPIRED' : 'DAMAGED'
       batch.version += 1
       batch.updatedAt = now
     }
   } else {
     requireThat(req.qty <= item.onHandQty, `Số lượng đổ bỏ vượt tồn vật lý (${item.onHandQty}).`, 409)
-    if (req.batchId) {
-      const batch = db.InventoryBatches.find((b) => b.id === req.batchId && b.itemId === item.id)
-      requireThat(batch, 'Không tìm thấy lô/mẻ.', 404)
+    const fromUnusable = batch
+      ? batch.qualityStatus === 'DAMAGED' || batch.qualityStatus === 'EXPIRED'
+      : req.fromUnusable === true
+    if (fromUnusable && !batch)
+      requireThat(
+        req.qty <= item.onHandQty - (item.availableQty ?? item.onHandQty),
+        'Số lượng vượt tồn đã đánh dấu hỏng.',
+        409,
+      )
+    if (batch) {
       requireThat(req.qty <= batch.remainingQty, 'Số lượng đổ bỏ vượt tồn của mẻ.', 409)
       batch.remainingQty -= req.qty
       if (batch.remainingQty === 0) batch.qualityStatus = 'DISPOSED'
@@ -713,7 +789,7 @@ export function handleInventoryWaste(
           itemId: item.id,
           movementType: 'WASTE_OUT',
           qtyDelta: -req.qty,
-          availableDelta: req.fromUnusable ? 0 : -req.qty,
+          availableDelta: fromUnusable ? 0 : -req.qty,
           allowInactive: true,
           unitCost,
           totalCost,
@@ -730,18 +806,30 @@ export function handleInventoryWaste(
   }
 
   const doc: Tables['InventoryDocuments'][number] = {
-    ...metadata(docId, now),
+    ...(report ?? metadata(docId, now)),
+    ...(report ? { version: report.version + 1, updatedAt: now } : {}),
     docType: 'WASTE',
     status: 'CONFIRMED',
     docDate,
-    actorId: me.id,
+    actorId: report?.actorId ?? me.id,
     note: req.note,
     ...(req.evidenceUrl ? { evidenceUrl: req.evidenceUrl } : {}),
     lines: [
-      { itemId: item.id, qty: req.qty, mode: req.mode, reasonCode: req.reasonCode, batchId: req.batchId },
+      {
+        ...report?.lines[0],
+        itemId: item.id,
+        qty: req.qty,
+        mode: req.mode,
+        reasonCode: req.reasonCode,
+        batchId: req.batchId,
+        ...(report ? { originalQty: report.lines[0].qty, reviewedBy: me.id, reviewedAt: now } : {}),
+      },
     ],
   }
-  db.InventoryDocuments.push(doc)
+  if (report) {
+    Object.assign(report, doc)
+    notifyFn(db, report.actorId, 'Hao hụt đã được duyệt', item.name, 'work', now)
+  } else db.InventoryDocuments.push(doc)
 
   for (const person of db.Employees.filter((e) => e.active && e.id !== me.id && allowed(db, e, 'work'))) {
     notifyFn(

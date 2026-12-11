@@ -86,8 +86,23 @@ describe('T77 Waste, Damaged/Disposed Accounting & Staff Permission (PRD-03, SEC
       body: JSON.stringify({ itemId: prepId, qty: 3, reasonCode: 'DEFECTIVE', note: 'Vỡ cốc' }),
     })
     expect(retry.status).toBe(200)
-    expect(getDb().Ingredients.find((i) => i.id === prepId)?.onHandQty).toBe(17)
+    expect(getDb().Ingredients.find((i) => i.id === prepId)?.onHandQty).toBe(20)
+    expect(getDb().InventoryMovements).toHaveLength(0)
+    const reports = getDb().InventoryDocuments.filter((doc) => doc.docType === 'WASTE')
+    expect(reports).toHaveLength(1)
+    expect(reports[0].status).toBe('PENDING_REVIEW')
+
+    const approve = (token: string) =>
+      app.request(`/api/v1/inventory-waste/${reports[0].id}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'APPROVE', qty: 2, version: reports[0].version }),
+      })
+    expect((await approve('demo-employee-1')).status).toBe(403)
+    expect((await approve('demo-owner')).status).toBe(200)
+    expect(getDb().Ingredients.find((i) => i.id === prepId)?.onHandQty).toBe(18)
     expect(getDb().InventoryMovements).toHaveLength(1)
+    expect((await approve('demo-owner')).status).toBe(409)
   })
 
   it('prevents double-deduction across MARK_UNUSABLE -> DISPOSE and rejects qty > stock', async () => {

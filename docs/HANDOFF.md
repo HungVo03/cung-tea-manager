@@ -1,5 +1,16 @@
 # Bàn giao Cưng Tea Manager
 
+## T67–T86 — Đồng bộ đặc tả và prototype V2.5, 11/12/2026
+
+- Phụ trách Codex. Nguồn `Cung_Tea_Manager_V2.5_Dac_ta_day_du.md` và `Cung_Tea_Manager_V2.5_Prototype (1).html`. Worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows` từ `1c88fd9`. Nhánh chưa push. T87 có worktree riêng.
+- T69–T72. Điều hướng chủ quán 5 mục trên điện thoại, Kho 3 tab, tìm kiếm, nhập nhiều dòng giữ dữ liệu khi lỗi, điều chỉnh qua sổ kho và cấu hình kiểm kê có phiên bản. Phiếu kiểm kê lưu nháp, chủ quán duyệt toàn bộ rồi mới cập nhật tồn. Số đếm gốc và số duyệt được lưu riêng.
+- T74–T78. Tạo phiên bản công thức, dự tính định lượng và giá, ghi nhận sản xuất, tồn mẻ và hạn dùng, lịch sử. Nhân viên theo quyền gửi hao hụt chờ duyệt. Chủ quán duyệt hoặc từ chối và có thể điều chỉnh số lượng, chọn mẻ.
+- Checklist và T80–T84. Theo dõi tiến độ theo ca, giao checklist theo khoảng ngày và nhân viên, nhân bản mẫu, hướng dẫn từng mục, nhắc trước hạn. Lịch sử cá nhân có lọc ngày và dữ liệu lương/hao hụt, tạm ứng và đối soát giữ nội dung khi gửi lỗi. Báo cáo vận hành có lọc, phân trang, xuất Excel.
+- T68. Schema V2.5 bổ sung cột kho và checklist, giữ layout cũ. Kiểm thử round-trip dữ liệu hư cấu; chưa đối soát trên bản sao Google Sheets thực tế. Phạm vi mã gồm `apps/web/src`, `apps/api/src`, `packages/contracts/src/index.ts`, `scripts/sheets.ts` và `tests`.
+- Kiểm thử trực tiếp trên demo. Đã bấm đăng nhập, nhập phiếu hai dòng và thấy tồn tăng, tạo checklist và thấy mẫu mới. Playwright kiểm tra xung đột 409, sản xuất và Excel, duyệt kiểm kê/hao hụt, bàn phím và viewport 360/390/768/1440 px. Log giữ trong `.data` của worktree.
+- Kết quả kiểm thử. Vitest 239/239, typecheck, lint và build đạt. Lint còn 7 cảnh báo non-null assertion ở test lương đã có từ nhánh nền. Playwright chạy toàn bộ lượt đầu đạt 80/89. Chín ca lỗi ở lượt đầu đều đã chạy lại đạt. Ca mới về cấu hình kiểm kê và giao mẫu checklist cũng đạt. Chưa có một lượt chạy mới đạt toàn bộ cùng lúc.
+- Còn mở. Đối soát migration và tải trên Google Sheets môi trường thử, thiết bị thật, tích hợp AI provider T85 và nghiệm thu đầy đủ. Chưa deploy production, chưa chạy migration dữ liệu thật.
+
 ## T67–T86 — Nghiệm thu Cưng Tea Manager V2.5, 09/12/2026
 
 - **Phạm vi & trạng thái nhánh:** Worktree `E:/cungteamanager-t67`, nhánh `codex/t67-v25-upgrade` (**chưa push**, không sửa `E:/cungteamanager`, không deploy Production, không chạy migration dữ liệu thật, không phát sinh chi phí mới).

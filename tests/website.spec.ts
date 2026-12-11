@@ -58,14 +58,9 @@ test('nhân viên đổi vai trò, đăng ký ca, chấm công và gửi báo c�
   await expect(page.getByRole('button', { name: 'Đã gửi ✓' })).toBeVisible()
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Quản lý', exact: true }).click()
-  await page
-    .getByRole('navigation', { name: 'Điều hướng chính' })
-    .getByRole('link', { name: 'Công việc' })
-    .click()
-  await page.getByRole('button', { name: 'Nguyên liệu', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Báo cáo nguyên liệu' })).toBeVisible()
-  await page.getByRole('button', { name: /Xem .+ nguyên liệu đủ/ }).click()
-  await expect(page.getByText('Trân châu đen').first()).toBeVisible()
+  await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: /Kho/ }).click()
+  await expect(page.getByRole('heading', { name: 'Kiểm kê đầu ca' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Duyệt báo cáo', exact: true }).first()).toBeVisible()
 })
 test('quản lý duyệt giờ công rồi xác nhận kỳ lương', async ({ page }) => {
   await page.goto('/')
@@ -281,7 +276,19 @@ test('chủ quán tạo chức vụ và đặt quyền trên giao diện', async
 test('checklist cần duyệt hiển thị đúng cho nhân viên và quản lý', async ({ page, request }) => {
   const owner = { Authorization: 'Bearer demo-owner' }
   const workspace = await (await request.get('/api/v1/workspace', { headers: owner })).json()
-  const template = workspace.data.checklists.find((x: { id: string }) => x.id === 'check-0')
+  const employee = { Authorization: 'Bearer demo-employee-1' }
+  const { data: staffWorkspace } = (await (
+    await request.get('/api/v1/workspace', { headers: employee })
+  ).json()) as { data: Workspace }
+  const todayShifts = staffWorkspace.shifts.filter(
+    (shift) => shift.date === staffWorkspace.today && shift.mine === 'CONFIRMED',
+  )
+  const actingShift =
+    todayShifts.find((shift) => shift.startsAt <= staffWorkspace.now && shift.endsAt >= staffWorkspace.now) ??
+    todayShifts[0]
+  const template = workspace.data.checklists.find(
+    (x: { templateId: string }) => x.templateId === actingShift?.templateId,
+  )
   const items = workspace.data.items.filter(
     (x: { checklistId: string; active: boolean }) => x.checklistId === template.id && x.active,
   )
@@ -575,7 +582,7 @@ test('tạo mẫu checklist có ảnh minh chứng, nhân viên tải ảnh và 
     .getByRole('navigation', { name: 'Điều hướng chính' })
     .getByRole('link', { name: 'Công việc' })
     .click()
-  await page.getByRole('button', { name: 'Mẫu checklist', exact: true }).click()
+  await page.getByRole('button', { name: 'Danh sách mẫu', exact: true }).click()
   await page.getByRole('button', { name: 'Thêm mẫu' }).click()
   const dialog = page.getByRole('dialog').last()
   await dialog.getByLabel('Tên mẫu').fill('Checklist có ảnh')
@@ -585,10 +592,7 @@ test('tạo mẫu checklist có ảnh minh chứng, nhân viên tải ảnh và 
   await dialog.getByRole('button', { name: 'Lưu thay đổi' }).click()
   await expect(page.getByRole('status')).toContainText('Đã lưu')
 
-  await page
-    .getByRole('dialog', { name: 'Mẫu checklist', exact: true })
-    .getByRole('button', { name: 'Đóng', exact: true })
-    .click()
+  await page.getByRole('button', { name: 'Theo dõi', exact: true }).click()
   await page.getByRole('button', { name: 'Tài khoản và vai trò' }).click()
   await page.getByRole('dialog').last().getByRole('button', { name: 'Nhân viên', exact: true }).click()
   await page.getByRole('tab', { name: /Vệ sinh/ }).click()
@@ -652,7 +656,7 @@ test('giao diện mobile 375px và 390px không tràn ngang và thao tác mượ
 
   const ownerPages = [
     { href: '#overview', heading: 'Tổng quan' },
-    { href: '#employees', heading: 'Đội ngũ cửa hàng' },
+    { href: '#stock', heading: 'Kiểm kê đầu ca' },
     { href: '#shifts', heading: 'Ca làm' },
     { href: '#work', heading: 'Tiến độ checklist' },
     { href: '#more', heading: 'Thêm' },
@@ -716,7 +720,7 @@ test('lịch làm việc dạng thẻ dọc theo ngày và quản lý thêm sử
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
 
   await mobileNav.locator('a[href="#work"]').click()
-  await page.getByRole('button', { name: 'Mẫu checklist', exact: true }).click()
+  await page.getByRole('button', { name: 'Danh sách mẫu', exact: true }).click()
   await page.getByRole('button', { name: 'Thêm mẫu' }).click()
   let dialog = page.getByRole('dialog').last()
   await dialog.getByLabel('Tên mẫu').fill('Mẫu kiểm thử CRUD')
@@ -758,11 +762,8 @@ test('lịch làm việc dạng thẻ dọc theo ngày và quản lý thêm sử
   await page.getByRole('button', { name: /Tất cả/ }).click()
   await expect(editedCard).toBeVisible()
 
-  await page
-    .getByRole('dialog', { name: 'Mẫu checklist', exact: true })
-    .getByRole('button', { name: 'Đóng', exact: true })
-    .click()
-  await page.getByRole('button', { name: 'Nguyên liệu', exact: true }).click()
+  await page.getByRole('button', { name: 'Theo dõi', exact: true }).click()
+  await page.goto('/#work/stock')
   await page.getByRole('button', { name: 'Danh mục', exact: true }).click()
   await page.getByRole('button', { name: 'Xóa Trân châu đen' }).click()
   dialog = page.getByRole('dialog').last()

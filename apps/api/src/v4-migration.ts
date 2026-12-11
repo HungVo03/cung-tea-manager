@@ -7,7 +7,13 @@ import {
   type Tables,
 } from '../../../packages/contracts/src/index.ts'
 import { classify, isCommitMarker, stockStatusFromQuantity } from './domain.ts'
-import { encodeV4SettingsRow, encodeV4SheetRow, v4SettingsSpec, v4Sheets } from './infrastructure/google.ts'
+import {
+  encodeV4SettingsRow,
+  encodeV4SheetRow,
+  v4SettingsSpec,
+  v4Sheets,
+  v25Sheets,
+} from './infrastructure/google.ts'
 
 export type V4AuditReport = {
   totalRecords: number
@@ -270,8 +276,9 @@ const rawCell = (value: string | boolean | number) =>
 
 export function buildV4SpreadsheetRequests(
   db: Tables,
-  options: { startSheetId?: number; includeDocs?: boolean; deleteSheetIdZero?: boolean } = {},
+  options: { startSheetId?: number; includeDocs?: boolean; deleteSheetIdZero?: boolean; v25?: boolean } = {},
 ) {
+  const layout = options.v25 ? v25Sheets : v4Sheets
   let nextSheetId = options.startSheetId ?? 1001
   const includeDocs = options.includeDocs ?? true
   const requests: unknown[] = []
@@ -356,7 +363,7 @@ export function buildV4SpreadsheetRequests(
     addTab(
       'TU_DIEN',
       ['Bảng', 'Cột', 'Bắt buộc', 'Ghi chú'],
-      v4Sheets.flatMap((sheet) =>
+      layout.flatMap((sheet) =>
         sheet.headers.map((col) => [
           sheet.title,
           col,
@@ -371,7 +378,7 @@ export function buildV4SpreadsheetRequests(
     )
   }
 
-  for (const sheet of v4Sheets) {
+  for (const sheet of layout) {
     if (sheet.format === 'v4-settings') {
       const current = db.Settings[0]
       const rows = current

@@ -28,7 +28,7 @@ import '@fontsource/be-vietnam-pro/latin-400.css'
 import '@fontsource/be-vietnam-pro/latin-500.css'
 import '@fontsource/be-vietnam-pro/latin-600.css'
 import '@fontsource/be-vietnam-pro/latin-700.css'
-import type { Workspace } from '../../../packages/contracts/src/index'
+import { checklistApplies, type Workspace } from '../../../packages/contracts/src/index'
 import { Empty } from './components/ui'
 import {
   ApiError,
@@ -79,12 +79,19 @@ const History = lazy(() => import('./features/operations').then((x) => ({ defaul
 const Generate = lazy(() => import('./features/operations').then((x) => ({ default: x.Generate })))
 const Work = lazy(() => import('./features/admin').then((x) => ({ default: x.Work })))
 const More = lazy(() => import('./features/admin').then((x) => ({ default: x.More })))
+const ReportsV25 = lazy(() => import('./features/reports-v25').then((x) => ({ default: x.ReportsV25 })))
+const WastePage = lazy(() => import('./features/waste-v25').then((x) => ({ default: x.WastePage })))
+const StockPage = lazy(() => import('./features/stock-page').then((x) => ({ default: x.StockPage })))
+const ProductionPage = lazy(() =>
+  import('./features/production-page').then((x) => ({ default: x.ProductionPage })),
+)
 const Profile = lazy(() => import('./features/profile').then((x) => ({ default: x.Profile })))
 const adminNav = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { id: 'employees', label: 'Nhân viên', icon: Users },
   { id: 'shifts', label: 'Ca làm', icon: CalendarDays },
   { id: 'work', label: 'Công việc', icon: ClipboardList },
+  { id: 'stock', label: 'Kho', icon: PackageOpen },
   { id: 'more', label: 'Thêm', icon: Ellipsis },
 ]
 const staffNav = [
@@ -523,12 +530,14 @@ function App() {
   const navIds = data ? visibleNavIds(data) : undefined
   const navPool = staff ? staffNav : adminNav
   const nav = navIds ? navPool.filter((item) => navIds.includes(item.id as (typeof navIds)[number])) : navPool
+  const mobileNav = staff ? nav : nav.filter((item) => item.id !== 'employees')
   const current = nav.find((x) => x.id === authorizedPage.split('/')[0]) ?? nav[0]
   const description: Record<string, string> = {
     overview: 'Tình hình vận hành cửa hàng',
     employees: 'Quản lý đội ngũ và tài khoản',
     shifts: 'Lịch làm, đăng ký ca và giờ công',
-    work: 'Checklist vệ sinh và tình trạng nguyên liệu',
+    work: 'Theo dõi việc theo ca và quản lý mẫu checklist',
+    stock: 'Kiểm kê, nguyên liệu và thành phẩm',
     more: 'Báo cáo và cấu hình cửa hàng',
     today: 'Ca làm và công việc trong ngày',
     history: 'Theo dõi lịch sử công việc của bạn',
@@ -550,7 +559,7 @@ function App() {
           (item) =>
             item.active &&
             data.checklists.some(
-              (c) => c.active && c.id === item.checklistId && c.templateId === activeTodayShift.templateId,
+              (c) => c.id === item.checklistId && checklistApplies(c, activeTodayShift, data.me.id),
             ) &&
             !data.results.some(
               (r) => r.shiftId === activeTodayShift.id && r.itemId === item.id && r.status === 'DONE',
@@ -562,6 +571,11 @@ function App() {
     : {
         shifts: pendingShiftsCount,
         work: data?.dashboard?.overdueTasks ?? 0,
+        stock: new Set(
+          data?.stock
+            .filter((line) => line.reconcileStatus === 'PENDING_REVIEW')
+            .map((line) => line.reportId),
+        ).size,
       }
   return (
     <div
@@ -804,32 +818,41 @@ function App() {
                     initialTab={authorizedPage.endsWith('/stock') ? 'Báo cáo nguyên liệu' : undefined}
                   />
                 )}
-                {current.id === 'more' && (
-                  <More
-                    key={active + authorizedPage}
-                    {...props}
-                    identity={config.data?.identity}
-                    onLogout={logout}
-                    go={go}
-                    initialTab={
-                      authorizedPage.endsWith('/account')
-                        ? 'Tài khoản'
-                        : authorizedPage.endsWith('/reports')
-                          ? 'Báo cáo'
-                          : authorizedPage.endsWith('/notifications')
-                            ? 'Gửi thông báo'
-                            : authorizedPage.endsWith('/settings')
-                              ? 'Cấu hình'
-                              : authorizedPage.endsWith('/data')
-                                ? 'Dữ liệu'
-                                : authorizedPage.endsWith('/security')
-                                  ? 'Bảo mật'
-                                  : undefined
-                    }
-                  />
+                {['stock/waste', 'history/waste'].includes(authorizedPage) && (
+                  <WastePage {...props} go={go} />
                 )}
+                {current.id === 'stock' && authorizedPage !== 'stock/waste' && (
+                  <StockPage {...props} go={go} route={authorizedPage} />
+                )}
+                {authorizedPage === 'more/production' && <ProductionPage {...props} go={go} />}
+                {authorizedPage === 'more/reports-v25' && <ReportsV25 {...props} go={go} />}
+                {current.id === 'more' &&
+                  !['more/production', 'more/reports-v25'].includes(authorizedPage) && (
+                    <More
+                      key={active + authorizedPage}
+                      {...props}
+                      identity={config.data?.identity}
+                      onLogout={logout}
+                      go={go}
+                      initialTab={
+                        authorizedPage.endsWith('/account')
+                          ? 'Tài khoản'
+                          : authorizedPage.endsWith('/reports')
+                            ? 'Báo cáo'
+                            : authorizedPage.endsWith('/notifications')
+                              ? 'Gửi thông báo'
+                              : authorizedPage.endsWith('/settings')
+                                ? 'Cấu hình'
+                                : authorizedPage.endsWith('/data')
+                                  ? 'Dữ liệu'
+                                  : authorizedPage.endsWith('/security')
+                                    ? 'Bảo mật'
+                                    : undefined
+                      }
+                    />
+                  )}
                 {current.id === 'today' && <Today {...props} />}
-                {current.id === 'history' && <History {...props} />}
+                {current.id === 'history' && authorizedPage !== 'history/waste' && <History {...props} />}
                 {current.id === 'profile' && (
                   <Profile
                     data={props.data}
@@ -851,9 +874,9 @@ function App() {
       <nav
         className="bottom-nav"
         aria-label="Điều hướng trên điện thoại"
-        style={{ gridTemplateColumns: `repeat(${nav.length},1fr)` }}
+        style={{ gridTemplateColumns: `repeat(${mobileNav.length},1fr)` }}
       >
-        {nav.map(({ id, label, icon: Icon }) => {
+        {mobileNav.map(({ id, label, icon: Icon }) => {
           const count = navBadges[id] ?? 0
           return (
             <a href={`#${id}`} aria-current={current.id === id ? 'page' : undefined} key={id}>
@@ -861,7 +884,9 @@ function App() {
                 <Icon size={20} strokeWidth={1.75} />
               </span>
               {count > 0 && <span className="nav-badge">{count > 99 ? '99+' : count}</span>}
-              <span>{!staff && id === 'shifts' ? 'Lịch & ca' : label}</span>
+              <span>
+                {!staff && id === 'shifts' ? 'Lịch & ca' : !staff && id === 'work' ? 'Checklist' : label}
+              </span>
             </a>
           )
         })}

@@ -360,6 +360,7 @@ test('TC-50 UI: banner báo mất kết nối mạng hiện khi offline và tự
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-owner'))
   await page.goto('/#overview')
+  await expect(page.getByRole('heading', { name: 'Tổng quan', exact: true })).toBeVisible()
   await expect(page.locator('.offline-banner')).toHaveCount(0)
 
   await context.setOffline(true)

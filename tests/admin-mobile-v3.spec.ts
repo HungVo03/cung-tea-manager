@@ -15,7 +15,11 @@ test('quản trị mobile mở điều phối từ Tổng quan và lọc đội 
   await expect(page.getByRole('dialog', { name: 'Điều phối ca' })).toBeVisible()
   await expect(page).toHaveURL(/#overview$/)
   await page.getByRole('button', { name: 'Đóng', exact: true }).click()
-  await page.getByRole('navigation', { name: 'Điều hướng trên điện thoại' }).getByText('Nhân viên').click()
+  await page
+    .getByRole('navigation', { name: 'Điều hướng trên điện thoại' })
+    .getByRole('link', { name: 'Thêm' })
+    .click()
+  await page.getByRole('button', { name: 'Nhân viên', exact: true }).click()
   const working = page.getByRole('button', { name: /Trong ca/ })
   await working.click()
   await expect(working).toHaveAttribute('aria-pressed', 'true')

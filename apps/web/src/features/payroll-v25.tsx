@@ -3,7 +3,7 @@ import type { Workspace } from '../../../../packages/contracts/src/index'
 import { Badge, Button, Field, Panel, SectionTitle } from '../components/ui'
 import { can, date, money, staffName } from '../lib/client'
 
-type SaveFn = (path: string, body: unknown, method?: 'POST' | 'PATCH' | 'DELETE') => Promise<unknown>
+import type { Save } from './operations'
 
 const statusLabel: Record<string, string> = {
   PENDING: 'Chờ duyệt',
@@ -14,19 +14,26 @@ const statusLabel: Record<string, string> = {
   CANCELLED: 'Đã hủy',
 }
 
-export function PayrollAdvancesSection({ data, save }: { data: Workspace; save: SaveFn }) {
+export function PayrollAdvancesSection({ data, save }: { data: Workspace; save: Save }) {
   const [amount, setAmount] = useState('')
   const [reason, setReason] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const canManage = can(data, 'payroll.edit') || can(data, 'payroll.confirm')
   const advances = (data.payrollTransactions ?? []).filter((t) => t.txType === 'ADVANCE')
 
   async function requestAdvance(e: FormEvent) {
     e.preventDefault()
     const parsed = Number(amount)
-    if (!Number.isFinite(parsed) || parsed <= 0 || !reason.trim()) return
-    await save('payroll-advances', { amount: Math.round(parsed), reason: reason.trim() }, 'POST')
-    setAmount('')
-    setReason('')
+    if (submitting || !Number.isFinite(parsed) || parsed <= 0 || !reason.trim()) return
+    setSubmitting(true)
+    try {
+      if (await save('payroll-advances', { amount: Math.round(parsed), reason: reason.trim() }, 'POST')) {
+        setAmount('')
+        setReason('')
+      }
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -56,8 +63,8 @@ export function PayrollAdvancesSection({ data, save }: { data: Workspace; save: 
               onChange={(e) => setReason(e.target.value)}
             />
           </Field>
-          <Button type="submit" size="sm">
-            Gửi yêu cầu tạm ứng
+          <Button type="submit" size="sm" disabled={submitting}>
+            {submitting ? 'Đang gửi…' : 'Gửi yêu cầu tạm ứng'}
           </Button>
         </form>
         {advances.length === 0 ? (
@@ -166,7 +173,7 @@ export function PayrollAdvancesSection({ data, save }: { data: Workspace; save: 
   )
 }
 
-function PayslipV25Panel({ data, save }: { data: Workspace; save: SaveFn }) {
+function PayslipV25Panel({ data, save }: { data: Workspace; save: Save }) {
   const [periodId, setPeriodId] = useState(data.periods[0]?.id ?? '')
   const [disputeReason, setDisputeReason] = useState('')
   const period = data.periods.find((p) => p.id === periodId) ?? data.periods[0]
@@ -226,8 +233,8 @@ function PayslipV25Panel({ data, save }: { data: Workspace; save: SaveFn }) {
   async function submitDispute(e: FormEvent) {
     e.preventDefault()
     if (!disputeReason.trim()) return
-    await save('payslip-disputes', { periodId: period.id, reason: disputeReason.trim() }, 'POST')
-    setDisputeReason('')
+    if (await save('payslip-disputes', { periodId: period.id, reason: disputeReason.trim() }, 'POST'))
+      setDisputeReason('')
   }
 
   return (

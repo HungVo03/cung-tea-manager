@@ -1,9 +1,18 @@
 import type { Workspace } from '../../../../packages/contracts/src/index'
 import { can, isStaff } from './client'
 
-export type NavId = 'overview' | 'employees' | 'shifts' | 'work' | 'more' | 'today' | 'history' | 'profile'
+export type NavId =
+  | 'overview'
+  | 'employees'
+  | 'shifts'
+  | 'work'
+  | 'stock'
+  | 'more'
+  | 'today'
+  | 'history'
+  | 'profile'
 
-const adminNavIds: NavId[] = ['overview', 'employees', 'shifts', 'work', 'more']
+const adminNavIds: NavId[] = ['overview', 'employees', 'shifts', 'work', 'stock', 'more']
 const staffNavIds: NavId[] = ['today', 'shifts', 'history', 'profile']
 
 export function visibleNavIds(data: Workspace): NavId[] {
@@ -11,7 +20,7 @@ export function visibleNavIds(data: Workspace): NavId[] {
   return adminNavIds.filter((id) => {
     if (id === 'overview') return can(data, 'reports')
     if (id === 'employees') return can(data, 'employees')
-    if (id === 'work') return can(data, 'work')
+    if (id === 'work' || id === 'stock') return can(data, 'work')
     return true
   })
 }
@@ -33,6 +42,7 @@ export function resolveAuthorizedRoute(data: Workspace, rawHash: string): string
       if (['mine', 'register', 'payroll'].includes(rawSub)) return `shifts/${rawSub}`
       return 'shifts'
     }
+    if (rawBase === 'history' && rawSub === 'waste') return 'history/waste'
     return rawBase
   }
 
@@ -65,9 +75,13 @@ export function resolveAuthorizedRoute(data: Workspace, rawHash: string): string
     return sub === 'stock' ? 'work/stock' : 'work'
   }
 
+  if (base === 'stock' && sub)
+    return ['raw', 'prepared', 'history', 'waste'].includes(sub) ? `stock/${sub}` : 'stock'
+
   if (base === 'more' && sub) {
+    if (sub === 'production') return can(data, 'ingredients.edit') ? 'more/production' : 'more'
     if (sub === 'account') return 'more/account'
-    if (sub === 'reports') return can(data, 'reports') ? 'more/reports' : 'more'
+    if (sub === 'reports' || sub === 'reports-v25') return can(data, 'reports') ? `more/${sub}` : 'more'
     if (sub === 'settings' || sub === 'notifications') return data.settings ? `more/${sub}` : 'more'
     if (sub === 'data') return can(data, 'settings.backup') ? 'more/data' : 'more'
     if (sub === 'security') return can(data, 'settings.roles') ? 'more/security' : 'more'

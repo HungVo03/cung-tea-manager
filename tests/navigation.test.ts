@@ -67,9 +67,9 @@ describe('Điều hướng và phân quyền theo vai trò', () => {
     expect(resolveAuthorizedRoute(ws, 'shifts/mine')).toBe('shifts/mine')
   })
 
-  it('OWNER có đủ 5 mục quản trị và truy cập mọi nhánh hợp lệ', () => {
+  it('OWNER có mục Kho quản trị và truy cập mọi nhánh hợp lệ', () => {
     const ws = makeWorkspace('OWNER')
-    expect(visibleNavIds(ws)).toEqual(['overview', 'employees', 'shifts', 'work', 'more'])
+    expect(visibleNavIds(ws)).toEqual(['overview', 'employees', 'shifts', 'work', 'stock', 'more'])
     expect(defaultRoute(ws)).toBe('overview')
     expect(resolveAuthorizedRoute(ws, 'today')).toBe('shifts/mine')
     expect(resolveAuthorizedRoute(ws, 'profile')).toBe('more/account')
@@ -81,7 +81,7 @@ describe('Điều hướng và phân quyền theo vai trò', () => {
 
   it('MANAGER mặc định ẩn Cấu hình/Dữ liệu/Bảo mật và bị chặn khi tắt quyền nhóm', () => {
     const defaultMgr = makeWorkspace('MANAGER')
-    expect(visibleNavIds(defaultMgr)).toEqual(['overview', 'employees', 'shifts', 'work', 'more'])
+    expect(visibleNavIds(defaultMgr)).toEqual(['overview', 'employees', 'shifts', 'work', 'stock', 'more'])
     expect(resolveAuthorizedRoute(defaultMgr, 'more/security')).toBe('more')
     expect(resolveAuthorizedRoute(defaultMgr, 'more/data')).toBe('more')
     expect(resolveAuthorizedRoute(defaultMgr, 'more/settings')).toBe('more')
@@ -106,13 +106,13 @@ describe('Điều hướng và phân quyền theo vai trò', () => {
     expect(resolveAuthorizedRoute(restrictedMgr, 'more/reports')).toBe('more')
   })
 
-  it('Chức vụ tùy chỉnh không có quyền được coi là giao diện nhân viên, có quyền work sẽ mở đúng 3 mục', () => {
+  it('Chức vụ tùy chỉnh không có quyền được coi là giao diện nhân viên, có quyền work sẽ mở thêm Kho', () => {
     const noPermCustom = makeWorkspace('BARISTA')
     expect(visibleNavIds(noPermCustom)).toEqual(['today', 'shifts', 'history', 'profile'])
     expect(resolveAuthorizedRoute(noPermCustom, 'employees')).toBe('today')
 
     const shiftLead = makeWorkspace('SHIFT_LEAD', { work: true, 'work.review': true })
-    expect(visibleNavIds(shiftLead)).toEqual(['shifts', 'work', 'more'])
+    expect(visibleNavIds(shiftLead)).toEqual(['shifts', 'work', 'stock', 'more'])
     expect(defaultRoute(shiftLead)).toBe('shifts')
     expect(resolveAuthorizedRoute(shiftLead, 'work')).toBe('work')
     expect(resolveAuthorizedRoute(shiftLead, 'overview')).toBe('shifts')

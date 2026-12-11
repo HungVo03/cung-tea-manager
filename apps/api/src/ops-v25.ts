@@ -238,6 +238,7 @@ export function buildV25Report(
   me: Actor,
   kind: string,
   rawQuery: Record<string, string | undefined>,
+  exportAll = false,
 ) {
   const q = reportQuerySchema.parse(rawQuery)
   const canReports = allowed(db, me, 'reports') || allowed(db, me, 'ingredients.edit')
@@ -257,7 +258,7 @@ export function buildV25Report(
   }
 
   const paginate = <T>(rows: T[]) => ({
-    items: rows.slice((q.page - 1) * q.limit, q.page * q.limit),
+    items: exportAll ? rows : rows.slice((q.page - 1) * q.limit, q.page * q.limit),
     total: rows.length,
     page: q.page,
     limit: q.limit,
@@ -348,7 +349,7 @@ export function buildV25ExcelTabs(
   rawQuery: Record<string, string | undefined>,
 ) {
   const reportKind = kind === 'inventory-v25' ? 'inventory' : kind
-  const res = buildV25Report(db, me, reportKind, { ...rawQuery, page: '1', limit: '100' })
+  const res = buildV25Report(db, me, reportKind, rawQuery, true)
   if (reportKind === 'inventory') {
     const rows = res.items as ReturnType<typeof buildV25Report>['items'] &
       {

@@ -1,4 +1,4 @@
-import { tableNames, type Tables } from '../../../packages/contracts/src/index.ts'
+import { checklistApplies, tableNames, type Tables } from '../../../packages/contracts/src/index.ts'
 export const TZ = 'Asia/Ho_Chi_Minh'
 export const vietnamDay = (value: Date | string = new Date()) =>
   new Intl.DateTimeFormat('sv-SE', {
@@ -45,13 +45,11 @@ export const isCommitMarker = (row: Tables['Operations'][number]) =>
   row.id === 'system_sheet_commit' || (row.employeeId === 'system' && row.action === 'Google Sheets commit')
 export const activeRegistrations = (db: Tables, shiftId: string) =>
   db.ShiftRegistrations.filter((r) => r.shiftId === shiftId && r.status === 'CONFIRMED')
-export const tasksFor = (db: Tables, shift: Tables['Shifts'][number]) =>
+export const tasksFor = (db: Tables, shift: Tables['Shifts'][number], employeeId?: string) =>
   db.ChecklistItems.filter(
     (item) =>
       item.active &&
-      db.ChecklistTemplates.some(
-        (t) => t.id === item.checklistId && t.templateId === shift.templateId && t.active,
-      ),
+      db.ChecklistTemplates.some((t) => t.id === item.checklistId && checklistApplies(t, shift, employeeId)),
   ).sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
 export const rateFor = (db: Tables, id: string, date: string) =>
   db.SalaryRates.filter((x) => x.employeeId === id && x.effective <= date).sort((a, b) =>

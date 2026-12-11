@@ -291,7 +291,7 @@ export function workspace(
       (x) => x.shiftId,
     ),
   )
-  const reports = db.StockReports.filter((x) => workAccess || participating.has(x.shiftId))
+  const reports = db.StockReports.filter((x) => workAccess || x.employeeId === me.id)
   const payroll = db.PayrollPeriods.flatMap((p) =>
     p.status === 'ESTIMATED' || p.status === 'PENDING'
       ? calculatePayroll(db, p)
@@ -321,15 +321,23 @@ export function workspace(
   )
   const canSeeAllIngredients = allowed(db, me, 'work') || allowed(db, me, 'ingredients.edit')
   const staffWasteEnabled = Boolean(db.Settings[0]?.staffWasteEnabled)
+  const assignedDraftItems = new Set(
+    reports
+      .filter((report) => report.reportStatus === 'DRAFT')
+      .flatMap((report) => report.assignedIngredientIds ?? []),
+  )
   const sortedIngredients = [...db.Ingredients].sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
   const visibleIngredients = canSeeAllIngredients
     ? sortedIngredients
     : sortedIngredients
         .filter(
           (item) =>
-            item.active &&
-            (item.staffCountEnabled !== false ||
-              (staffWasteEnabled && item.itemType === 'PREPARED_PRODUCT' && item.staffWasteAllowed === true)),
+            assignedDraftItems.has(item.id) ||
+            (item.active &&
+              (item.staffCountEnabled !== false ||
+                (staffWasteEnabled &&
+                  item.itemType === 'PREPARED_PRODUCT' &&
+                  item.staffWasteAllowed === true))),
         )
         .map(({ averageUnitCost: _cost, costStatus: _costStatus, ...rest }) => rest)
   return {
@@ -364,14 +372,28 @@ export function workspace(
     rates: db.SalaryRates.filter((x) => payAccess || x.employeeId === me.id),
     periods: db.PayrollPeriods,
     payroll,
-    checklists: db.ChecklistTemplates,
-    items: db.ChecklistItems,
+    checklists: db.ChecklistTemplates.filter(
+      (template) => workAccess || !template.assignedEmployeeId || template.assignedEmployeeId === me.id,
+    ),
+    items: db.ChecklistItems.filter(
+      (item) =>
+        workAccess ||
+        db.ChecklistTemplates.some(
+          (template) =>
+            template.id === item.checklistId &&
+            (!template.assignedEmployeeId || template.assignedEmployeeId === me.id),
+        ),
+    ),
     results,
     ingredients: visibleIngredients,
     reports,
     stock: db.StockReportDetails.filter((x) => reports.some((r) => r.id === x.reportId)),
     inventoryMovements: canSeeAllIngredients ? db.InventoryMovements : [],
-    inventoryDocuments: canSeeAllIngredients ? db.InventoryDocuments : [],
+    inventoryDocuments: canSeeAllIngredients
+      ? db.InventoryDocuments
+      : db.InventoryDocuments.filter((doc) => doc.docType === 'WASTE' && doc.actorId === me.id).map(
+          ({ unitCost, totalCost, ...doc }) => doc,
+        ),
     inventoryBatches: canSeeAllIngredients ? db.InventoryBatches : [],
     recipes: canSeeAllIngredients ? db.Recipes : [],
     payrollTransactions: db.PayrollTransactions.filter((x) => payAccess || x.employeeId === me.id),

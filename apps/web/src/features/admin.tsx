@@ -18,6 +18,7 @@ import {
   Wifi,
 } from 'lucide-react'
 import {
+  checklistApplies,
   checklistDue,
   defaultAutomationRules,
   type AutomationRule,
@@ -85,13 +86,22 @@ const permissionGroupList: { title: string; keys: (typeof permissions)[number][]
 
 export function Work(props: PageProps & { initialTab?: string }) {
   const { data, save } = props
-  const [tab, setTab] = useState(props.initialTab === 'Báo cáo nguyên liệu' ? 'Nguyên liệu' : 'Checklist')
+  const legacyStock = props.initialTab === 'Báo cáo nguyên liệu'
+  const [tab, setTab] = useState(legacyStock ? 'Nguyên liệu' : 'Checklist')
   const [catalog, setCatalog] = useState<'Mẫu checklist' | 'Danh mục nguyên liệu'>()
   const [bulkBusy, setBulkBusy] = useState(false)
   const [edit, setEdit] = useState<Tables['Ingredients'][number] | 'new'>()
   const [template, setTemplate] = useState<Tables['ChecklistTemplates'][number] | 'new'>()
+  const [templateCopy, setTemplateCopy] = useState<Tables['ChecklistTemplates'][number]>()
   const [itemDrafts, setItemDrafts] = useState<
-    { uid: string; name: string; dueTime: string; requiresReview: boolean; requiresPhoto: boolean }[]
+    {
+      uid: string
+      name: string
+      dueTime: string
+      instructions?: string
+      requiresReview: boolean
+      requiresPhoto: boolean
+    }[]
   >([])
   const [templateShiftFilter, setTemplateShiftFilter] = useState<string>('ALL')
   const [expandedTemplates, setExpandedTemplates] = useState<Record<string, boolean>>({})
@@ -103,14 +113,17 @@ export function Work(props: PageProps & { initialTab?: string }) {
   const [collapsedShifts, setCollapsedShifts] = useState<Record<string, boolean>>({})
   const ingredient = edit === 'new' ? undefined : edit
   const current = template === 'new' ? undefined : template
+  const formTemplate = current ?? templateCopy
   const newDraftUid = () => crypto.randomUUID()
   const close = () => {
     setEdit(undefined)
     setTemplate(undefined)
+    setTemplateCopy(undefined)
     setTemplateError('')
   }
-  const openTemplate = (value: Tables['ChecklistTemplates'][number] | 'new') => {
+  const openTemplate = (value: Tables['ChecklistTemplates'][number] | 'new', copy = false) => {
     setTemplateError('')
+    setTemplateCopy(copy && value !== 'new' ? value : undefined)
     if (value === 'new') {
       setItemDrafts([
         { uid: newDraftUid(), name: '', dueTime: '', requiresReview: false, requiresPhoto: false },
@@ -123,6 +136,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
           uid: x.id,
           name: x.name,
           dueTime: x.dueTime ?? '',
+          instructions: x.instructions,
           requiresReview: x.requiresReview ?? value.requiresReview ?? false,
           requiresPhoto: x.requiresPhoto ?? value.requiresPhoto ?? false,
         }))
@@ -132,7 +146,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
           : [{ uid: newDraftUid(), name: '', dueTime: '', requiresReview: false, requiresPhoto: false }],
       )
     }
-    setTemplate(value)
+    setTemplate(copy ? 'new' : value)
   }
   const { busy, submit } = useForm(save, close)
   const [day, setDay] = useState(data.today)
@@ -211,8 +225,16 @@ export function Work(props: PageProps & { initialTab?: string }) {
   return (
     <div className="stack">
       <div className="admin-work-tabs">
-        <Tabs tabs={['Checklist', 'Nguyên liệu']} current={tab} onChange={setTab} />
-        {tab === 'Checklist' && canEditWork && (
+        {legacyStock ? (
+          <Tabs tabs={['Checklist', 'Nguyên liệu']} current={tab} onChange={setTab} />
+        ) : (
+          <Tabs
+            tabs={canEditWork ? ['Theo dõi', 'Danh sách mẫu'] : ['Theo dõi']}
+            current={catalog === 'Mẫu checklist' ? 'Danh sách mẫu' : 'Theo dõi'}
+            onChange={(next) => setCatalog(next === 'Danh sách mẫu' ? 'Mẫu checklist' : undefined)}
+          />
+        )}
+        {legacyStock && tab === 'Checklist' && canEditWork && (
           <Button variant="secondary" size="sm" onClick={() => setCatalog('Mẫu checklist')}>
             Mẫu checklist
           </Button>
@@ -232,7 +254,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
           </div>
         )}
       </div>
-      {tab === 'Checklist' && (
+      {tab === 'Checklist' && catalog !== 'Mẫu checklist' && (
         <Panel className="tab-motion">
           <SectionTitle
             title="Tiến độ checklist"
@@ -256,10 +278,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
             const shiftTasks = data.items
               .filter(
                 (i) =>
-                  i.active &&
-                  data.checklists.some(
-                    (c) => c.active && c.templateId === s.templateId && c.id === i.checklistId,
-                  ),
+                  i.active && data.checklists.some((c) => c.id === i.checklistId && checklistApplies(c, s)),
               )
               .sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
             const shiftDone = shiftTasks.filter((i) =>
@@ -267,6 +286,20 @@ export function Work(props: PageProps & { initialTab?: string }) {
             ).length
             const pct = shiftTasks.length ? Math.round((shiftDone / shiftTasks.length) * 100) : 0
             const open = !collapsedShifts[s.id]
+            const overdue = shiftTasks.filter(
+              (item) =>
+                item.dueTime &&
+                checklistDue(s, item.dueTime) <= data.now &&
+                !data.results.some(
+                  (result) =>
+                    result.shiftId === s.id &&
+                    result.itemId === item.id &&
+                    ['DONE', 'REVIEW'].includes(result.status),
+                ),
+            ).length
+            const counts = data.reports.filter(
+              (report) => report.shiftId === s.id && report.reportStatus !== 'DRAFT',
+            )
             return (
               <div className="shift-day" key={s.id}>
                 <button
@@ -285,6 +318,10 @@ export function Work(props: PageProps & { initialTab?: string }) {
                       <ChevronDown size={16} className={`accordion-chevron ${open ? 'open' : ''}`} />
                     </span>
                   </div>
+                  <small>
+                    {s.team?.join(', ') || 'Chưa xếp người'} · {overdue} quá hạn · {counts.length} báo cáo
+                    kiểm kê
+                  </small>
                   <div className="fill-bar">
                     <i style={{ width: `${pct}%` }} />
                   </div>
@@ -305,6 +342,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
                           <div className="list-row" key={i.id}>
                             <div>
                               <strong>{i.name}</strong>
+                              {i.instructions && <small>{i.instructions}</small>}
                               {i.dueTime && (
                                 <small>
                                   Hạn {i.dueTime}
@@ -386,7 +424,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
         </Panel>
       )}
       {catalog === 'Mẫu checklist' && (
-        <Dialog title="Mẫu checklist" onClose={() => setCatalog(undefined)}>
+        <Panel className="stack-sm">
           <SectionTitle
             title="Quản lý mẫu checklist"
             sub={`${activeChecklists.length} mẫu đang áp dụng · ${totalActiveChecklistItems} công việc`}
@@ -489,6 +527,9 @@ export function Work(props: PageProps & { initialTab?: string }) {
                           <Button variant="secondary" size="sm" onClick={() => openTemplate(c)}>
                             <Pencil size={15} /> Sửa
                           </Button>
+                          <Button variant="secondary" size="sm" onClick={() => openTemplate(c, true)}>
+                            Nhân bản
+                          </Button>
                           <Button
                             variant="danger"
                             size="sm"
@@ -516,7 +557,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
               )
             })}
           </div>
-        </Dialog>
+        </Panel>
       )}
       {catalog === 'Danh mục nguyên liệu' && (
         <Dialog title="Danh mục nguyên liệu" onClose={() => setCatalog(undefined)}>
@@ -915,6 +956,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
                 .map((row) => ({
                   name: row.name.trim(),
                   dueTime: row.dueTime || undefined,
+                  instructions: row.instructions?.trim() || undefined,
                   requiresReview: row.requiresReview,
                   requiresPhoto: row.requiresPhoto,
                 }))
@@ -929,6 +971,9 @@ export function Work(props: PageProps & { initialTab?: string }) {
                 {
                   name: v.name,
                   templateId: v.shift,
+                  applyFrom: v.applyFrom || undefined,
+                  applyTo: v.applyTo || undefined,
+                  assignedEmployeeId: v.assignedEmployeeId || undefined,
                   requiresReview: v.requiresReview === 'on',
                   requiresPhoto: v.requiresPhoto === 'on',
                   items: configs.map((row) => row.name),
@@ -940,13 +985,19 @@ export function Work(props: PageProps & { initialTab?: string }) {
             }}
           >
             <Field label="Tên mẫu">
-              <input name="name" required defaultValue={current?.name} />
+              <input
+                name="name"
+                required
+                defaultValue={templateCopy ? `Bản sao ${templateCopy.name}`.slice(0, 150) : current?.name}
+              />
             </Field>
             <Field label="Mẫu ca">
               <select
                 name="shift"
                 defaultValue={
-                  current?.templateId ?? data.templates.find((t) => t.active)?.id ?? data.templates[0]?.id
+                  formTemplate?.templateId ??
+                  data.templates.find((t) => t.active)?.id ??
+                  data.templates[0]?.id
                 }
               >
                 {data.templates.map((t) => (
@@ -956,16 +1007,40 @@ export function Work(props: PageProps & { initialTab?: string }) {
                 ))}
               </select>
             </Field>
+            <div className="v25-field-grid">
+              <Field label="Áp dụng từ ngày">
+                <input type="date" name="applyFrom" defaultValue={formTemplate?.applyFrom} />
+              </Field>
+              <Field label="Áp dụng đến ngày">
+                <input type="date" name="applyTo" defaultValue={formTemplate?.applyTo} />
+              </Field>
+            </div>
+            <Field label="Giao cho">
+              <select name="assignedEmployeeId" defaultValue={formTemplate?.assignedEmployeeId ?? ''}>
+                <option value="">Cả ca</option>
+                {data.employees
+                  .filter((employee) => employee.active && employee.role !== 'OWNER')
+                  .map((employee) => (
+                    <option key={employee.id} value={employee.id}>
+                      {employee.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
             <label className="checkbox">
               <input
                 type="checkbox"
                 name="requiresReview"
-                defaultChecked={current?.requiresReview ?? false}
+                defaultChecked={formTemplate?.requiresReview ?? false}
               />{' '}
               Yêu cầu quản lý kiểm tra công việc
             </label>
             <label className="checkbox">
-              <input type="checkbox" name="requiresPhoto" defaultChecked={current?.requiresPhoto ?? false} />{' '}
+              <input
+                type="checkbox"
+                name="requiresPhoto"
+                defaultChecked={formTemplate?.requiresPhoto ?? false}
+              />{' '}
               Yêu cầu ảnh minh chứng mặc định
             </label>
             <div className="checklist-editor-head">
@@ -1028,6 +1103,18 @@ export function Work(props: PageProps & { initialTab?: string }) {
                       ×
                     </Button>
                   </div>
+                  <Field label={`Hướng dẫn công việc ${idx + 1}`}>
+                    <textarea
+                      value={row.instructions ?? ''}
+                      maxLength={1000}
+                      onChange={(e) => {
+                        const instructions = e.target.value
+                        setItemDrafts((previous) =>
+                          previous.map((entry, i) => (i === idx ? { ...entry, instructions } : entry)),
+                        )
+                      }}
+                    />
+                  </Field>
                   <div className="checklist-editor-opts">
                     <Field label="Hạn">
                       <input
@@ -1577,6 +1664,7 @@ export function More(
         checkoutReminder: v.checkoutReminder === 'on',
         gpsEnabled: v.gpsEnabled === 'on',
         networkEnabled: v.networkEnabled === 'on',
+        staffWasteEnabled: v.staffWasteEnabled === 'on',
         latitude: Number(v.latitude),
         longitude: Number(v.longitude),
         radius: Number(v.radius),
@@ -1612,6 +1700,21 @@ export function More(
         </div>
       ) : (
         <div className="admin-more-hub">
+          {can(data, 'employees') && (
+            <Button variant="secondary" onClick={() => go('employees')}>
+              Nhân viên
+            </Button>
+          )}
+          {can(data, 'ingredients.edit') && (
+            <Button variant="secondary" onClick={() => go('more/production')}>
+              Sản xuất
+            </Button>
+          )}
+          {canPayroll && (
+            <Button variant="secondary" onClick={() => go('shifts/payroll')}>
+              Tiền lương
+            </Button>
+          )}
           <button
             type="button"
             className="admin-hub-link admin-push-link"
@@ -1642,6 +1745,11 @@ export function More(
             </span>
             {!pushDevice.currentDevice && identity?.push && <span aria-hidden="true">›</span>}
           </button>
+          {canReports && (
+            <Button variant="secondary" onClick={() => go('more/reports-v25')}>
+              Kho, sản xuất và lương
+            </Button>
+          )}
           {canReports && (
             <button type="button" className="admin-report-preview" onClick={() => setTab('Báo cáo')}>
               <strong>Báo cáo</strong>
@@ -1891,6 +1999,13 @@ export function More(
             <Info size={18} aria-hidden="true" /> Các thay đổi có hiệu lực sau khi lưu
           </p>
           <form className="settings-form" key={settings.version} onSubmit={updateSettings}>
+            <section className="settings-section">
+              <h3>Kho và hao hụt</h3>
+              <label className="v25-check">
+                <input type="checkbox" name="staffWasteEnabled" defaultChecked={settings.staffWasteEnabled} />{' '}
+                Cho nhân viên gửi báo cáo hao hụt
+              </label>
+            </section>
             <section className="settings-section">
               <h3>Thông tin cửa hàng</h3>
               <Field label="Tên cửa hàng">

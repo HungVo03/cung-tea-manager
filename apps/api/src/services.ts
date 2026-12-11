@@ -6,6 +6,7 @@ import {
   employeeInput,
   attendanceApprovalInput,
   checklistDue,
+  stockCountConfigInput,
   inputs,
   permissions,
   roleSchema,
@@ -43,6 +44,7 @@ import {
   handleInventoryReversal,
   handleStockReportReview,
   handleStockReportSubmission,
+  reviewWholeStockReport,
 } from './inventory-v25.ts'
 import {
   confirmPayrollPeriodV25,
@@ -115,10 +117,11 @@ export const writeRoutes = {
   'inventory-receipt-confirm': ['POST'],
   'inventory-batches': ['POST', 'PATCH'],
   'production-orders': ['POST'],
-  'inventory-waste': ['POST'],
+  'inventory-waste': ['POST', 'PATCH'],
   recipes: ['POST', 'PATCH'],
   'stock-reports': ['POST'],
   'stock-report-reviews': ['POST'],
+  'stock-count-config': ['PATCH'],
   'stock-batches': ['POST'],
   notifications: ['POST', 'PATCH'],
   devices: ['POST', 'PATCH'],
@@ -288,6 +291,28 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
             : staffList
         }
         const tasks = tasksFor(db, s)
+        for (const item of tasks) {
+          if (
+            !item.dueTime ||
+            db.ChecklistResults.some(
+              (result) =>
+                result.shiftId === s.id &&
+                result.itemId === item.id &&
+                ['DONE', 'REVIEW'].includes(result.status),
+            )
+          )
+            continue
+          const due = Date.parse(checklistDue(s, item.dueTime))
+          const untilDue = due - clock.getTime()
+          if (untilDue < 0 || untilDue > 15 * 60000) continue
+          const assigned = db.ChecklistTemplates.find(
+            (template) => template.id === item.checklistId,
+          )?.assignedEmployeeId
+          job('checklist-item-soon', `${s.id}_${item.id}`, () => {
+            for (const employeeId of shiftStaffIds.filter((id) => !assigned || id === assigned))
+              notify(db, employeeId, 'Checklist sắp đến hạn', item.name, 'today', now)
+          })
+        }
         const hasUnfinished = tasks.some(
           (item) =>
             !db.ChecklistResults.some(
@@ -318,7 +343,17 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
               )
                 continue
               job(`rule:${rule.id}`, `${s.id}_${item.id}`, () =>
-                notifyRule(rule, targetIds(rule, 'work'), 'work', `${s.name} · ${item.name}`),
+                notifyRule(
+                  rule,
+                  targetIds(
+                    rule,
+                    'work',
+                    db.ChecklistTemplates.find((template) => template.id === item.checklistId)
+                      ?.assignedEmployeeId,
+                  ),
+                  'work',
+                  `${s.name} · ${item.name}`,
+                ),
               )
             }
           } else if (rule.trigger === 'BEFORE_SHIFT_END_CHECKLIST') {
@@ -513,6 +548,7 @@ export function assertWriteAuthorized(
   if (
     resource === 'ingredients' ||
     resource === 'inventory-adjustments' ||
+    resource === 'stock-count-config' ||
     resource === 'inventory-reversals' ||
     resource === 'inventory-receipts' ||
     resource === 'inventory-receipt-confirm' ||
@@ -522,7 +558,8 @@ export function assertWriteAuthorized(
   )
     return right('ingredients.edit')
   if (resource === 'inventory-waste') {
-    assertWasteAuthorized(db, me, body)
+    if (method === 'PATCH') right('ingredients.edit')
+    else assertWasteAuthorized(db, me, body)
     return
   }
   if (resource === 'stock-reports') {
@@ -1185,7 +1222,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
     }
     requireThat(previous, 'Bạn chưa chấm công vào.')
     if (previous.outAt) return previous
-    const outstanding = tasksFor(db, shift).filter(
+    const outstanding = tasksFor(db, shift, me.id).filter(
       (item) =>
         !db.ChecklistResults.some(
           (r) =>
@@ -1500,6 +1537,20 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'checklists') {
     right('work.edit')
+    const scope = (input: { applyFrom?: string; applyTo?: string; assignedEmployeeId?: string }) => {
+      requireThat(
+        !input.applyFrom || !input.applyTo || input.applyFrom <= input.applyTo,
+        'Khoảng ngày giao việc không hợp lệ.',
+        400,
+      )
+      if (input.assignedEmployeeId)
+        requireThat(byId(db.Employees, input.assignedEmployeeId).active, 'Nhân viên đã ngừng hoạt động.', 400)
+      return {
+        applyFrom: input.applyFrom,
+        applyTo: input.applyTo,
+        assignedEmployeeId: input.assignedEmployeeId,
+      }
+    }
     if (method === 'DELETE') {
       const existing = byId(db.ChecklistTemplates, id)
       const hasVersion =
@@ -1525,6 +1576,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
       const checklist = update(byId(db.ChecklistTemplates, id), {
         name: req.name,
         templateId: req.templateId,
+        ...scope(req),
         requiresReview: req.requiresReview ?? false,
         requiresPhoto: req.requiresPhoto ?? false,
         ...(req.active !== undefined ? { active: req.active } : {}),
@@ -1536,6 +1588,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
             requiresReview: req.reviewItems?.includes(itemName),
             requiresPhoto: req.photoItems?.includes(itemName),
             dueTime: req.dueItems?.find((entry) => entry.name === itemName)?.dueTime,
+            instructions: undefined,
           }))
       const dedupedConfigs = Array.from(new Map(configs.map((c) => [c.name, c])).values())
       const activeNames = new Set(dedupedConfigs.map((c) => c.name))
@@ -1555,6 +1608,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
           : req.photoItems
             ? req.photoItems.includes(x.name)
             : x.requiresPhoto
+        const instructions = req.itemConfigs ? cfg?.instructions : x.instructions
         const dueTime = req.itemConfigs
           ? cfg?.dueTime
           : req.dueItems
@@ -1565,9 +1619,10 @@ export function mutate(db: Tables, input: Mutation): unknown {
           x.order !== order ||
           x.requiresReview !== requiresReview ||
           x.requiresPhoto !== requiresPhoto ||
-          x.dueTime !== dueTime
+          x.dueTime !== dueTime ||
+          x.instructions !== instructions
         )
-          update(x, { active, order, requiresReview, requiresPhoto, dueTime }, false)
+          update(x, { active, order, requiresReview, requiresPhoto, dueTime, instructions }, false)
       })
       dedupedConfigs.forEach((cfg, idx) => {
         if (!items.some((x) => x.name === cfg.name))
@@ -1579,6 +1634,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
             requiresReview: cfg.requiresReview,
             requiresPhoto: cfg.requiresPhoto,
             dueTime: cfg.dueTime,
+            instructions: cfg.instructions,
           })
       })
       audit(checklist.id, `Cập nhật mẫu checklist: ${checklist.name}`)
@@ -1589,6 +1645,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
     const checklist = insert(db.ChecklistTemplates, {
       name: req.name,
       templateId: req.templateId,
+      ...scope(req),
       active: true,
       requiresReview: req.requiresReview ?? false,
       requiresPhoto: req.requiresPhoto ?? false,
@@ -1600,6 +1657,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
           requiresReview: req.reviewItems?.includes(itemName),
           requiresPhoto: req.photoItems?.includes(itemName),
           dueTime: req.dueItems?.find((entry) => entry.name === itemName)?.dueTime,
+          instructions: undefined,
         }))
     const dedupedConfigs = Array.from(new Map(configs.map((c) => [c.name, c])).values())
     dedupedConfigs.forEach((cfg, idx) => {
@@ -1611,6 +1669,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         requiresReview: cfg.requiresReview,
         requiresPhoto: cfg.requiresPhoto,
         dueTime: cfg.dueTime,
+        instructions: cfg.instructions,
       })
     })
     audit(checklist.id, `Tạo mẫu checklist: ${checklist.name}`)
@@ -1644,7 +1703,8 @@ export function mutate(db: Tables, input: Mutation): unknown {
     const req = inputs[resource].parse(body),
       shift = byId(activeShifts(db), req.shiftId)
     ownShift(shift.id)
-    const item = tasksFor(db, shift).find((x) => x.id === req.itemId)
+    requireThat(me.role !== 'OWNER', 'Chủ quán chỉ kiểm tra checklist.', 403)
+    const item = tasksFor(db, shift, me.id).find((x) => x.id === req.itemId)
     requireThat(item, 'Công việc không thuộc ca này.')
     const previous = db.ChecklistResults.find((x) => x.shiftId === shift.id && x.itemId === req.itemId)
     if (previous?.status === 'DONE' || previous?.status === 'REVIEW') return previous
@@ -1699,6 +1759,27 @@ export function mutate(db: Tables, input: Mutation): unknown {
       ...req,
     })
   }
+  if (resource === 'stock-count-config') {
+    right('ingredients.edit')
+    const req = stockCountConfigInput.parse(body)
+    requireThat(
+      new Set(req.items.map((entry) => entry.id)).size === req.items.length,
+      'Danh sách có mặt hàng trùng.',
+      400,
+    )
+    for (const entry of req.items) {
+      const item = byId(db.Ingredients, entry.id)
+      requireThat(
+        item.active && item.version === entry.version,
+        'Danh sách mặt hàng vừa thay đổi. Mở lại cấu hình.',
+        409,
+      )
+    }
+    for (const entry of req.items)
+      update(byId(db.Ingredients, entry.id), { staffCountEnabled: entry.enabled, order: entry.order }, false)
+    audit('stock-count-config', 'Cập nhật danh sách kiểm kê đầu ca')
+    return { count: req.items.length }
+  }
   if (resource === 'inventory-adjustments') {
     right('ingredients.edit')
     const res = handleInventoryAdjustment(db, me, body, now)
@@ -1737,7 +1818,16 @@ export function mutate(db: Tables, input: Mutation): unknown {
     return res
   }
   if (resource === 'inventory-waste') {
-    const res = handleInventoryWaste(db, me, body, now, notify)
+    if (method === 'PATCH') requireThat(id, 'Thiếu mã báo cáo hao hụt.', 400)
+    const res = handleInventoryWaste(
+      db,
+      me,
+      body,
+      now,
+      notify,
+      undefined,
+      method === 'PATCH' ? id : undefined,
+    )
     audit(res.document.id, 'Ghi nhận hao hụt')
     return res
   }
@@ -1750,6 +1840,14 @@ export function mutate(db: Tables, input: Mutation): unknown {
     return { ...res.report, details: res.details, alerts: res.alerts }
   }
   if (resource === 'stock-report-reviews') {
+    if (db.StockReports.some((report) => report.id === id)) {
+      const res = reviewWholeStockReport(db, me, id, body, now)
+      const recount = res.report.reportStatus === 'DRAFT'
+      const title = recount ? 'Yêu cầu kiểm kê lại' : 'Kiểm kê đã được duyệt'
+      notify(db, res.report.employeeId, title, res.reason || res.report.date, 'work', now)
+      audit(res.report.id, res.reason ? `${title} · ${res.reason}` : title)
+      return res
+    }
     const res = handleStockReportReview(db, me, id, body, now)
     audit(res.detail.id, `Đối soát kiểm kê (${res.detail.reconcileStatus ?? ''})`)
     return res

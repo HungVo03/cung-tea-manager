@@ -5460,3 +5460,74 @@ summary.staff-history-row {
     transition: none !important;
   }
 }
+.v25-form-fields,
+.v25-receipt-line {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.v25-receipt-line {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.v25-receipt-line legend {
+  padding-inline: 4px;
+  font-weight: 600;
+}
+
+.v25-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+  gap: 10px;
+}
+
+.v25-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.v25-check input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+.v25-page {
+  min-width: 0;
+}
+.v25-list-row {
+  border-block-start: 1px solid var(--border);
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.v25-list-row small,
+.v25-metrics small {
+  display: block;
+  color: var(--text-muted);
+}
+.v25-row-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.v25-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 134px), 1fr));
+  gap: 8px;
+}
+.v25-metrics strong {
+  display: block;
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.v25-list-row .v25-attention {
+  color: var(--bad-deep);
+}

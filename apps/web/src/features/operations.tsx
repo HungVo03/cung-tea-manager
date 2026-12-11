@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  checklistApplies,
   isStockBatchShiftId,
   type ShiftView,
   type Tables,
@@ -3024,9 +3025,7 @@ export function Today({ data, save, token, flash }: PageProps) {
         .filter(
           (x) =>
             x.active &&
-            data.checklists.some(
-              (c) => c.active && c.id === x.checklistId && c.templateId === shift.templateId,
-            ),
+            data.checklists.some((c) => c.id === x.checklistId && checklistApplies(c, shift, data.me.id)),
         )
         .sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
     : []
@@ -3038,16 +3037,34 @@ export function Today({ data, save, token, flash }: PageProps) {
     return r?.status !== 'DONE' && r?.status !== 'REVIEW'
   }).length
   const isLastInShift = shift ? (data.shiftTeammatesWorking?.[shift.id] ?? 0) === 0 : false
-  const activeIngredients = data.ingredients
-    .filter((x) => x.active)
-    .sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
-  const stockReport = data.reports.find((r) => r.shiftId === shift?.id)
-  const stock = Boolean(stockReport)
+  const stockReport = data.reports.find((r) => r.shiftId === shift?.id && r.employeeId === data.me.id)
+  const stock = Boolean(stockReport && stockReport.reportStatus !== 'DRAFT')
   const submittedStock = stockReport ? data.stock.filter((x) => x.reportId === stockReport.id) : []
+  const assignedIds = stockReport?.assignedIngredientIds
+  const activeIngredients = data.ingredients
+    .filter((x) => (assignedIds ? assignedIds.includes(x.id) : x.active && x.staffCountEnabled !== false))
+    .sort((a, b) =>
+      assignedIds
+        ? assignedIds.indexOf(a.id) - assignedIds.indexOf(b.id)
+        : (a.order ?? 99999) - (b.order ?? 99999),
+    )
+  const savedDraft = new Map(
+    stock
+      ? []
+      : submittedStock
+          .filter((line) => line.reconcileStatus !== 'RECOUNT_REQUIRED')
+          .map((line) => [line.ingredientId, line]),
+  )
+  const getDraft = (id: string) => {
+    const persisted = savedDraft.get(id)
+    return (
+      stockDraft[id] ??
+      (persisted ? { ...persisted, checked: true } : { quantity: 0, good: true, note: '', checked: false })
+    )
+  }
   const stockTotal = activeIngredients.length
-  const stockDone = stock ? stockTotal : activeIngredients.filter((x) => stockDraft[x.id]?.checked).length
+  const stockDone = stock ? stockTotal : activeIngredients.filter((x) => getDraft(x.id).checked).length
   const stockPercent = stockTotal ? Math.round((stockDone / stockTotal) * 100) : 0
-  const getDraft = (id: string) => stockDraft[id] ?? { quantity: 0, good: true, note: '', checked: false }
   useEffect(() => {
     setChoice('')
     setStockFilter('Tất cả')
@@ -3074,7 +3091,7 @@ export function Today({ data, save, token, flash }: PageProps) {
     setCustomQuantity('')
   }
   const amounts = activeIngredients.map((x) => {
-    const sent = submittedStock.find((item) => item.ingredientId === x.id)
+    const sent = stock ? submittedStock.find((item) => item.ingredientId === x.id) : undefined
     const d = getDraft(x.id)
     const quantity = sent?.quantity ?? d.quantity
     const checked = stock ? Boolean(sent) : d.checked
@@ -3113,16 +3130,19 @@ export function Today({ data, save, token, flash }: PageProps) {
   const outCount = amounts.filter((x) => x.checked && x.status === 'OUT').length
   const lowCount = amounts.filter((x) => x.checked && x.status === 'LOW').length
   const stockRemaining = stockTotal - stockDone
-  const sendStock = async () => {
-    if (!shift || stock || stockRemaining || !stockTotal || sendingStock) return
+  const sendStock = async (draft = false) => {
+    if (!shift || stock || (!draft && stockRemaining) || !stockTotal || sendingStock) return
     setSendingStock(true)
     try {
       const saved = await save('stock-reports', {
         shiftId: shift.id,
-        items: activeIngredients.map((x) => {
-          const d = getDraft(x.id)
-          return { ingredientId: x.id, quantity: d.quantity, good: d.good, note: d.note }
-        }),
+        reportStatus: draft ? 'DRAFT' : 'SUBMITTED',
+        items: activeIngredients
+          .filter((item) => getDraft(item.id).checked)
+          .map((x) => {
+            const d = getDraft(x.id)
+            return { ingredientId: x.id, quantity: d.quantity, good: d.good, note: d.note }
+          }),
       })
       if (saved) setUndo(undefined)
     } finally {
@@ -3132,6 +3152,18 @@ export function Today({ data, save, token, flash }: PageProps) {
   const localInput = (v: string) => new Date(Date.parse(v) + 7 * 3600000).toISOString().slice(0, 16)
   return (
     <div className="today-mobile">
+      {data.staffWasteEnabled &&
+        data.ingredients.some(
+          (item) => item.active && item.itemType === 'PREPARED_PRODUCT' && item.staffWasteAllowed,
+        ) && (
+          <a className="btn btn-secondary" href="#history/waste">
+            Báo cáo hao hụt
+          </a>
+        )}
+      {stockReport?.reportStatus === 'SUBMITTED' && <p role="status">Kiểm kê chờ chủ quán duyệt</p>}
+      {submittedStock.some((line) => line.reconcileStatus === 'RECOUNT_REQUIRED') && (
+        <p role="status">Chủ quán yêu cầu kiểm kê lại</p>
+      )}
       <div className="staff-today-hero">
         <div className={`today-compact-shift ${event && !event.outAt ? 'is-working' : ''}`}>
           {shift ? (
@@ -3420,6 +3452,7 @@ export function Today({ data, save, token, flash }: PageProps) {
                 >
                   <span>
                     {task.name}
+                    {task.instructions && <small>{task.instructions}</small>}
                     {result?.status === 'REWORK' && (
                       <small className="rework-note">
                         {result.note?.trim()
@@ -3474,6 +3507,16 @@ export function Today({ data, save, token, flash }: PageProps) {
           >
             {stock ? 'Đã gửi ✓' : sendingStock ? 'Đang gửi…' : 'Gửi báo cáo'}
           </Button>
+          {!stock && stockDone > 0 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={sendingStock}
+              onClick={() => void sendStock(true)}
+            >
+              Lưu nháp
+            </Button>
+          )}
         </div>
       )}
       {modal === 'issue' && shift && (
@@ -3669,11 +3712,12 @@ export function Today({ data, save, token, flash }: PageProps) {
     </div>
   )
 }
-const historyFilters = ['Tất cả', 'Chấm công', 'Checklist', 'Nguyên liệu'] as const
+const historyFilters = ['Tất cả', 'Chấm công', 'Checklist', 'Nguyên liệu', 'Hao hụt', 'Lương'] as const
 type HistoryFilter = (typeof historyFilters)[number]
 
 export function History({ data, save, ...props }: PageProps) {
   const [filter, setFilter] = useState<HistoryFilter>('Tất cả')
+  const [historyDay, setHistoryDay] = useState('')
   const [view, setView] = useState<'requests' | 'shifts' | 'stock'>()
   const [edit, setEdit] = useState<Tables['Attendance'][number]>()
   const shifts = new Map(data.shifts.map((shift) => [shift.id, shift]))
@@ -3882,8 +3926,75 @@ export function History({ data, save, ...props }: PageProps) {
       ),
     })
   }
+
+  for (const doc of data.inventoryDocuments ?? []) {
+    if (doc.docType !== 'WASTE' || doc.actorId !== data.me.id) continue
+    const line = doc.lines[0]
+    const item = data.ingredients.find((entry) => entry.id === line?.itemId)
+    timeline.push({
+      key: doc.id,
+      day: doc.docDate,
+      at: Date.parse(doc.createdAt),
+      type: 'Hao hụt',
+      content: (
+        <article className="staff-history-card v25-list-row">
+          <h2>Hao hụt · {item?.name ?? 'Thành phẩm'}</h2>
+          <p>
+            {doc.docDate} · {String(line?.qty ?? '')} {item?.unit} ·{' '}
+            {doc.status === 'PENDING_REVIEW'
+              ? 'Chờ duyệt'
+              : doc.status === 'CONFIRMED'
+                ? 'Đã xác nhận'
+                : 'Đã từ chối'}
+          </p>
+          <a href="#history/waste">Xem báo cáo hao hụt</a>
+        </article>
+      ),
+    })
+  }
+  for (const transaction of data.payrollTransactions ?? []) {
+    if (transaction.txType !== 'ADVANCE' || transaction.employeeId !== data.me.id) continue
+    timeline.push({
+      key: transaction.id,
+      day: localDay(transaction.createdAt),
+      at: Date.parse(transaction.createdAt),
+      type: 'Lương',
+      content: (
+        <article className="staff-history-card v25-list-row">
+          <h2>Đề nghị ứng lương</h2>
+          <p>
+            {localDay(transaction.createdAt)} · {money(transaction.requestedAmount ?? 0)}
+          </p>
+          <a href="#shifts/payroll">Xem trạng thái ứng lương</a>
+        </article>
+      ),
+    })
+  }
+  const payPeriods = new Set(
+    data.payroll.filter((detail) => detail.employeeId === data.me.id).map((detail) => detail.periodId),
+  )
+  for (const period of data.periods) {
+    if (!payPeriods.has(period.id) || !['CONFIRMED', 'PAID'].includes(period.status)) continue
+    timeline.push({
+      key: period.id,
+      day: period.to,
+      at: Date.parse(period.confirmedAt ?? period.updatedAt),
+      type: 'Lương',
+      content: (
+        <article className="staff-history-card v25-list-row">
+          <h2>Phiếu lương · {period.name}</h2>
+          <p>
+            {period.from} → {period.to}
+          </p>
+          <a href="#shifts/payroll">Xem phiếu lương</a>
+        </article>
+      ),
+    })
+  }
   const visible = timeline
-    .filter((item) => filter === 'Tất cả' || item.type === filter)
+    .filter(
+      (item) => (!historyDay || item.day === historyDay) && (filter === 'Tất cả' || item.type === filter),
+    )
     .sort(
       (a, b) =>
         Number(Boolean(b.priority)) - Number(Boolean(a.priority)) ||
@@ -3942,6 +4053,9 @@ export function History({ data, save, ...props }: PageProps) {
         </>
       ) : (
         <>
+          <Field label="Ngày hoạt động">
+            <input type="date" value={historyDay} onChange={(event) => setHistoryDay(event.target.value)} />
+          </Field>
           <fieldset className="staff-pills staff-history-filters no-scrollbar" aria-label="Lọc lịch sử">
             {historyFilters.map((value) => (
               <button
