@@ -9,6 +9,7 @@
 - T68. Schema V2.5 bổ sung cột kho và checklist, giữ layout cũ. Kiểm thử round-trip dữ liệu hư cấu; chưa đối soát trên bản sao Google Sheets thực tế. Phạm vi mã gồm `apps/web/src`, `apps/api/src`, `packages/contracts/src/index.ts`, `scripts/sheets.ts` và `tests`.
 - Kiểm thử trực tiếp trên demo. Đã bấm đăng nhập, nhập phiếu hai dòng và thấy tồn tăng, tạo checklist và thấy mẫu mới. Playwright kiểm tra xung đột 409, sản xuất và Excel, duyệt kiểm kê/hao hụt, bàn phím và viewport 360/390/768/1440 px. Log giữ trong `.data` của worktree.
 - Kết quả kiểm thử. Vitest 239/239, typecheck, lint và build đạt. Lint còn 7 cảnh báo non-null assertion ở test lương đã có từ nhánh nền. Playwright chạy toàn bộ lượt đầu đạt 80/89. Chín ca lỗi ở lượt đầu đều đã chạy lại đạt. Ca mới về cấu hình kiểm kê và giao mẫu checklist cũng đạt. Chưa có một lượt chạy mới đạt toàn bộ cùng lúc.
+- Commit triển khai `46c913e`. Tab [nâng cấp kho](https://docs.google.com/spreadsheets/d/1KuXOHI_IKefyN5k9SwI_XuYphohI4bbjQ0FohKZ3Veo/edit#gid=246810123) đã cập nhật bằng chứng T68, T69, T71, T72, T74, T76, T77, T84 và T86. T86 đang nghiệm thu, T85 giữ BLOCKED.
 - Còn mở. Đối soát migration và tải trên Google Sheets môi trường thử, thiết bị thật, tích hợp AI provider T85 và nghiệm thu đầy đủ. Chưa deploy production, chưa chạy migration dữ liệu thật.
 
 ## T67–T86 — Nghiệm thu Cưng Tea Manager V2.5, 09/12/2026
