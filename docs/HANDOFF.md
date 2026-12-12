@@ -800,3 +800,11 @@
 - Quyền production `firebaseauth.users.delete` chưa cấp cho tài khoản dịch vụ Worker. Nếu Firebase hoặc lưu trữ lỗi giữa các bước, có thể cần thao tác lại; các bước xóa được thiết kế để thử lại. Chưa xác minh xóa tài khoản Firebase thật và Sheets thật trên bản sao.
 - Kế tiếp: xác nhận và cấp đúng quyền còn thiếu, kiểm tra lại, triển khai Worker, smoke test, xác minh nghiệp vụ với dữ liệu thử phù hợp; cập nhật bảng theo dõi.
 
+
+### T125 — Triển khai production
+
+- Đã cấp bổ sung đúng `firebaseauth.users.delete` vào vai trò `TeaEmployeeProvisioning` của Worker sau khi được chủ quán đồng ý, xác minh vai trò gồm quyền tạo, đọc và xóa.
+- Commit mã `a3d9c9d1` trên nhánh `codex/t124-employee-delete` đã push, Worker version `0e384a1c-0ff1-4542-920e-3e5cb599c23b`. Trang chủ trả 200, OpenAPI có `account-delete`, workspace không đăng nhập trả 401. Bảng theo dõi T125 ghi `Chờ xác minh production`.
+- Vitest 254/254 trước các kiểm thử bổ sung; 17/17 kiểm thử mục tiêu sau cập nhật, TypeScript, build và Wrangler dry-run đạt. Playwright 4/4 đạt sau khi chạy lại riêng. Chưa thử xóa bằng tài khoản chủ quán trên production, chưa đối chiếu luồng Firebase/Sheets thật hoặc ảnh thực tế. Bản sao lưu và lịch sử phiên bản cũ vẫn có thể chứa dữ liệu nhân viên.
+- Bản phát hành không bao gồm thay đổi bảng lương T124 đang làm dở trong worktree khác. Cần thử xóa bằng nhân viên thử và tài khoản chủ quán phù hợp, kiểm tra giữ báo cáo kho và Firebase, rồi cập nhật trạng thái.
+
