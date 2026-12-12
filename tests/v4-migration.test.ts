@@ -180,6 +180,7 @@ describe('V4 DB migration & audit', () => {
     expect(auditV25Migration(emptyDb, emptyRes.migrated).ok).toBe(true)
 
     const source = seed(new Date('2026-12-08T03:00:00Z'))
+    source.Shifts.reverse()
     if (source.StockReportDetails[0]) {
       source.StockReportDetails[0].quantity = 0
     }

@@ -15,6 +15,17 @@ import { empty } from '../apps/api/src/domain'
 import { seed } from '../apps/api/src/seed'
 import type { Tables } from '../packages/contracts/src/index'
 
+it('yêu cầu phản hồi vị trí dòng mới với biểu thức fields hợp lệ', async () => {
+  const client = new GoogleClient({ SHEETS_ID: 'test', GOOGLE_CLIENT_EMAIL: '', GOOGLE_PRIVATE_KEY: '' })
+  const request = vi.spyOn(client, 'request').mockResolvedValue(new Response('{}'))
+  await client.batch([], ['Ingredients!A2:A2'])
+  const url = new URL(String(request.mock.calls[0][0]))
+  expect(url.searchParams.get('fields')).toBe(
+    'updatedSpreadsheet(sheets(properties(sheetId),data(startRow,startColumn,rowData(values(userEnteredValue)))))',
+  )
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body)).responseRanges).toEqual(['Ingredients!A2:A2'])
+})
+
 it('đọc và ghi tab tinh gọn trong một lô có marker', async () => {
   const db = seed(new Date('2026-12-04T03:00:00Z'))
   const columns = {

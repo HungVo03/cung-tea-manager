@@ -444,8 +444,8 @@ export function auditV25Migration(
   const errors: string[] = []
   let preservedTables = 0
   for (const table of tableNames) {
-    const beforeIds = before[table].map((r) => r.id)
-    const afterIds = after[table].map((r) => r.id)
+    const beforeIds = before[table].map((r) => r.id).sort()
+    const afterIds = after[table].map((r) => r.id).sort()
     if (beforeIds.length !== afterIds.length || beforeIds.some((id, i) => id !== afterIds[i])) {
       errors.push(`Bảng ${table} lệch ID hoặc số lượng bản ghi (${beforeIds.length} -> ${afterIds.length}).`)
     } else {

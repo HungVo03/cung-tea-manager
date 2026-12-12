@@ -1177,7 +1177,7 @@ export class GoogleClient {
       ? { includeSpreadsheetInResponse: true, responseRanges, responseIncludeGridData: true }
       : {}
     const fields =
-      'updatedSpreadsheet(sheets(properties(sheetId),data(startRow,startColumn,rowData(values(userEnteredValue))))'
+      'updatedSpreadsheet(sheets(properties(sheetId),data(startRow,startColumn,rowData(values(userEnteredValue)))))'
     const query = responseRanges.length ? `?${new URLSearchParams({ fields })}` : ''
     return this.request(this.url(`:batchUpdate${query}`), {
       method: 'POST',

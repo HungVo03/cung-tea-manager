@@ -778,3 +778,8 @@
 - Bản sao lưu Google Sheets `1UPyYDhMkHDdFVqV6L2dUnxrxrF5rxpV0G3hoKpJZzKY`; bản thử `1JqiMaADKaAI5KyQcBo1MzpwpJeIH1_hXiQNTq07Sak0`. Bản thử đã bổ sung cột và 5 bảng: kiểm tra 28/28 header, đối chiếu toàn bộ vùng dữ liệu gốc 23/23 bảng với bản sao lưu; chưa kiểm chứng đọc/ghi từ ứng dụng bằng service account. Sao lưu là ảnh chụp lúc tạo, cần sao lưu lại khi dừng ghi trước cutover.
 - Sửa hiển thị nút chủ quán điều chỉnh giờ trên giao diện mới, bảng báo cáo kiểm kê có ngữ nghĩa HTML phù hợp; formatter và lint đạt (14 cảnh báo). Typecheck và 249/249 Vitest đạt; Playwright báo thành công 2/2 luồng T87 và kiểm kê.
 - Còn chặn: thiếu biến kết nối Sheets của service account trong shell để thử adapter đọc/ghi bản sao; cần thử trên bản sao, xác minh đóng băng và backup lại trước nâng cấp production. Chưa merge/push main, chưa deploy production.
+
+### T122 — Kiểm tra Sheets thật trên bản sao (Codex, 12/12/2026)
+- Bản thử `1JqiMaADKaAI5KyQcBo1MzpwpJeIH1_hXiQNTq07Sak0`: adapter đọc 28 nhóm, ghi/đọc nguyên liệu, chứng từ, sổ kho, kỳ lương và cột thưởng/khấu trừ; đối chiếu toàn vẹn 28 nhóm đạt. Dữ liệu thử chỉ có trên bản sao.
+- Sửa biểu thức `fields` thiếu ngoặc gây HTTP 400 khi ghi thêm dòng, bổ sung test; sửa audit so sánh tập ID thay vì thứ tự ca và bổ sung test. Vitest mục tiêu 31/31, typecheck và lint các tệp sửa đạt; dry-run worker bảo trì đạt.
+- Production chưa chuyển đổi; kế tiếp tạm dừng API/cron, xác minh ngừng ghi, sao lưu mới, nâng cấp schema, kiểm tra và triển khai. Bản sao lưu trước bảo trì `1UPyYDhMkHDdFVqV6L2dUnxrxrF5rxpV0G3hoKpJZzKY` là ảnh chụp cũ, cần tạo bản mới.
