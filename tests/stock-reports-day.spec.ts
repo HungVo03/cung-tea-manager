@@ -1,5 +1,24 @@
 import { expect, test } from '@playwright/test'
 
+test('nút nhắc và phần hướng dẫn không chồng nhau trên mobile', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-owner'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#stock')
+  const panel = page.locator('.stock-count-panel')
+  await panel.getByLabel('Ngày kiểm kê').fill('2020-01-01')
+  const button = panel.getByRole('button', { name: 'Nhắc nhân viên kiểm kê' })
+  const help = panel.locator('.stock-reminder-help')
+  const config = panel.getByRole('button', { name: 'Cấu hình danh sách kiểm kê' })
+  await expect(help).toContainText('Không xác định được một ca')
+  const buttonBox = await button.boundingBox()
+  const helpBox = await help.boundingBox()
+  const configBox = await config.boundingBox()
+  expect(buttonBox && helpBox && configBox).toBeTruthy()
+  if (!buttonBox || !helpBox || !configBox) throw new Error('Missing layout boxes')
+  expect(helpBox.y).toBeGreaterThanOrEqual(buttonBox.y + buttonBox.height)
+  expect(configBox.y).toBeGreaterThanOrEqual(helpBox.y + helpBox.height)
+})
+
 test('chỉ hiển thị báo cáo nhân viên đã gửi theo ngày, không hiện danh sách cấu hình', async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-owner'))
   await page.route('**/api/v1/workspace', async (route) => {
