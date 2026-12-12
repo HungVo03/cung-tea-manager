@@ -791,3 +791,12 @@
 - Đã kiểm tra các thay đổi Sheets và migration bằng 31 kiểm thử mục tiêu; bộ kiểm thử trước đó 249/249, typecheck và build đạt. Hai luồng trình duyệt được báo đạt; chưa xác minh thao tác thực tế có đăng nhập hoặc thông báo đẩy trên điện thoại.
 - Tiếp theo: xác minh các nghiệp vụ thật bằng tài khoản phù hợp, đặc biệt kiểm kê, duyệt, bảng lương và thông báo đẩy trên điện thoại; theo dõi vận hành sau triển khai.
 
+
+## T125 — Xóa nhân viên và sửa kiểm kê mobile (12/12/2026)
+
+- Phụ trách Codex. Worktree `C:/Users/HUNG VO/.codex/worktrees/t124-employee-delete/cungteamanager`, nhánh `codex/t124-employee-delete`. Chưa triển khai production.
+- Thêm xóa mềm giữ lịch sử, xóa vĩnh viễn tài khoản và lịch sử cá nhân, giới hạn chủ quán và yêu cầu xác nhận. Giữ giao dịch kho chung, ẩn danh người thực hiện. Các bản sao lưu và lịch sử phiên bản Google Sheets trước đó không bị xóa. Cải thiện bố cục hướng dẫn kiểm kê trên mobile.
+- Kiểm thử đã chạy trước bổ sung kiểm tra kho: 254/254 Vitest, typecheck, build và Wrangler dry-run đạt; 4/4 Playwright mobile đạt sau khi chạy lại riêng (lần đầu một test timeout khi chạy đồng thời với toàn bộ Vitest). Các test API, Drive, R2 và duyệt kiểm kê sau xóa đã chạy mục tiêu và đạt.
+- Quyền production `firebaseauth.users.delete` chưa cấp cho tài khoản dịch vụ Worker. Nếu Firebase hoặc lưu trữ lỗi giữa các bước, có thể cần thao tác lại; các bước xóa được thiết kế để thử lại. Chưa xác minh xóa tài khoản Firebase thật và Sheets thật trên bản sao.
+- Kế tiếp: xác nhận và cấp đúng quyền còn thiếu, kiểm tra lại, triển khai Worker, smoke test, xác minh nghiệp vụ với dữ liệu thử phù hợp; cập nhật bảng theo dõi.
+

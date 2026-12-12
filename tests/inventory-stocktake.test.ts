@@ -41,6 +41,38 @@ function setup() {
 }
 
 describe('T71 Shift Start Stocktake & Reconciliation (INV-02/03)', () => {
+  it('giữ báo cáo kho sau xóa nhân viên và không gửi thông báo đến tài khoản đã xóa', async () => {
+    const { app, getDb, shiftId } = setup()
+    const items = getDb().Ingredients.slice(0, 3)
+    const submit = await app.request('/api/v1/stock-reports', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer demo-employee-1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shiftId,
+        reportStatus: 'SUBMITTED',
+        items: items.map((item) => ({ ingredientId: item.id, quantity: 20, good: true, note: '' })),
+      }),
+    })
+    expect(submit.status).toBe(200)
+    const employee = getDb().Employees.find((row) => row.id === 'employee-1')
+    if (!employee) throw new Error('Thiếu nhân viên')
+    const deleted = await app.request(`/api/v1/account-delete/${employee.id}`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version: employee.version }),
+    })
+    expect(deleted.status).toBe(200)
+    const report = getDb().StockReports.find((row) => row.shiftId === shiftId)
+    if (!report) throw new Error('Thiếu báo cáo đã giữ lại')
+    expect(report.employeeId).toBe('system')
+    const review = await app.request(`/api/v1/stock-report-reviews/${report.id}`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'RECOUNT', version: report.version, note: 'Đếm lại' }),
+    })
+    expect(review.status).toBe(200)
+    expect(getDb().Notifications.some((row) => row.employeeId === 'system')).toBe(false)
+  })
   it('chỉ cập nhật tồn sau khi duyệt toàn bộ, lưu riêng số đếm và số xác nhận', async () => {
     const { app, getDb, shiftId } = setup()
     const items = getDb().Ingredients.slice(0, 3)

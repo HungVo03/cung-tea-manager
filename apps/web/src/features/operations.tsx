@@ -156,7 +156,8 @@ export function Employees({
   const [avatarUrl, setAvatarUrl] = useState('')
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [detail, setDetail] = useState<Tables['Employees'][number]>()
-  const [accountAction, setAccountAction] = useState<'reset' | 'deactivate'>()
+  const [accountAction, setAccountAction] = useState<'reset' | 'deactivate' | 'delete'>()
+  const [deleteConfirmation, setDeleteConfirmation] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
   const close = () => {
     setEditing(undefined)
@@ -534,7 +535,7 @@ export function Employees({
               </Button>
             </div>
           )}
-          {data.me.role === 'OWNER' && detail.role !== 'OWNER' && detail.employmentStatus !== 'PENDING' && (
+          {data.me.role === 'OWNER' && detail.role !== 'OWNER' && (
             <div className="actions">
               {production && identity && detail.active && (
                 <Button variant="secondary" onClick={() => setAccountAction('reset')}>
@@ -543,29 +544,55 @@ export function Employees({
               )}
               {detail.employmentStatus !== 'LEFT' && (
                 <Button variant="secondary" onClick={() => setAccountAction('deactivate')}>
-                  Xóa tài khoản
+                  Xóa mềm
                 </Button>
               )}
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setDeleteConfirmation('')
+                  setAccountAction('delete')
+                }}
+              >
+                Xóa vĩnh viễn
+              </Button>
             </div>
           )}
         </EmployeeDetail>
       )}
       {detail && accountAction && (
         <Dialog
-          title={accountAction === 'reset' ? 'Cấp lại mật khẩu' : 'Xóa tài khoản'}
+          title={
+            accountAction === 'reset'
+              ? 'Cấp lại mật khẩu'
+              : accountAction === 'delete'
+                ? 'Xóa vĩnh viễn nhân viên'
+                : 'Xóa mềm nhân viên'
+          }
           onClose={() => setAccountAction(undefined)}
         >
           <p>
             {accountAction === 'reset'
               ? `Gửi liên kết đặt lại mật khẩu đến ${detail.email}?`
-              : `Ngừng đăng nhập của ${detail.name}? Lịch sử ca làm, chấm công và lương vẫn được giữ lại.`}
+              : accountAction === 'delete'
+                ? `Xóa vĩnh viễn ${detail.name}, tài khoản đăng nhập và lịch sử cá nhân. Giao dịch kho chung được giữ lại và ẩn danh người thực hiện. Bản sao lưu và lịch sử phiên bản cũ vẫn có thể chứa dữ liệu này. Thao tác không thể hoàn tác. Nhập XÓA để xác nhận.`
+                : `Ngừng đăng nhập của ${detail.name}? Lịch sử ca làm, chấm công và lương vẫn được giữ lại.`}
           </p>
+          {accountAction === 'delete' && (
+            <Field label="Nhập XÓA để xác nhận">
+              <input
+                value={deleteConfirmation}
+                onChange={(event) => setDeleteConfirmation(event.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+          )}
           <div className="actions">
             <Button variant="secondary" onClick={() => setAccountAction(undefined)} disabled={accountBusy}>
               Hủy
             </Button>
             <Button
-              disabled={accountBusy}
+              disabled={accountBusy || (accountAction === 'delete' && deleteConfirmation !== 'XÓA')}
               onClick={() => {
                 setAccountBusy(true)
                 const action =
@@ -579,7 +606,10 @@ export function Employees({
                           flash(error.message, true)
                           return false
                         })
-                    : save(`account-deactivate/${detail.id}`, { version: detail.version })
+                    : save(
+                        `${accountAction === 'delete' ? 'account-delete' : 'account-deactivate'}/${detail.id}`,
+                        { version: detail.version },
+                      )
                 void action
                   .then((success) => {
                     if (success) {

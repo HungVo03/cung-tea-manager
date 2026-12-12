@@ -193,7 +193,7 @@ export function auditV4Database(db: Tables): V4AuditReport {
   }
   for (const row of db.StockReports) {
     checkFk('StockReports', 'shiftId', row.shiftId, shiftIds, isStockBatchShiftId)
-    checkFk('StockReports', 'employeeId', row.employeeId, empIds)
+    checkFk('StockReports', 'employeeId', row.employeeId, empIds, (value) => value === 'system')
   }
   for (const row of db.StockReportDetails) {
     checkFk('StockReportDetails', 'reportId', row.reportId, reportIds)

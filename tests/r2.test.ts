@@ -15,12 +15,17 @@ describe('R2 production storage', () => {
           ? { arrayBuffer: async () => value.bytes, httpMetadata: { contentType: value.contentType } }
           : null
       }),
+      delete: vi.fn(async (key: string) => {
+        objects.delete(key)
+      }),
     } as unknown as R2Bucket
     const uploads = r2Uploads(bucket)
     const id = await uploads.save('example.png', 'image/png', new Uint8Array([1, 2, 3]))
     expect(id).toMatch(/^r2-/)
     expect(await uploads.load(id)).toEqual({ bytes: new Uint8Array([1, 2, 3]), contentType: 'image/png' })
     expect(await uploads.load('r2-missing')).toBeNull()
+    await uploads.remove(id)
+    expect(await uploads.load(id)).toBeNull()
   })
   it('backs up the database without device tokens', async () => {
     const put = vi.fn().mockResolvedValue(undefined)

@@ -5853,6 +5853,10 @@ summary.staff-history-row {
   width: 100%;
   justify-content: center;
 }
+.stock-reminder-help {
+  display: block;
+  margin: 8px 0;
+}
 .stock-overview-panel .empty {
   border: 1px solid var(--border);
   border-radius: 10px;
