@@ -783,3 +783,11 @@
 - Bản thử `1JqiMaADKaAI5KyQcBo1MzpwpJeIH1_hXiQNTq07Sak0`: adapter đọc 28 nhóm, ghi/đọc nguyên liệu, chứng từ, sổ kho, kỳ lương và cột thưởng/khấu trừ; đối chiếu toàn vẹn 28 nhóm đạt. Dữ liệu thử chỉ có trên bản sao.
 - Sửa biểu thức `fields` thiếu ngoặc gây HTTP 400 khi ghi thêm dòng, bổ sung test; sửa audit so sánh tập ID thay vì thứ tự ca và bổ sung test. Vitest mục tiêu 31/31, typecheck và lint các tệp sửa đạt; dry-run worker bảo trì đạt.
 - Production chưa chuyển đổi; kế tiếp tạm dừng API/cron, xác minh ngừng ghi, sao lưu mới, nâng cấp schema, kiểm tra và triển khai. Bản sao lưu trước bảo trì `1UPyYDhMkHDdFVqV6L2dUnxrxrF5rxpV0G3hoKpJZzKY` là ảnh chụp cũ, cần tạo bản mới.
+# T123 — Triển khai V2.5 production (2026-12-12)
+
+- Phụ trách: Codex. Trạng thái: đã triển khai; nhánh `codex/t67-v25-ui-flows`, commit ứng dụng `679ca183` đã cập nhật `origin/main`.
+- Sao lưu Sheets production sau khi bật bảo trì: `1HhaWqkTvemsxOvM-ohbjit9HE2F7kV9KtiZSdRKuy9E`. Đã thử nâng cấp trên bản sao và kiểm tra 28 bảng, 824 bản ghi; sau đó thêm cột và 5 bảng vào production, kiểm tra toàn vẹn lại thành công.
+- Worker production version `ecaf1c67-e1ff-4983-857f-f7b471d8e2bb`; bảo trì đã kết thúc. Kiểm tra `/`, `/api/v1/config`, `/api/v1/openapi.json` trả 200; `/api/v1/workspace` chưa đăng nhập trả 401.
+- Đã kiểm tra các thay đổi Sheets và migration bằng 31 kiểm thử mục tiêu; bộ kiểm thử trước đó 249/249, typecheck và build đạt. Hai luồng trình duyệt được báo đạt; chưa xác minh thao tác thực tế có đăng nhập hoặc thông báo đẩy trên điện thoại.
+- Tiếp theo: xác minh các nghiệp vụ thật bằng tài khoản phù hợp, đặc biệt kiểm kê, duyệt, bảng lương và thông báo đẩy trên điện thoại; theo dõi vận hành sau triển khai.
+
