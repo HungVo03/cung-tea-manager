@@ -204,7 +204,7 @@ export function LucianToast({
   toast,
   onDismiss,
 }: {
-  toast?: { message: string; error: boolean; id: number }
+  toast?: { title?: string; message: string; error: boolean; id: number }
   onDismiss: () => void
 }) {
   const cardRef = useRef<HTMLDivElement>(null)
@@ -297,7 +297,8 @@ export function LucianToast({
           )}
         </span>
         <span className="u435-tx">
-          <b>{toast.message}</b>
+          <b>{toast.title ?? (toast.error ? 'Thao tác chưa thành công' : 'Thông báo')}</b>
+          <span>{toast.message}</span>
         </span>
         <button type="button" className="u435-x" aria-label="Đóng thông báo" onClick={onDismiss}>
           <X size={15} />
@@ -591,11 +592,11 @@ export function NotificationCenter({
   onClose: () => void
   onMarkAllRead: () => void
   bellRef?: RefObject<HTMLButtonElement | null>
-  children: (filter: 'all' | 'unread') => ReactNode
+  children: (filter: 'all' | 'unread' | 'shift' | 'stock') => ReactNode
 }) {
   const [mounted, setMounted] = useState(open)
   const [closing, setClosing] = useState(false)
-  const [filter, setFilter] = useState<'all' | 'unread'>('all')
+  const [filter, setFilter] = useState<'all' | 'unread' | 'shift' | 'stock'>('all')
   const { enabled: soundEnabled, toggle: toggleSound } = useBrandSoundSetting()
   const closeTimer = useRef<number | undefined>(undefined)
   const panelRef = useRef<HTMLElement>(null)
@@ -664,7 +665,7 @@ export function NotificationCenter({
         <div className="u074-head notification-header">
           <div>
             <h2>Thông báo</h2>
-            <p>{unread ? `${unread} thông báo chưa đọc` : 'Bạn đã xem hết thông báo'}</p>
+            <p>{unread ? `${unread} mới` : 'Đã đọc hết'}</p>
           </div>
           <div className="u074-head-actions">
             <button
@@ -720,11 +721,32 @@ export function NotificationCenter({
           >
             Chưa đọc{unread > 0 ? ` (${unread})` : ''}
           </button>
+          <button
+            type="button"
+            role="tab"
+            className="u074-tab"
+            aria-selected={filter === 'shift'}
+            onClick={() => setFilter('shift')}
+          >
+            Ca làm
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="u074-tab"
+            aria-selected={filter === 'stock'}
+            onClick={() => setFilter('stock')}
+          >
+            Nguyên liệu
+          </button>
           <button type="button" className="u074-all" disabled={unread === 0} onClick={onMarkAllRead}>
             Đánh dấu tất cả đã đọc
           </button>
         </div>
         {children(filter)}
+        <button type="button" className="notification-show-all" onClick={() => setFilter('all')}>
+          Xem tất cả thông báo <span aria-hidden="true">›</span>
+        </button>
       </section>
     </div>
   )

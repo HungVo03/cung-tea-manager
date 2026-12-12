@@ -232,7 +232,7 @@ export function AttendanceDiff({
       <div>
         <small>Giờ đề nghị</small>
         <strong>
-          {time(request.inAt)} – {time(request.outAt)}
+          {date(request.inAt)} {time(request.inAt)} – {date(request.outAt)} {time(request.outAt)}
         </strong>
       </div>
       {delta !== undefined && (

@@ -29,7 +29,7 @@ function predictedCost(lines: RecipeLine[], items: Map<string, Item>, other: num
   return total
 }
 
-function RecipeDialog({
+export function RecipeDialog({
   output,
   recipe,
   items,
@@ -82,7 +82,7 @@ function RecipeDialog({
       >
         <strong>{output.name}</strong>
         <div className="v25-field-grid">
-          <Field label={`Sản lượng chuẩn (${output.unit})`}>
+          <Field label={`Số thành phẩm từ 1 mẻ (${output.unit})`}>
             <input
               type="number"
               min="0.000001"
@@ -220,7 +220,7 @@ function RecipeDialog({
   )
 }
 
-function CookDialog({
+export function CookDialog({
   output,
   recipe,
   items,
@@ -289,6 +289,7 @@ function CookDialog({
               onChange={(e) => {
                 setBatches(Number(e.target.value))
                 setActual({})
+                setOutputQty(undefined)
                 setOther(recipe.defaultOtherCost * Number(e.target.value))
               }}
               required
@@ -316,7 +317,8 @@ function CookDialog({
           </Field>
         </div>
         <small>
-          Tối đa {maximum ?? 'chưa xác định'} mẻ · Sản lượng chuẩn {displayNumber.format(standard)}{' '}
+          1 mẻ tạo ra {displayNumber.format(recipe.standardOutputQty)} {recipe.outputUnit} · Tối đa{' '}
+          {maximum ?? 'chưa xác định'} mẻ · Sản lượng dự kiến {displayNumber.format(standard)}{' '}
           {recipe.outputUnit}
         </small>
         {lines.map((line, index) => {
@@ -358,8 +360,13 @@ function CookDialog({
   )
 }
 
-export function ProductionPage({ data, save, go }: PageProps & { go: (route: string) => void }) {
-  const [tab, setTab] = useState('Công thức')
+export function ProductionPage({
+  data,
+  save,
+  go,
+  embedded = false,
+}: PageProps & { go: (route: string) => void; embedded?: boolean }) {
+  const [tab, setTab] = useState(embedded ? 'Tồn và hạn dùng' : 'Nấu thành phẩm')
   const [dialog, setDialog] = useState<{ item: Item; cook?: Recipe }>()
   const items = new Map(data.ingredients.map((item) => [item.id, item]))
   const products = data.ingredients.filter((item) => item.active && item.itemType === 'PREPARED_PRODUCT')
@@ -380,13 +387,19 @@ export function ProductionPage({ data, save, go }: PageProps & { go: (route: str
         <SectionTitle
           title="Sản xuất"
           action={
-            <Button size="sm" variant="secondary" onClick={() => go('more')}>
-              Về Thêm
-            </Button>
+            !embedded && (
+              <Button size="sm" variant="secondary" onClick={() => go('stock/prepared')}>
+                Về Thành phẩm
+              </Button>
+            )
           }
         />
-        <Tabs tabs={['Công thức', 'Tồn và hạn dùng', 'Lịch sử']} current={tab} onChange={setTab} />
-        {tab === 'Công thức' &&
+        <Tabs
+          tabs={embedded ? ['Tồn và hạn dùng', 'Lịch sử'] : ['Nấu thành phẩm', 'Tồn và hạn dùng', 'Lịch sử']}
+          current={tab}
+          onChange={setTab}
+        />
+        {tab === 'Nấu thành phẩm' &&
           (products.length === 0 ? (
             <Empty action={<Button onClick={() => go('stock/prepared')}>Thêm thành phẩm</Button>}>
               Tạo thành phẩm để bắt đầu.
@@ -411,9 +424,11 @@ export function ProductionPage({ data, save, go }: PageProps & { go: (route: str
                       : 'Chưa có công thức'}
                   </small>
                   <div className="row-wrap">
-                    <Button size="sm" variant="secondary" onClick={() => setDialog({ item })}>
-                      {recipe ? 'Sửa công thức' : 'Thêm công thức'}
-                    </Button>
+                    {!recipe && (
+                      <Button size="sm" variant="secondary" onClick={() => go('stock/prepared')}>
+                        Thiết lập công thức
+                      </Button>
+                    )}
                     {recipe && (
                       <Button size="sm" onClick={() => setDialog({ item, cook: recipe })}>
                         Nấu mẻ mới

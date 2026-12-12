@@ -1,7 +1,8 @@
 import { useState } from 'react'
+import { Check, Leaf, Package } from 'lucide-react'
 import type { Tables } from '../../../../packages/contracts/src/index'
-import { Dialog, Field } from '../components/ui'
-import { FormActions, type Save, useForm } from './operations'
+import { Button, Dialog, Field } from '../components/ui'
+import { type Save, useForm } from './operations'
 
 type Item = Tables['Ingredients'][number]
 
@@ -33,9 +34,9 @@ export function StockCountConfig({ items, save, close }: { items: Item[]; save: 
     setDraft((previous) => previous.map((row) => (row.id === id ? { ...row, ...patch } : row)))
 
   return (
-    <Dialog title="Danh sách kiểm kê đầu ca" onClose={() => !busy && close()}>
+    <Dialog className="stock-config-dialog" title="Danh sách kiểm kê đầu ca" onClose={() => !busy && close()}>
       <form
-        className="stack-sm"
+        className="stock-config-form"
         onSubmit={(event) => {
           event.preventDefault()
           if (busy || !valid || touched.length === 0) return
@@ -49,7 +50,12 @@ export function StockCountConfig({ items, save, close }: { items: Item[]; save: 
         <p className="muted">Áp dụng cho báo cáo tạo sau khi lưu.</p>
         <div className="v25-field-grid">
           <Field label="Tìm mặt hàng">
-            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+            <input
+              type="search"
+              placeholder="Tìm mặt hàng..."
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
           </Field>
           <Field label="Loại mặt hàng">
             <select value={filter} onChange={(event) => setFilter(event.target.value)}>
@@ -67,14 +73,17 @@ export function StockCountConfig({ items, save, close }: { items: Item[]; save: 
           )
             return null
           return (
-            <div className="v25-row-heading v25-list-row" key={row.id}>
-              <label className="v25-check">
+            <div className="stock-config-row" key={row.id}>
+              <label className="stock-config-item">
                 <input
                   type="checkbox"
                   checked={row.enabled}
                   onChange={(event) => change(row.id, { enabled: event.target.checked })}
                 />
-                {item.name}
+                <span className="stock-config-icon" aria-hidden="true">
+                  {item.itemType === 'PREPARED_PRODUCT' ? <Package size={22} /> : <Leaf size={22} />}
+                </span>
+                <strong>{item.name}</strong>
               </label>
               <Field label={`Thứ tự ${item.name}`}>
                 <input
@@ -89,12 +98,11 @@ export function StockCountConfig({ items, save, close }: { items: Item[]; save: 
             </div>
           )
         })}
-        <FormActions
-          busy={busy}
-          disabled={!valid || touched.length === 0}
-          close={close}
-          label="Lưu danh sách kiểm kê"
-        />
+        <div className="stock-config-footer">
+          <Button type="submit" disabled={busy || !valid || touched.length === 0}>
+            <Check size={18} /> {busy ? 'Đang lưu…' : 'Lưu thay đổi'}
+          </Button>
+        </div>
       </form>
     </Dialog>
   )

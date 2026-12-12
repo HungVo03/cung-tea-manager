@@ -7,6 +7,7 @@ import {
   attendanceApprovalInput,
   checklistDue,
   stockCountConfigInput,
+  catalogCreateInput,
   inputs,
   permissions,
   roleSchema,
@@ -24,6 +25,7 @@ import {
   attendanceTotals,
   calculatePayroll,
   classify,
+  ensureMonthlyPayrollPeriod,
   ipAllowed,
   isCommitMarker,
   localInstant,
@@ -98,7 +100,7 @@ export const writeRoutes = {
   'shift-templates': ['POST', 'PATCH'],
   shifts: ['POST', 'PATCH', 'DELETE'],
   'shift-registrations': ['POST', 'PATCH'],
-  'attendance-events': ['POST'],
+  'attendance-events': ['POST', 'PATCH'],
   'attendance-approvals': ['PATCH'],
   'attendance-requests': ['POST', 'PATCH'],
   'salary-rates': ['POST'],
@@ -111,6 +113,7 @@ export const writeRoutes = {
   checklists: ['POST', 'PATCH', 'DELETE'],
   'checklist-results': ['POST', 'PATCH'],
   ingredients: ['POST', 'PATCH'],
+  'catalog-create': ['POST'],
   'inventory-adjustments': ['POST'],
   'inventory-reversals': ['POST'],
   'inventory-receipts': ['POST', 'PATCH'],
@@ -216,7 +219,7 @@ export function runJobs(db: Tables, clock: Date, manual = false) {
     shiftReminder = settings?.shiftReminderMinutes ?? 30,
     stockReminder = settings?.stockReminderMinutes ?? 15,
     checklistReminder = settings?.checklistReminderMinutes ?? 30
-  let count = 0
+  let count = ensureMonthlyPayrollPeriod(db, clock) ? 1 : 0
   const job = (key: string, slot: string, task: () => void) => {
     if (db.ScheduledJobs.some((x) => x.key === key && x.slot === slot && x.status === 'DONE')) return
     task()
@@ -478,7 +481,19 @@ export function assertWriteAuthorized(
   if (resource === 'restore' || resource === 'account-deactivate') return owner()
   if (resource === 'jobs' || resource === 'settings') return right('settings')
   if (resource === 'notifications') {
-    if (method === 'POST') return right('settings')
+    if (method === 'POST') {
+      const req = extraInputs.broadcast.parse(body)
+      if ('kind' in req) {
+        requireThat(
+          allowed(db, me, 'work.review') ||
+            (req.kind === 'checklist' ? allowed(db, me, 'work.edit') : allowed(db, me, 'ingredients.edit')),
+          'Bạn không có quyền nhắc nhân viên.',
+          403,
+        )
+        return
+      }
+      return right('settings')
+    }
     return
   }
   if (resource === 'roles') return right('settings.roles')
@@ -547,6 +562,7 @@ export function assertWriteAuthorized(
   if (resource === 'checklist-results' && method === 'PATCH') return right('work.review')
   if (
     resource === 'ingredients' ||
+    resource === 'catalog-create' ||
     resource === 'inventory-adjustments' ||
     resource === 'stock-count-config' ||
     resource === 'inventory-reversals' ||
@@ -1152,6 +1168,36 @@ export function mutate(db: Tables, input: Mutation): unknown {
     return row
   }
   if (resource === 'attendance-events') {
+    if (method === 'PATCH') {
+      owner()
+      const event = byId(db.Attendance, id)
+      const shift = byId(db.Shifts, event.shiftId)
+      const req = patchInputs['attendance-events'].parse(body)
+      requireThat(!locked(shift.date), 'Kỳ lương của ca này đã khóa.')
+      requireThat(
+        req.inAt < req.outAt &&
+          req.breakMinutes <= Math.floor((Date.parse(req.outAt) - Date.parse(req.inAt)) / 60000),
+        'Giờ công điều chỉnh không hợp lệ.',
+      )
+      const before = { inAt: event.inAt, outAt: event.outAt, breakMinutes: event.breakMinutes }
+      const updated = update(event, {
+        inAt: req.inAt,
+        outAt: req.outAt,
+        breakMinutes: req.breakMinutes,
+        ...attendanceTotals(shift, req.inAt, req.outAt, req.breakMinutes, db.Settings[0]?.lateGrace ?? 0),
+      })
+      audit(
+        event.id,
+        JSON.stringify({
+          before,
+          inAt: req.inAt,
+          outAt: req.outAt,
+          breakMinutes: req.breakMinutes,
+          reason: req.reason,
+        }),
+      )
+      return updated
+    }
     const req = inputs[resource].parse(body),
       shift = byId(activeShifts(db), req.shiftId)
     ownShift(shift.id)
@@ -1193,7 +1239,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
     if (req.action === 'in') {
       if (previous) return previous
       requireThat(
-        !db.Attendance.some((a) => a.employeeId === me.id && !a.outAt),
+        !db.Attendance.some((a) => {
+          if (a.employeeId !== me.id || a.outAt) return false
+          const oldShift = db.Shifts.find((s) => s.id === a.shiftId)
+          return !oldShift || oldShift.date >= shift.date || oldShift.endsAt > shift.startsAt
+        }),
         'Bạn còn ca chưa chấm công ra.',
       )
       const created = insert(db.Attendance, {
@@ -1312,7 +1362,9 @@ export function mutate(db: Tables, input: Mutation): unknown {
   if (resource === 'attendance-requests') {
     if (method === 'POST') {
       const req = inputs[resource].parse(body)
-      const event = req.attendanceId ? byId(db.Attendance, req.attendanceId) : undefined
+      const event = req.attendanceId
+        ? byId(db.Attendance, req.attendanceId)
+        : db.Attendance.find((a) => a.employeeId === me.id && a.shiftId === req.shiftId)
       requireThat(event || req.shiftId, 'Chọn ca hoặc bản ghi chấm công.')
       if (event) requireThat(event.employeeId === me.id, 'Bạn chỉ có thể điều chỉnh giờ công của mình.', 403)
       const shift = byId(activeShifts(db), event?.shiftId ?? req.shiftId)
@@ -1352,6 +1404,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
     const { status } = patchInputs['attendance-requests'].parse(body)
     requireThat(req.status === 'PENDING' && !locked(shift.date), 'Yêu cầu đã xử lý hoặc kỳ lương đã khóa.')
     if (status === 'APPROVED') {
+      event ??= db.Attendance.find((a) => a.shiftId === shift.id && a.employeeId === req.employeeId)
       if (!event) {
         requireThat(
           !db.Attendance.some((a) => a.shiftId === shift.id && a.employeeId === req.employeeId),
@@ -1477,9 +1530,23 @@ export function mutate(db: Tables, input: Mutation): unknown {
     const patch = patchInputs['payroll-periods'].parse(body)
     if (patch.status === undefined) {
       requireThat(period.status === 'ESTIMATED' || period.status === 'PENDING', 'Kỳ lương đã khóa.')
-      const detail = calculatePayroll(db, period).find((x) => x.attendanceId === patch.attendanceId)
+      const detail = calculatePayroll(db, period).find((x) =>
+        'employeeId' in patch ? x.employeeId === patch.employeeId : x.attendanceId === patch.attendanceId,
+      )
       requireThat(detail, 'Ngày công không nằm trong kỳ lương.', 404)
-      const allowance = patch.allowance ?? detail.allowance,
+      if ('employeeId' in patch) {
+        db.PayrollDetails = db.PayrollDetails.map((row) =>
+          row.periodId === period.id &&
+          row.employeeId === patch.employeeId &&
+          row.attendanceId !== detail.attendanceId
+            ? { ...row, allowance: 0, attendanceBonus: 0, performanceBonus: 0, deduction: 0 }
+            : row,
+        )
+      }
+      const attendanceBonus = patch.attendanceBonus ?? detail.attendanceBonus,
+        performanceBonus = patch.performanceBonus ?? detail.performanceBonus,
+        deduction = patch.deduction ?? detail.deduction,
+        allowance = patch.allowance ?? detail.allowance,
         bonus = patch.bonus ?? detail.bonus,
         adjustment = patch.adjustment ?? detail.adjustment
       db.PayrollDetails = db.PayrollDetails.filter((x) => x.id !== detail.id)
@@ -1488,7 +1555,11 @@ export function mutate(db: Tables, input: Mutation): unknown {
         allowance,
         bonus,
         adjustment,
-        total: detail.basePay + allowance + bonus + adjustment,
+        attendanceBonus,
+        performanceBonus,
+        deduction,
+        total:
+          detail.basePay + allowance + bonus + adjustment + attendanceBonus + performanceBonus - deduction,
       })
       update(period, {})
       audit(period.id, 'Điều chỉnh chi tiết kỳ lương')
@@ -1722,6 +1793,73 @@ export function mutate(db: Tables, input: Mutation): unknown {
       ))
         notify(db, person.id, 'Checklist chờ kiểm tra', `${shift.name} · ${item.name}`, 'work', now)
     return result
+  }
+  if (resource === 'catalog-create') {
+    right('ingredients.edit')
+    const req = catalogCreateInput.parse(body)
+    requireThat(
+      req.item.itemType === 'PREPARED_PRODUCT' ? !!req.recipe && !req.openingReceipt : !req.recipe,
+      'Dữ liệu công thức hoặc tồn đầu không phù hợp.',
+      400,
+    )
+    requireThat(
+      req.item.onHandQty == null && req.item.availableQty == null && req.item.averageUnitCost == null,
+      'Tồn kho phải được ghi qua chứng từ.',
+      400,
+    )
+    requireThat(
+      !req.item.displayUnit ||
+        req.item.displayUnit !== req.item.unit ||
+        (req.item.conversionFactor ?? 1) === 1,
+      'Đơn vị đóng gói trùng đơn vị cơ sở phải có hệ số 1.',
+      400,
+    )
+    requireThat(
+      !req.recipe ||
+        new Set(req.recipe.ingredients.map((line) => line.ingredientId)).size ===
+          req.recipe.ingredients.length,
+      'Nguyên liệu trong công thức không được trùng.',
+      400,
+    )
+    const draft = structuredClone(db)
+    const item = mutate(draft, {
+      ...input,
+      resource: 'ingredients',
+      body: { ...req.item, costStatus: 'UNKNOWN' },
+    }) as Tables['Ingredients'][number]
+    if (req.recipe)
+      handleRecipe(
+        draft,
+        me,
+        'POST',
+        undefined,
+        { ...req.recipe, outputItemId: item.id, outputUnit: item.unit },
+        now,
+      )
+    if (req.openingReceipt)
+      handleInventoryReceipt(
+        draft,
+        me,
+        'POST',
+        undefined,
+        {
+          docDate: req.openingReceipt.docDate,
+          status: 'CONFIRMED',
+          supplier: item.defaultSupplier,
+          lines: [
+            {
+              itemId: item.id,
+              qty: req.openingReceipt.qty,
+              unit: item.displayUnit || item.unit,
+              unitPrice: req.openingReceipt.unitPrice,
+              confirmOpeningZero: true,
+            },
+          ],
+        },
+        now,
+      )
+    Object.assign(db, draft)
+    return item
   }
   if (resource === 'ingredients') {
     right('ingredients.edit')
@@ -1974,8 +2112,34 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'notifications') {
     if (method === 'POST') {
-      right('settings')
       const req = extraInputs.broadcast.parse(body)
+      if ('kind' in req) {
+        requireThat(
+          allowed(db, me, 'work.review') ||
+            (req.kind === 'checklist' ? allowed(db, me, 'work.edit') : allowed(db, me, 'ingredients.edit')),
+          'Bạn không có quyền nhắc nhân viên.',
+          403,
+        )
+        const shift = activeShifts(db).find((item) => item.id === req.shiftId)
+        requireThat(shift, 'Không tìm thấy ca làm.', 404)
+        const recipients = [
+          ...new Set(activeRegistrations(db, shift.id).map((row) => row.employeeId)),
+        ].filter((employeeId) =>
+          db.Employees.some((employee) => employee.id === employeeId && employee.active),
+        )
+        requireThat(recipients.length, 'Ca này chưa có nhân viên được xếp.', 409)
+        for (const employeeId of recipients)
+          notify(
+            db,
+            employeeId,
+            req.kind === 'checklist' ? 'Nhắc hoàn thành checklist' : 'Nhắc kiểm kê đầu ca',
+            `${shift.name} · ${shift.date}: ${req.kind === 'checklist' ? 'Vui lòng kiểm tra và hoàn thành công việc checklist.' : 'Vui lòng kiểm kê và gửi báo cáo nguyên liệu.'}`,
+            'today',
+            now,
+          )
+        return { sent: true }
+      }
+      right('settings')
       for (const e of db.Employees.filter((e) => e.active))
         notify(db, e.id, req.title, req.body, 'today', now)
       return { sent: true }

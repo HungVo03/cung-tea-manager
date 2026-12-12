@@ -162,6 +162,28 @@ export function ipMatchesEntry(clientRaw: string, entryRaw: string): boolean {
 }
 export const ipAllowed = (clientRaw: string | undefined, allowedIps: string[]): boolean =>
   Boolean(clientRaw && allowedIps.some((entry) => ipMatchesEntry(clientRaw, entry)))
+export function monthlyPayrollBounds(day: string) {
+  const from = `${day.slice(0, 7)}-01`
+  const lastDay = new Date(`${from}T00:00:00.000Z`)
+  lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0)
+  return { from, to: lastDay.toISOString().slice(0, 10) }
+}
+
+export function ensureMonthlyPayrollPeriod(db: Tables, clock: Date) {
+  const { from, to } = monthlyPayrollBounds(vietnamDay(clock))
+  if (db.PayrollPeriods.some((period) => period.from <= to && from <= period.to)) return false
+
+  const [year, month] = from.split('-')
+  db.PayrollPeriods.push({
+    ...metadata(`pay-month-${year}-${month}`, clock.toISOString()),
+    name: `Tháng ${month}/${year}`,
+    from,
+    to,
+    status: 'ESTIMATED',
+  })
+  return true
+}
+
 export function calculatePayroll(db: Tables, period: Tables['PayrollPeriods'][number]) {
   return db.Attendance.flatMap((event) => {
     const date = db.Shifts.find((s) => s.id === event.shiftId)?.date
@@ -169,7 +191,14 @@ export function calculatePayroll(db: Tables, period: Tables['PayrollPeriods'][nu
     const hourly = rateFor(db, event.employeeId, date)
     const base = basePay(event.minutes, hourly)
     const adjustment = db.PayrollDetails.find((x) => x.periodId === period.id && x.attendanceId === event.id)
-    const { allowance = 0, bonus = 0, adjustment: extra = 0 } = adjustment ?? {}
+    const {
+      allowance = 0,
+      bonus = 0,
+      adjustment: extra = 0,
+      attendanceBonus = 0,
+      performanceBonus = 0,
+      deduction = 0,
+    } = adjustment ?? {}
     return [
       {
         ...metadata(`${period.id}_${event.id}`),
@@ -183,7 +212,10 @@ export function calculatePayroll(db: Tables, period: Tables['PayrollPeriods'][nu
         allowance,
         bonus,
         adjustment: extra,
-        total: base + allowance + bonus + extra,
+        attendanceBonus,
+        performanceBonus,
+        deduction,
+        total: base + allowance + bonus + extra + attendanceBonus + performanceBonus - deduction,
       },
     ]
   })

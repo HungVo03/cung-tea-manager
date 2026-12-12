@@ -2,6 +2,9 @@ import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Bell,
+  UsersRound,
+  Factory,
+  ReceiptText,
   ChevronDown,
   ClipboardList,
   Download,
@@ -90,6 +93,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
   const [tab, setTab] = useState(legacyStock ? 'Nguyên liệu' : 'Checklist')
   const [catalog, setCatalog] = useState<'Mẫu checklist' | 'Danh mục nguyên liệu'>()
   const [bulkBusy, setBulkBusy] = useState(false)
+  const [remindingShift, setRemindingShift] = useState('')
   const [edit, setEdit] = useState<Tables['Ingredients'][number] | 'new'>()
   const [template, setTemplate] = useState<Tables['ChecklistTemplates'][number] | 'new'>()
   const [templateCopy, setTemplateCopy] = useState<Tables['ChecklistTemplates'][number]>()
@@ -212,6 +216,27 @@ export function Work(props: PageProps & { initialTab?: string }) {
       setBulkBusy(false)
     }
   }
+  const dayTasks = shifts.flatMap((shift) =>
+    data.items
+      .filter(
+        (item) =>
+          item.active && data.checklists.some((c) => c.id === item.checklistId && checklistApplies(c, shift)),
+      )
+      .map((item) => ({
+        shift,
+        item,
+        result: data.results.find((r) => r.shiftId === shift.id && r.itemId === item.id),
+      })),
+  )
+  const dayDone = dayTasks.filter(({ result }) => result?.status === 'DONE').length
+  const dayReview = dayTasks.filter(({ result }) => result?.status === 'REVIEW').length
+  const dayOverdue = dayTasks.filter(
+    ({ shift, item, result }) =>
+      item.dueTime &&
+      checklistDue(shift, item.dueTime) <= data.now &&
+      !['DONE', 'REVIEW'].includes(result?.status ?? ''),
+  ).length
+  const dayPercent = dayTasks.length ? Math.round((dayDone / dayTasks.length) * 100) : 0
   const activeChecklists = data.checklists.filter((c) => c.active)
   const archivedChecklists = data.checklists.filter((c) => !c.active)
   const totalActiveChecklistItems = activeChecklists.reduce(
@@ -229,8 +254,8 @@ export function Work(props: PageProps & { initialTab?: string }) {
           <Tabs tabs={['Checklist', 'Nguyên liệu']} current={tab} onChange={setTab} />
         ) : (
           <Tabs
-            tabs={canEditWork ? ['Theo dõi', 'Danh sách mẫu'] : ['Theo dõi']}
-            current={catalog === 'Mẫu checklist' ? 'Danh sách mẫu' : 'Theo dõi'}
+            tabs={canEditWork ? ['Theo dõi ca', 'Danh sách mẫu'] : ['Theo dõi ca']}
+            current={catalog === 'Mẫu checklist' ? 'Danh sách mẫu' : 'Theo dõi ca'}
             onChange={(next) => setCatalog(next === 'Danh sách mẫu' ? 'Mẫu checklist' : undefined)}
           />
         )}
@@ -255,25 +280,54 @@ export function Work(props: PageProps & { initialTab?: string }) {
         )}
       </div>
       {tab === 'Checklist' && catalog !== 'Mẫu checklist' && (
-        <Panel className="tab-motion">
-          <SectionTitle
-            title="Tiến độ checklist"
-            sub="Theo dõi công việc theo ca."
-            action={
-              <input
-                type="date"
-                aria-label="Ngày checklist"
-                value={day}
-                onChange={(e) => setDay(e.target.value)}
-              />
-            }
-          />
-          {canReviewWork && eligible.length > 0 && (
-            <Button disabled={bulkBusy} onClick={() => void approveAll()}>
-              Duyệt tất cả ({eligible.length})
-            </Button>
+        <div className="work-monitor tab-motion">
+          <Panel className="work-progress">
+            <SectionTitle
+              title="Tiến độ checklist hôm nay"
+              action={
+                <input
+                  type="date"
+                  aria-label="Ngày checklist"
+                  value={day}
+                  onChange={(e) => setDay(e.target.value)}
+                />
+              }
+            />
+            <div className="work-progress-metrics">
+              <div>
+                <strong>{dayTasks.length}</strong>
+                <span>Tổng việc</span>
+              </div>
+              <div className="done">
+                <strong>{dayDone}</strong>
+                <span>Đã xong</span>
+              </div>
+              <div className="review">
+                <strong>{dayReview}</strong>
+                <span>Chờ duyệt</span>
+              </div>
+              <div className="overdue">
+                <strong>{dayOverdue}</strong>
+                <span>Quá hạn</span>
+              </div>
+            </div>
+            <div className="work-progress-total">
+              Tổng hoàn thành: {dayDone}/{dayTasks.length} việc ({dayPercent}%)
+            </div>
+            <div className="fill-bar">
+              <i style={{ width: `${dayPercent}%` }} />
+            </div>
+            {canReviewWork && eligible.length > 0 && (
+              <Button disabled={bulkBusy} onClick={() => void approveAll()}>
+                Duyệt tất cả ({eligible.length})
+              </Button>
+            )}
+          </Panel>
+          {!shifts.length && (
+            <Panel>
+              <Empty />
+            </Panel>
           )}
-          {!shifts.length && <Empty />}
           {shifts.map((s) => {
             const shiftTasks = data.items
               .filter(
@@ -301,7 +355,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
               (report) => report.shiftId === s.id && report.reportStatus !== 'DRAFT',
             )
             return (
-              <div className="shift-day" key={s.id}>
+              <div className="shift-day work-shift-card" key={s.id}>
                 <button
                   type="button"
                   className="shift-accordion-trigger"
@@ -314,7 +368,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
                       {time(s.endsAt)}
                     </h3>
                     <span className="staff-count">
-                      {shiftDone}/{shiftTasks.length}
+                      {shiftDone}/{shiftTasks.length} hoàn thành ({pct}%)
                       <ChevronDown size={16} className={`accordion-chevron ${open ? 'open' : ''}`} />
                     </span>
                   </div>
@@ -416,12 +470,28 @@ export function Work(props: PageProps & { initialTab?: string }) {
                         )
                       })}
                     </div>
+                    {(canReviewWork || canEditWork) && shiftTasks.length > 0 && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!!remindingShift}
+                        onClick={() => {
+                          setRemindingShift(s.id)
+                          void save('notifications', { kind: 'checklist', shiftId: s.id }).finally(() =>
+                            setRemindingShift(''),
+                          )
+                        }}
+                      >
+                        <Bell size={16} />{' '}
+                        {remindingShift === s.id ? 'Đang gửi...' : 'Nhắc nhân viên làm checklist'}
+                      </Button>
+                    )}
                   </div>
                 </div>
               </div>
             )
           })}
-        </Panel>
+        </div>
       )}
       {catalog === 'Mẫu checklist' && (
         <Panel className="stack-sm">
@@ -947,7 +1017,11 @@ export function Work(props: PageProps & { initialTab?: string }) {
         </Dialog>
       )}
       {template && (
-        <Dialog title={current ? 'Sửa mẫu checklist' : 'Thêm mẫu checklist'} onClose={close}>
+        <Dialog
+          title={current ? 'Sửa mẫu checklist' : 'Thêm mẫu checklist'}
+          onClose={close}
+          className="checklist-template-dialog"
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -984,6 +1058,8 @@ export function Work(props: PageProps & { initialTab?: string }) {
               )
             }}
           >
+            <p className="checklist-template-subtitle">Cấu hình thông tin chung và đầu việc theo ca</p>
+            <h3 className="checklist-section-label">Thông tin chung</h3>
             <Field label="Tên mẫu">
               <input
                 name="name"
@@ -991,22 +1067,36 @@ export function Work(props: PageProps & { initialTab?: string }) {
                 defaultValue={templateCopy ? `Bản sao ${templateCopy.name}`.slice(0, 150) : current?.name}
               />
             </Field>
-            <Field label="Mẫu ca">
-              <select
-                name="shift"
-                defaultValue={
-                  formTemplate?.templateId ??
-                  data.templates.find((t) => t.active)?.id ??
-                  data.templates[0]?.id
-                }
-              >
-                {data.templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <div className="checklist-template-grid">
+              <Field label="Mẫu ca">
+                <select
+                  name="shift"
+                  defaultValue={
+                    formTemplate?.templateId ??
+                    data.templates.find((t) => t.active)?.id ??
+                    data.templates[0]?.id
+                  }
+                >
+                  {data.templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Giao cho">
+                <select name="assignedEmployeeId" defaultValue={formTemplate?.assignedEmployeeId ?? ''}>
+                  <option value="">Cả ca</option>
+                  {data.employees
+                    .filter((employee) => employee.active && employee.role !== 'OWNER')
+                    .map((employee) => (
+                      <option key={employee.id} value={employee.id}>
+                        {employee.name}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+            </div>
             <div className="v25-field-grid">
               <Field label="Áp dụng từ ngày">
                 <input type="date" name="applyFrom" defaultValue={formTemplate?.applyFrom} />
@@ -1015,34 +1105,25 @@ export function Work(props: PageProps & { initialTab?: string }) {
                 <input type="date" name="applyTo" defaultValue={formTemplate?.applyTo} />
               </Field>
             </div>
-            <Field label="Giao cho">
-              <select name="assignedEmployeeId" defaultValue={formTemplate?.assignedEmployeeId ?? ''}>
-                <option value="">Cả ca</option>
-                {data.employees
-                  .filter((employee) => employee.active && employee.role !== 'OWNER')
-                  .map((employee) => (
-                    <option key={employee.id} value={employee.id}>
-                      {employee.name}
-                    </option>
-                  ))}
-              </select>
-            </Field>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                name="requiresReview"
-                defaultChecked={formTemplate?.requiresReview ?? false}
-              />{' '}
-              Yêu cầu quản lý kiểm tra công việc
-            </label>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                name="requiresPhoto"
-                defaultChecked={formTemplate?.requiresPhoto ?? false}
-              />{' '}
-              Yêu cầu ảnh minh chứng mặc định
-            </label>
+            <h3 className="checklist-section-label">Quy tắc mặc định</h3>
+            <div className="checklist-default-rules">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  name="requiresReview"
+                  defaultChecked={formTemplate?.requiresReview ?? false}
+                />{' '}
+                Yêu cầu quản lý kiểm tra công việc
+              </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  name="requiresPhoto"
+                  defaultChecked={formTemplate?.requiresPhoto ?? false}
+                />{' '}
+                Yêu cầu ảnh minh chứng mặc định
+              </label>
+            </div>
             <div className="checklist-editor-head">
               <strong>Danh sách công việc ({itemDrafts.length})</strong>
             </div>
@@ -1051,6 +1132,7 @@ export function Work(props: PageProps & { initialTab?: string }) {
               {itemDrafts.map((row, idx) => (
                 <div className="checklist-editor-row" key={row.uid}>
                   <div className="checklist-editor-top">
+                    <span className="checklist-item-number">{idx + 1}</span>
                     <input
                       type="text"
                       required
@@ -1100,11 +1182,12 @@ export function Work(props: PageProps & { initialTab?: string }) {
                       aria-label="Xóa công việc"
                       onClick={() => setItemDrafts((prev) => prev.filter((_, i) => i !== idx))}
                     >
-                      ×
+                      <Trash2 size={17} />
                     </Button>
                   </div>
                   <Field label={`Hướng dẫn công việc ${idx + 1}`}>
                     <textarea
+                      placeholder={`Hướng dẫn công việc ${idx + 1} (tùy chọn)...`}
                       value={row.instructions ?? ''}
                       maxLength={1000}
                       onChange={(e) => {
@@ -1700,21 +1783,42 @@ export function More(
         </div>
       ) : (
         <div className="admin-more-hub">
-          {can(data, 'employees') && (
-            <Button variant="secondary" onClick={() => go('employees')}>
-              Nhân viên
-            </Button>
-          )}
-          {can(data, 'ingredients.edit') && (
-            <Button variant="secondary" onClick={() => go('more/production')}>
-              Sản xuất
-            </Button>
-          )}
-          {canPayroll && (
-            <Button variant="secondary" onClick={() => go('shifts/payroll')}>
-              Tiền lương
-            </Button>
-          )}
+          <div className="admin-hub-profile">
+            <strong>{data.me.name}</strong>
+            <small>
+              {data.roles.find((role) => role.code === data.me.role)?.name ?? data.me.role} ·{' '}
+              {settings?.name ?? 'Cưng Tea'}
+            </small>
+          </div>
+          <div className="admin-hub-shortcuts">
+            {can(data, 'employees') && (
+              <Button variant="secondary" onClick={() => go('employees')}>
+                <UsersRound size={20} />
+                <span>
+                  <strong>Nhân viên</strong>
+                  <small>Danh sách &amp; ca</small>
+                </span>
+              </Button>
+            )}
+            {can(data, 'ingredients.edit') && (
+              <Button variant="secondary" onClick={() => go('stock/prepared')}>
+                <Factory size={20} />
+                <span>
+                  <strong>Sản xuất</strong>
+                  <small>Theo dõi sản xuất</small>
+                </span>
+              </Button>
+            )}
+            {canPayroll && (
+              <Button variant="secondary" onClick={() => go('shifts/payroll')}>
+                <ReceiptText size={20} />
+                <span>
+                  <strong>Tiền lương</strong>
+                  <small>Tính lương &amp; ca</small>
+                </span>
+              </Button>
+            )}
+          </div>
           <button
             type="button"
             className="admin-hub-link admin-push-link"
@@ -1752,7 +1856,7 @@ export function More(
           )}
           {canReports && (
             <button type="button" className="admin-report-preview" onClick={() => setTab('Báo cáo')}>
-              <strong>Báo cáo</strong>
+              <strong>Báo cáo tổng hợp</strong>
               {data.dashboard && (
                 <span>
                   {number(data.dashboard.hours)} giờ công · {data.dashboard.stockReports} ca gửi báo cáo hôm

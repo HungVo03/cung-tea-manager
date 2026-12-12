@@ -51,7 +51,7 @@ export function BrandSoundPreviewCard() {
       <div className="brand-sound-head">
         <div>
           <strong>Âm thanh thương hiệu · {BRAND_SOUND_SPEC.name}</strong>
-          <small>Âm báo khi có thông báo mới</small>
+          <small>Phát khi ứng dụng đang mở. Thông báo khi ứng dụng đóng dùng âm thanh của điện thoại.</small>
         </div>
         <Button
           type="button"
@@ -72,7 +72,7 @@ export function BrandSoundPreviewCard() {
       </div>
       <div className="brand-sound-switch">
         <SwitchControl
-          label="Tự động phát khi có thông báo mới"
+          label="Phát âm thanh khi ứng dụng đang mở"
           checked={enabled}
           onChange={(next) => toggle(next)}
         />

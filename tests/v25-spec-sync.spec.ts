@@ -288,3 +288,63 @@ test('chủ quán lưu cấu hình kiểm kê và giao mẫu checklist theo ngư
   await task.click()
   await expect(task).toContainText('Đã xong')
 })
+
+test('lương tháng hiển thị một dòng theo nhân viên và mở các ca trong kỳ', async ({ page, request }) => {
+  const owner = { Authorization: 'Bearer demo-owner' }
+  expect((await request.post('/api/v1/demo-reset', { headers: owner, data: {} })).ok()).toBeTruthy()
+  const { data } = await (await request.get('/api/v1/workspace', { headers: owner })).json()
+  const month = data.today.slice(0, 7)
+  const period = data.periods.find((entry: { from: string }) => entry.from === `${month}-01`)
+  const [year, monthNumber] = month.split('-').map(Number)
+  expect(period.to).toBe(`${month}-${new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()}`)
+  const detail = data.payroll.find((entry: { periodId: string }) => entry.periodId === period.id)
+  expect(detail).toBeDefined()
+  const employee = data.employees.find((entry: { id: string }) => entry.id === detail.employeeId)
+  await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-owner'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#shifts/payroll')
+  await expect(page.getByLabel('Kỳ lương')).toHaveValue(period.id)
+  const table = page.getByRole('region', { name: 'Lương theo nhân viên' }).getByRole('table')
+  await expect(table.getByRole('cell', { name: /Tổng thu nhập/ }).first()).toBeVisible()
+  await table.getByRole('button', { name: `Xem chi tiết ${employee.name}`, exact: true }).click()
+  const detailDialog = page.getByRole('dialog', { name: /Chi tiết ca làm/ })
+  await expect(
+    detailDialog.getByRole('list', { name: 'Danh sách ca làm' }).getByRole('listitem').first(),
+  ).toBeVisible()
+  await detailDialog.getByRole('button', { name: 'Đóng' }).click()
+  await expect(detailDialog).toHaveCount(0)
+})
+
+test('danh mục lưu nhà cung cấp mặc định và đọc giá nhập gần nhất từ phiếu xác nhận', async ({
+  page,
+  request,
+}) => {
+  const owner = { Authorization: 'Bearer demo-owner' }
+  expect((await request.post('/api/v1/demo-reset', { headers: owner, data: {} })).ok()).toBeTruthy()
+  await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-owner'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#stock')
+  await page.getByRole('button', { name: 'Nguyên liệu', exact: true }).click()
+  const item = page
+    .locator('article')
+    .filter({ has: page.getByRole('button', { name: 'Sửa', exact: true }) })
+    .first()
+  const itemName = (await item.locator('strong').first().textContent()) ?? ''
+  await item.getByRole('button', { name: 'Sửa', exact: true }).click()
+  let dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Nhà cung cấp mặc định').fill('Đại lý kiểm thử')
+  await dialog.getByRole('button', { name: 'Lưu thay đổi' }).click()
+  await expect(dialog).toHaveCount(0)
+  const row = page.locator('article').filter({ hasText: itemName }).first()
+  await expect(row.getByText(/Đại lý kiểm thử/)).toBeVisible()
+  await page.getByRole('button', { name: 'Nhập kho', exact: true }).click()
+  dialog = page.getByRole('dialog', { name: 'Phiếu nhập kho' })
+  await dialog.getByLabel('Mặt hàng').selectOption({ label: itemName })
+  await expect(dialog.getByLabel('Nhà cung cấp')).toHaveValue('Đại lý kiểm thử')
+  await dialog.getByRole('combobox', { name: 'Đơn vị', exact: true }).selectOption({ index: 0 })
+  await dialog.getByLabel('Đơn giá').fill('73500')
+  for (const checkbox of await dialog.getByLabel('Xác nhận tồn đầu bằng 0').all()) await checkbox.check()
+  await dialog.getByRole('button', { name: 'Xác nhận nhập kho' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(row.getByText(/Giá nhập gần nhất 73.500/)).toBeVisible()
+})

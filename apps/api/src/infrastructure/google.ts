@@ -41,6 +41,7 @@ export const v25OnlyTables = new Set<Table>([
 ])
 const v20TableNames = tableNames.filter((t) => !v25OnlyTables.has(t))
 const v20IngredientExtra = new Set([
+  'defaultSupplier',
   'code',
   'itemType',
   'imageUrl',
@@ -60,6 +61,7 @@ const v20IngredientExtra = new Set([
   'abnormalDropPercent',
 ])
 const v20SettingsExtra = new Set([
+  'payslipTemplate',
   'registrationNotifyEnabled',
   'automationRules',
   'staffWasteEnabled',
@@ -183,6 +185,7 @@ export const v4SettingsSpec: {
   { key: 'closeTime', valueType: 'string', meaning: 'Giờ đóng cửa' },
   { key: 'registrationNotifyEnabled', valueType: 'boolean', meaning: 'Thông báo mở đăng ký ca' },
   { key: 'automationRules', valueType: 'json-string', meaning: 'Quy tắc thông báo tự động' },
+  { key: 'payslipTemplate', valueType: 'json-string', meaning: 'Mẫu phiếu lương' },
   {
     key: 'staffWasteEnabled',
     valueType: 'boolean',
@@ -370,6 +373,9 @@ export const v4Sheets: Sheet[] = [
       'createdAt',
       'updatedAt',
       'rateSegments',
+      'attendanceBonus',
+      'performanceBonus',
+      'deduction',
     ],
   },
   {
@@ -806,6 +812,9 @@ const v4Numbers = new Set([
   'basePay',
   'allowance',
   'bonus',
+  'attendanceBonus',
+  'performanceBonus',
+  'deduction',
   'adjustment',
   'total',
   'minimum',
@@ -1552,6 +1561,7 @@ export class SheetsStore {
       }
     }
     for (const [table, column, required] of [
+      ['Ingredients', 'defaultSupplier', db.Ingredients.some((row) => Boolean(row.defaultSupplier))],
       ['StockReports', 'reviewMode', db.StockReports.some((row) => row.reviewMode === 'REPORT')],
       [
         'StockReportDetails',

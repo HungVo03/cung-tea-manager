@@ -293,6 +293,109 @@ describe('Kịch bản kiểm thử QA Plan — API (TC-02..TC-46)', () => {
     expect(outData.minutes).toBe(85)
   })
 
+  it('T87: ca cũ thiếu giờ ra không chặn ca hôm sau và yêu cầu gắn đúng bản ghi', async () => {
+    const fx = createFixture()
+    const templateId = await createOpenTemplate(fx)
+    const d = addDays(today, 22),
+      next = addDays(d, 1)
+    const shift1 = await jsonData<{ id: string }>(
+      await fx.call('shifts', {
+        templateId,
+        name: 'Ca cũ',
+        date: d,
+        start: '08:00',
+        end: '12:00',
+        capacity: 2,
+      }),
+    )
+    const shift2 = await jsonData<{ id: string }>(
+      await fx.call('shifts', {
+        templateId,
+        name: 'Ca mới',
+        date: next,
+        start: '08:00',
+        end: '12:00',
+        capacity: 2,
+      }),
+    )
+    await fx.call('shift-registrations', { shiftId: shift1.id }, 'employee-1')
+    await fx.call('shift-registrations', { shiftId: shift2.id }, 'employee-1')
+    fx.setClock(new Date(localInstant(d, '08:00')))
+    const old = await jsonData<{ id: string }>(
+      await fx.call('attendance-events', { shiftId: shift1.id, action: 'in' }, 'employee-1'),
+    )
+    fx.setClock(new Date(localInstant(next, '08:00')))
+    expect(
+      (await fx.call('attendance-events', { shiftId: shift2.id, action: 'in' }, 'employee-1')).status,
+    ).toBe(200)
+    const response = await fx.call(
+      'attendance-requests',
+      {
+        shiftId: shift1.id,
+        inAt: localInstant(d, '08:00'),
+        outAt: localInstant(d, '12:00'),
+        breakMinutes: 0,
+        reason: 'Quên chấm ra',
+      },
+      'employee-1',
+    )
+    expect(response.status).toBe(200)
+    const request = await jsonData<{ id: string; version: number; attendanceId: string }>(response)
+    expect(request.attendanceId).toBe(old.id)
+    const savedRequest = fx.db().AttendanceRequests.find((r) => r.id === request.id)
+    if (!savedRequest) throw new Error('Missing request')
+    savedRequest.attendanceId = undefined // Legacy requests may have been created before check-in.
+    expect(
+      (
+        await fx.call(
+          `attendance-requests/${request.id}`,
+          { status: 'APPROVED', version: request.version },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(200)
+    expect(fx.db().Attendance.find((a) => a.id === old.id)?.outAt).toBe(localInstant(d, '12:00'))
+    expect(
+      fx.db().Attendance.find((a) => a.shiftId === shift2.id && a.employeeId === 'employee-1')?.outAt,
+    ).toBeNull()
+  })
+
+  it('T87: chỉ chủ quán sửa trực tiếp giờ công, kiểm tra phiên bản và nhật ký', async () => {
+    const fx = createFixture()
+    const periods = fx.db().PayrollPeriods
+    fx.db().PayrollPeriods = []
+    const entry = fx.db().Attendance.find((a) => a.employeeId === 'employee-1')
+    if (!entry) throw new Error('Missing attendance')
+    const shift = fx.db().Shifts.find((s) => s.id === entry.shiftId)
+    if (!shift) throw new Error('Missing shift')
+    const body = {
+      version: entry.version,
+      inAt: shift.startsAt,
+      outAt: shift.endsAt,
+      breakMinutes: 0,
+      reason: 'Điều chỉnh giờ thực tế',
+    }
+    expect((await fx.call(`attendance-events/${entry.id}`, body, 'employee-1', 'PATCH')).status).toBe(403)
+    expect((await fx.call(`attendance-events/${entry.id}`, body, 'owner', 'PATCH')).status).toBe(200)
+    expect(fx.db().Attendance.find((a) => a.id === entry.id)?.outAt).toBe(shift.endsAt)
+    expect(
+      fx.db().AuditLogs.some((a) => a.subject === entry.id && a.detail.includes('Điều chỉnh giờ thực tế')),
+    ).toBe(true)
+    expect((await fx.call(`attendance-events/${entry.id}`, body, 'owner', 'PATCH')).status).toBe(409)
+    fx.db().PayrollPeriods = periods
+    expect(
+      (
+        await fx.call(
+          `attendance-events/${entry.id}`,
+          { ...body, version: body.version + 1 },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(409)
+  })
+
   it('TC-26 & TC-28: giải trình chấm công chặn trùng PENDING, từ chối giữ gốc, duyệt cập nhật công & reviewedBy', async () => {
     const fx = createFixture('demo')
     const templateId = await createOpenTemplate(fx)
@@ -446,8 +549,8 @@ describe('Kịch bản kiểm thử QA Plan — API (TC-02..TC-46)', () => {
   it('TC-39 & TC-40: đơn giá lương theo ngày hiệu lực, chốt kỳ lương khóa duyệt công, thanh toán & xuất Excel', async () => {
     const fx = createFixture('demo')
     const templateId = await createOpenTemplate(fx)
-    const d1 = addDays(today, 26)
-    const d2 = addDays(today, 27)
+    const d1 = addDays(today, 28)
+    const d2 = addDays(today, 29)
 
     const s1 = await jsonData<{ id: string }>(
       await fx.call(
@@ -498,7 +601,7 @@ describe('Kịch bản kiểm thử QA Plan — API (TC-02..TC-46)', () => {
 
     const periodRes = await fx.call(
       'payroll-periods',
-      { name: 'Kỳ cuối tháng 12', from: d1, to: d2 },
+      { name: 'Kỳ kiểm thử thay đổi đơn giá', from: d1, to: d2 },
       'owner',
     )
     expect(periodRes.status).toBe(200)

@@ -45,6 +45,7 @@ import {
 } from './lib/client'
 import { resolveAuthorizedRoute, resolveNotificationRoute, visibleNavIds } from './lib/navigation'
 import { playBrandSound } from './lib/brand-sound'
+import { operationMessage } from './lib/operation-message'
 import type { PushConfig } from './lib/push'
 import { notificationCategory } from './lib/notifications'
 import type { Save } from './features/operations'
@@ -148,10 +149,12 @@ function NotificationItems({
   data: Workspace
   save: Save
   open: (notification: Workspace['notifications'][number]) => void
-  filter?: 'all' | 'unread'
+  filter?: 'all' | 'unread' | 'shift' | 'stock'
 }) {
   const swipe = useSwipeReview()
-  const items = filter === 'unread' ? data.notifications.filter((n) => !n.read) : data.notifications
+  const items = data.notifications.filter(
+    (n) => filter === 'all' || (filter === 'unread' ? !n.read : notificationCategory(n).key === filter),
+  )
   return (
     <div className="u074-list list notification-list" aria-live="polite">
       {items.length ? (
@@ -186,11 +189,23 @@ function NotificationItems({
                   <span>{n.body}</span>
                   <small>
                     <span>
-                      {date(n.createdAt)} · {time(n.createdAt)}
+                      <Clock3 size={14} aria-hidden="true" /> {date(n.createdAt)} · {time(n.createdAt)}
                     </span>
-                    <span className="notification-action">Xem chi tiết →</span>
+                    <span className="notification-action">
+                      {cat.key === 'shift'
+                        ? 'Xem lịch & đăng ký'
+                        : cat.key === 'stock'
+                          ? 'Xem kho'
+                          : 'Xem chi tiết'}{' '}
+                      <span aria-hidden="true">→</span>
+                    </span>
                   </small>
                 </span>
+                {(cat.key === 'shift' || cat.key === 'stock') && (
+                  <span className="notification-decoration" aria-hidden="true">
+                    {cat.key === 'shift' ? <Coffee size={55} /> : <Leaf size={55} />}
+                  </span>
+                )}
                 <span className="u074-dot" aria-hidden="true" />
               </button>
               <UndoReview id={id} label="Đánh dấu đã đọc" />
@@ -198,7 +213,7 @@ function NotificationItems({
           )
         })
       ) : (
-        <Empty>{filter === 'unread' ? 'Không có thông báo chưa đọc.' : 'Chưa có thông báo.'}</Empty>
+        <Empty>{filter === 'unread' ? 'Không có thông báo chưa đọc.' : 'Không có thông báo phù hợp.'}</Empty>
       )}
     </div>
   )
@@ -213,7 +228,7 @@ function App() {
   const [page, setPage] = useState(() => location.hash.slice(1))
   const [popup, setPopup] = useState<'bell' | 'account' | 'generate'>()
   const bellRef = useRef<HTMLButtonElement>(null)
-  const [toast, setToast] = useState<{ message: string; error: boolean; id: number }>()
+  const [toast, setToast] = useState<{ title?: string; message: string; error: boolean; id: number }>()
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
   const [pendingBox, setPendingBox] = useState<PendingBoxState>({
     checked: false,
@@ -282,7 +297,7 @@ function App() {
     enabled: !!active && !!config.data,
     retry: (count, error) =>
       !(error instanceof ApiError && (error.status === 401 || error.status === 403)) && count < 1,
-    refetchInterval: 30_000,
+    refetchInterval: page === 'stock' ? 5_000 : 30_000,
     refetchIntervalInBackground: false,
   })
   useEffect(() => {
@@ -424,13 +439,8 @@ function App() {
       await qc.invalidateQueries({
         predicate: (q) => ['workspace', 'dashboard', 'report', 'devices'].includes(String(q.queryKey[0])),
       })
-      flash(
-        path === 'demo-reset'
-          ? 'Đã khôi phục dữ liệu mẫu.'
-          : method === 'DELETE'
-            ? 'Đã xóa thành công.'
-            : 'Đã lưu thay đổi.',
-      )
+      const result = operationMessage(path, method, body, info.data?.shifts)
+      setToast({ ...result, error: false, id: Date.now() })
       return true
     } catch (error) {
       flash((error as Error).message, true)

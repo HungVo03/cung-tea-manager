@@ -1,0 +1,189 @@
+/* T112: bố cục biểu mẫu theo ảnh tham chiếu */
+.stock-item-dialog .dialog-heading {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  padding-top: 28px;
+  background: #fafaf6;
+}
+.stock-item-dialog .dialog-heading::before {
+  content: "Cưng Tea • Quản lý kho";
+  grid-column: 1;
+  color: #64766a;
+  font-size: 13px;
+}
+.stock-item-dialog .dialog-heading h2 {
+  grid-column: 1;
+}
+.stock-item-dialog .dialog-close {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+.stock-item-form .v25-field-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.stock-item-form .field > span {
+  color: #17241e;
+  font-weight: 600;
+}
+.stock-item-form .field :is(input, select, textarea) {
+  background: #fff;
+  border: 1px solid #d5d6cf;
+  box-shadow: 0 2px 3px #26392c0b;
+}
+.stock-quantity-unit {
+  display: flex;
+  min-width: 0;
+}
+.stock-item-form .stock-quantity-unit input {
+  min-width: 0;
+  width: 100%;
+  border-radius: 10px 0 0 10px;
+}
+.stock-quantity-unit > span {
+  display: grid;
+  place-items: center;
+  padding: 0 12px;
+  border: 1px solid #d5d6cf;
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+  background: #f8f8f4;
+  color: #40594b;
+}
+.stock-item-form .stock-calculation b {
+  font-variant-numeric: tabular-nums;
+}
+.stock-item-dialog .form-actions .btn {
+  min-height: 48px;
+}
+/* T117: báo cáo kiểm kê đầu ca */
+.stock-count-reports-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #103e2a;
+}
+.stock-report-card {
+  padding: 16px;
+  border: 1px solid #e5e6dc;
+  border-radius: 14px;
+  background: #f8f9f5;
+}
+.stock-report-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.stock-report-avatar {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 50%;
+  background: #e1e9d9;
+  color: #476546;
+  font-weight: 700;
+}
+.stock-report-person {
+  flex: 1;
+  min-width: 100px;
+  color: #384a4a;
+}
+.stock-report-person strong {
+  color: #142337;
+}
+.stock-report-person small {
+  display: block;
+  color: #75867c;
+}
+.stock-report-status {
+  padding: 5px 10px;
+  border-radius: 9px;
+  color: #176648;
+  background: #dff3e6;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.stock-report-status.pending {
+  background: #fff0c9;
+  color: #b86b0a;
+}
+.stock-report-table {
+  margin-top: 18px;
+}
+.stock-report-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.9fr);
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.stock-report-labels {
+  color: #5e7166;
+}
+.stock-report-row > :last-child {
+  text-align: right;
+}
+.stock-report-row strong {
+  overflow-wrap: anywhere;
+}
+.stock-report-row b {
+  display: inline-block;
+  border-radius: 7px;
+  padding: 3px 6px;
+  background: #e1f2e8;
+  color: #116046;
+  white-space: nowrap;
+}
+.stock-report-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+}
+.stock-report-footer details {
+  min-width: 0;
+  flex: 1;
+}
+.stock-report-footer summary {
+  color: #536e60;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.stock-report-footer summary::-webkit-details-marker {
+  display: none;
+}
+.stock-report-details {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.stock-report-edit {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  color: #526c5d;
+  font-size: 12px;
+}
+.stock-report-edit input {
+  width: 92px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #aac9b8;
+  border-radius: 8px;
+  background: white;
+  color: #123d2a;
+  font-weight: 600;
+}
+.stock-report-card > .field {
+  margin-top: 12px;
+}

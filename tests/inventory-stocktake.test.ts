@@ -97,6 +97,15 @@ describe('T71 Shift Start Stocktake & Reconciliation (INV-02/03)', () => {
     expect(getDb().InventoryMovements).toHaveLength(0)
     expect(getDb().Ingredients[1].onHandQty).toBe(100)
 
+    const managerWorkspace = await app.request('/api/v1/workspace', {
+      headers: { Authorization: 'Bearer demo-owner' },
+    })
+    const workspacePayload = (await managerWorkspace.json()) as {
+      data: { reports: { id: string }[]; stock: { reportId: string }[] }
+    }
+    expect(workspacePayload.data.reports.some((entry) => entry.id === report.id)).toBe(true)
+    expect(workspacePayload.data.stock.filter((entry) => entry.reportId === report.id)).toHaveLength(3)
+
     const headers = { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' }
     const lines = details.map((line, index) => ({
       id: line.id,

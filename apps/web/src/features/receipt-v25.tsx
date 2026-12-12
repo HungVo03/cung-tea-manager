@@ -42,7 +42,11 @@ export function ReceiptDialog({
 }) {
   const [lines, setLines] = useState(() => [newLine(items[0])])
   const [date, setDate] = useState(today)
-  const [supplier, setSupplier] = useState('')
+  const [manualSupplier, setManualSupplier] = useState<string>()
+  const defaults = new Set(
+    lines.map((line) => items.find((item) => item.id === line.itemId)?.defaultSupplier),
+  )
+  const supplier = manualSupplier ?? (defaults.size === 1 ? (defaults.values().next().value ?? '') : '')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -88,7 +92,7 @@ export function ReceiptDialog({
               <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
             </Field>
             <Field label="Nhà cung cấp">
-              <input value={supplier} maxLength={150} onChange={(e) => setSupplier(e.target.value)} />
+              <input value={supplier} maxLength={150} onChange={(e) => setManualSupplier(e.target.value)} />
             </Field>
           </div>
           {lines.map((line, index) => {

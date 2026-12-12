@@ -63,6 +63,7 @@ import {
 } from './admin-mobile-ui'
 import { UndoReview, useSwipeReview } from './review-swipe'
 import { PayrollAdvancesSection } from './payroll-v25'
+import { PayslipDialog, PayslipTemplateDialog } from './payslip-template'
 export type Save = (path: string, body: unknown, method?: 'POST' | 'PATCH' | 'DELETE') => Promise<boolean>
 export type PageProps = {
   data: Workspace
@@ -2069,6 +2070,7 @@ export function AttendanceList({ data, save, onlyToday = false }: PageProps & { 
   const [edit, setEdit] = useState<Tables['Attendance'][number]>()
   const [approvalEntry, setApprovalEntry] = useState<Tables['Attendance'][number]>()
   const [exceptionsOnly, setExceptionsOnly] = useState(!ownOnly)
+  const [attendanceFilter, setAttendanceFilter] = useState<'review' | 'missing' | 'late' | 'all'>('review')
   const todayIds = new Set(data.shifts.filter((shift) => shift.date === data.today).map((shift) => shift.id))
   const rows = data.attendance
     .filter(
@@ -2076,6 +2078,158 @@ export function AttendanceList({ data, save, onlyToday = false }: PageProps & { 
         (!onlyToday || todayIds.has(row.shiftId)) && (!exceptionsOnly || attendanceNeedsReview(data, row)),
     )
     .sort((a, b) => b.inAt.localeCompare(a.inAt))
+  if (!ownOnly && !onlyToday) {
+    const allRows = data.attendance.slice().sort((a, b) => b.inAt.localeCompare(a.inAt))
+    const needsReview = (row: Tables['Attendance'][number]) => attendanceNeedsReview(data, row)
+    const missing = (row: Tables['Attendance'][number]) => !row.outAt && needsReview(row)
+    const filtered = allRows.filter(
+      (row) =>
+        attendanceFilter === 'all' ||
+        (attendanceFilter === 'review' && needsReview(row)) ||
+        (attendanceFilter === 'missing' && missing(row)) ||
+        (attendanceFilter === 'late' && row.late > 0),
+    )
+    const groups = new Map<string, typeof filtered>()
+    for (const row of filtered.slice(0, 100)) {
+      const day = date(row.inAt)
+      groups.set(day, [...(groups.get(day) || []), row])
+    }
+    const filters = [
+      { id: 'review' as const, label: `Cần kiểm tra (${allRows.filter(needsReview).length})` },
+      { id: 'missing' as const, label: `Thiếu giờ ra (${allRows.filter(missing).length})` },
+      { id: 'late' as const, label: `Đi muộn (${allRows.filter((row) => row.late > 0).length})` },
+      { id: 'all' as const, label: 'Tất cả' },
+    ]
+    return (
+      <section className="attendance-review" aria-label="Lịch sử chấm công">
+        <div className="attendance-review-filters">
+          {filters.map((filter) => (
+            <button
+              type="button"
+              key={filter.id}
+              aria-pressed={attendanceFilter === filter.id}
+              onClick={() => setAttendanceFilter(filter.id)}
+            >
+              {filter.label}
+            </button>
+          ))}
+        </div>
+        {data.shifts
+          .filter(
+            (shift) =>
+              shift.mine === 'CONFIRMED' &&
+              shift.startsAt <= data.now &&
+              !data.attendance.some((row) => row.shiftId === shift.id && row.employeeId === data.me.id),
+          )
+          .map((shift) => (
+            <div className="list-row" key={shift.id}>
+              <span>
+                {shift.name} · {date(shift.date)} — Chưa có chấm công
+              </span>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  setEdit({
+                    id: '',
+                    version: 1,
+                    createdAt: data.now,
+                    updatedAt: data.now,
+                    shiftId: shift.id,
+                    employeeId: data.me.id,
+                    inAt: shift.startsAt,
+                    outAt: shift.endsAt,
+                    breakMinutes: 0,
+                    minutes: 0,
+                    late: 0,
+                    early: 0,
+                  })
+                }
+              >
+                Yêu cầu bổ sung
+              </Button>
+            </div>
+          ))}
+        {!filtered.length && <Empty>Không có bản ghi phù hợp.</Empty>}
+        {Array.from(groups, ([day, entries]) => (
+          <section className="attendance-day" key={day}>
+            <header>
+              <h3>
+                <CalendarDays size={20} /> {day}
+              </h3>
+              <span>{entries.length} bản ghi</span>
+            </header>
+            <div className="attendance-day-card">
+              {entries.map((row) => {
+                const calculated = row.outAt
+                  ? Math.max(
+                      0,
+                      Math.floor((Date.parse(row.outAt) - Date.parse(row.inAt)) / 60000) - row.breakMinutes,
+                    )
+                  : 0
+                const mismatch = Boolean(row.outAt && row.minutes !== calculated)
+                const status = missing(row)
+                  ? 'Thiếu giờ ra'
+                  : mismatch
+                    ? 'Lệch công'
+                    : row.late
+                      ? `Muộn ${row.late} phút`
+                      : row.early
+                        ? `Về sớm ${row.early} phút`
+                        : row.outAt
+                          ? 'Đã kết thúc'
+                          : 'Đang làm'
+                return (
+                  <article className="attendance-review-row" key={row.id}>
+                    <span className="attendance-review-avatar">
+                      {initials(staffName(data, row.employeeId))}
+                    </span>
+                    <div className="attendance-review-person">
+                      <div className="attendance-review-name">
+                        <EmployeeLink data={data} id={row.employeeId} />
+                        <span
+                          className={`attendance-review-status ${missing(row) || mismatch ? 'is-alert' : row.late || row.early ? 'is-warning' : ''}`}
+                        >
+                          {status}
+                        </span>
+                      </div>
+                      <div className="attendance-review-time">
+                        <Clock3 size={16} /> {time(row.inAt)} → {row.outAt ? time(row.outAt) : '--:--'}{' '}
+                        <span>· {row.minutes} phút</span>
+                      </div>
+                      {row.outstandingReason && <small>{row.outstandingReason}</small>}
+                    </div>
+                    <div className="attendance-review-actions">
+                      {row.outAt && <strong>{row.minutes} phút</strong>}
+                      {can(data, 'attendance.approve') && row.outAt && (
+                        <Button variant="secondary" size="sm" onClick={() => setApprovalEntry(row)}>
+                          {row.approval ? 'Duyệt lại giờ' : 'Duyệt giờ'}
+                        </Button>
+                      )}
+                      {(row.employeeId === data.me.id || data.me.role === 'OWNER') && (
+                        <Button variant="secondary" size="sm" onClick={() => setEdit(row)}>
+                          {data.me.role === 'OWNER' ? 'Điều chỉnh giờ' : 'Yêu cầu'}
+                        </Button>
+                      )}
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          </section>
+        ))}
+        {approvalEntry && (
+          <PayrollAttendanceApproval
+            save={save}
+            entry={approvalEntry}
+            onClose={() => setApprovalEntry(undefined)}
+          />
+        )}
+        {edit && (
+          <AttendanceRequestForm data={data} save={save} entry={edit} onClose={() => setEdit(undefined)} />
+        )}
+      </section>
+    )
+  }
   return (
     <Panel className={staff ? 'staff-attendance' : undefined}>
       <SectionTitle title="Lịch sử chấm công" sub={`${rows.length} bản ghi`} />
@@ -2205,9 +2359,13 @@ export function AttendanceList({ data, save, onlyToday = false }: PageProps & { 
                           {x.approval ? 'Duyệt lại giờ' : 'Duyệt giờ tính lương'}
                         </Button>
                       )}
-                      {x.employeeId === data.me.id && (
+                      {(x.employeeId === data.me.id || data.me.role === 'OWNER') && (
                         <Button variant="secondary" size="sm" onClick={() => setEdit(x)}>
-                          {staff ? 'Yêu cầu bổ sung/khiếu nại' : 'Yêu cầu'}
+                          {data.me.role === 'OWNER'
+                            ? 'Điều chỉnh giờ'
+                            : staff
+                              ? 'Yêu cầu bổ sung/khiếu nại'
+                              : 'Yêu cầu'}
                         </Button>
                       )}
                     </td>
@@ -2300,26 +2458,38 @@ function AttendanceRequestForm({
   onClose: () => void
 }) {
   const staff = isStaff(data)
+  const direct = data.me.role === 'OWNER' && !!entry.id
   const { busy, submit } = useForm(save, onClose)
   const local = (value: string) => new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(0, 16)
   const RequestDialog = staff ? ComplaintSheet : Dialog
   return (
     <RequestDialog
-      title={staff ? 'Gửi giải trình / Khiếu nại' : 'Yêu cầu điều chỉnh giờ công'}
+      title={
+        direct
+          ? 'Điều chỉnh giờ công thực tế'
+          : staff
+            ? 'Gửi giải trình / Khiếu nại'
+            : 'Yêu cầu điều chỉnh giờ công'
+      }
       onClose={onClose}
     >
       <form
         onSubmit={(e) => {
           e.preventDefault()
           const v = values(e)
-          submit('attendance-requests', {
-            attendanceId: entry.id || undefined,
-            shiftId: entry.shiftId,
-            inAt: new Date(`${v.inAt}+07:00`).toISOString(),
-            outAt: new Date(`${v.outAt}+07:00`).toISOString(),
-            breakMinutes: Number(v.breakMinutes),
-            reason: v.reason,
-          })
+          submit(
+            direct ? `attendance-events/${entry.id}` : 'attendance-requests',
+            {
+              ...(direct
+                ? { version: entry.version }
+                : { attendanceId: entry.id || undefined, shiftId: entry.shiftId }),
+              inAt: new Date(`${v.inAt}+07:00`).toISOString(),
+              outAt: new Date(`${v.outAt}+07:00`).toISOString(),
+              breakMinutes: Number(v.breakMinutes),
+              reason: v.reason,
+            },
+            direct ? 'PATCH' : undefined,
+          )
         }}
       >
         <Field label="Giờ vào (giờ Việt Nam)">
@@ -2329,9 +2499,7 @@ function AttendanceRequestForm({
           <input
             name="outAt"
             type="datetime-local"
-            defaultValue={local(
-              entry.outAt ?? data.shifts.find((s) => s.id === entry.shiftId)?.endsAt ?? entry.inAt,
-            )}
+            defaultValue={entry.outAt ? local(entry.outAt) : ''}
             required
           />
         </Field>
@@ -2352,7 +2520,7 @@ function AttendanceRequestForm({
             <textarea name="reason" required maxLength={150} />
           </Field>
         )}
-        <FormActions busy={busy} close={onClose} label="Gửi yêu cầu" />
+        <FormActions busy={busy} close={onClose} label={direct ? 'Lưu giờ công' : 'Gửi yêu cầu'} />
       </form>
     </RequestDialog>
   )
@@ -2466,34 +2634,16 @@ export function Payroll({ data, save, token, flash }: PageProps) {
   const privacyKey = `cung-tea-income-hidden:${data.me.id}`
   const [hidden, setHidden] = useState(() => staff && localStorage.getItem(privacyKey) === 'true')
   const payrollMoney = (value: number) => (hidden ? '•••••••• đ' : money(value))
-  const [id, setId] = useState(
-    data.periods.find((p) => p.status === 'ESTIMATED')?.id ?? data.periods.at(-1)?.id ?? '',
-  )
+  const [periodId, setPeriodId] = useState('')
+  const id =
+    data.periods.find((p) => p.id === periodId)?.id ??
+    data.periods.find((p) => p.from <= data.today && data.today <= p.to)?.id ??
+    data.periods[0]?.id ??
+    ''
+  const [detailEmployee, setDetailEmployee] = useState<string>()
+  const [slipEmployee, setSlipEmployee] = useState<string>()
+  const [templateOpen, setTemplateOpen] = useState(false)
   const [employeeFilter, setEmployeeFilter] = useState('ALL')
-  const [preview, setPreview] = useState<{
-    kind: string
-    rows: { employeeId: string; status?: string; basePay?: number }[]
-  }>()
-  const [previewError, setPreviewError] = useState(false)
-  useEffect(() => {
-    if (!id) return
-    let cancelled = false
-    setPreview(undefined)
-    setPreviewError(false)
-    void api<{ kind: string; rows: { employeeId: string; status?: string; basePay?: number }[] }>(
-      `payroll-preview/${id}`,
-      token,
-    )
-      .then((result) => {
-        if (!cancelled) setPreview(result)
-      })
-      .catch(() => {
-        if (!cancelled) setPreviewError(true)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [id, token, data.attendance, data.rates])
   const [modal, setModal] = useState<'period' | 'rate' | 'adjust' | 'confirm'>()
   const [detail, setDetail] = useState<Tables['PayrollDetails'][number]>()
   const close = () => {
@@ -2522,12 +2672,49 @@ export function Payroll({ data, save, token, flash }: PageProps) {
   }
   const needsReview = (row: Tables['PayrollDetails'][number]) =>
     Boolean(row.adjustment || reviewDates.has(`${row.employeeId}:${row.date}`))
-  const groups = staff
-    ? [{ label: '', rows }]
-    : [
-        { label: 'Cần rà soát', rows: rows.filter(needsReview) },
-        { label: 'Đã khớp tự động', rows: rows.filter((row) => !needsReview(row)) },
-      ]
+  const shiftById = new Map(data.shifts.map((shift) => [shift.id, shift]))
+  const attendanceById = new Map(data.attendance.map((entry) => [entry.id, entry]))
+  const employeeRows = new Map<string, Tables['PayrollDetails'][number][]>()
+  for (const row of rows) {
+    const employee = employeeRows.get(row.employeeId)
+    if (employee) employee.push(row)
+    else employeeRows.set(row.employeeId, [row])
+  }
+  const selectEmployee = (employeeId: string) =>
+    staff
+      ? employeeId === data.me.id
+      : employeeFilter === 'ALL' || employeeId === (employeeFilter === 'MINE' ? data.me.id : employeeFilter)
+  const roster = new Set([
+    ...data.employees.filter((employee) => employee.active && selectEmployee(employee.id)).map((e) => e.id),
+    ...employeeRows.keys(),
+  ])
+  const shiftDay = (entry: Tables['Attendance'][number]) =>
+    shiftById.get(entry.shiftId)?.date ??
+    new Date(Date.parse(entry.inAt) + 7 * 3600000).toISOString().slice(0, 10)
+  const employeeDetails = detailEmployee ? (employeeRows.get(detailEmployee) ?? []) : []
+  const detailedAttendanceIds = new Set(employeeDetails.map((entry) => entry.attendanceId))
+  const detailShifts = [
+    ...employeeDetails.map((row) => ({
+      row,
+      attendance: attendanceById.get(row.attendanceId),
+      date: row.date,
+      id: row.attendanceId,
+    })),
+    ...data.attendance
+      .filter(
+        (entry) =>
+          period &&
+          entry.employeeId === detailEmployee &&
+          !detailedAttendanceIds.has(entry.id) &&
+          shiftDay(entry) >= period.from &&
+          shiftDay(entry) <= period.to,
+      )
+      .map((attendance) => ({ attendance, date: shiftDay(attendance), id: attendance.id, row: undefined })),
+  ].sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) || (a.attendance?.inAt ?? '').localeCompare(b.attendance?.inAt ?? ''),
+  )
+
   const allMatched =
     rows.length > 0 &&
     can(data, 'attendance') &&
@@ -2562,6 +2749,11 @@ export function Payroll({ data, save, token, flash }: PageProps) {
           ) : (
             canEditPay && (
               <div className="actions">
+                {can(data, 'settings') && (
+                  <Button variant="secondary" onClick={() => setTemplateOpen(true)}>
+                    Thiết lập mẫu phiếu lương
+                  </Button>
+                )}
                 <Button variant="secondary" onClick={() => setModal('rate')}>
                   Đơn giá
                 </Button>
@@ -2575,7 +2767,7 @@ export function Payroll({ data, save, token, flash }: PageProps) {
       />
       <div className="toolbar">
         <Field label="Kỳ lương">
-          <select value={id} onChange={(e) => setId(e.target.value)}>
+          <select value={id} onChange={(e) => setPeriodId(e.target.value)}>
             {data.periods.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -2599,6 +2791,11 @@ export function Payroll({ data, save, token, flash }: PageProps) {
         {period && (
           <Badge status={period.status}>{period.status === 'PENDING' ? 'Chờ xác nhận' : undefined}</Badge>
         )}
+        {staff && period && (
+          <Button variant="secondary" onClick={() => setSlipEmployee(data.me.id)}>
+            Xuất PDF / PNG
+          </Button>
+        )}
         <Button
           variant="secondary"
           onClick={() =>
@@ -2612,37 +2809,23 @@ export function Payroll({ data, save, token, flash }: PageProps) {
           Xuất Excel
         </Button>
       </div>
-      {period && preview?.kind === 'PREVIEW' && (
-        <section aria-label="Tạm tính theo giờ duyệt">
-          <h3>Tạm tính theo giờ duyệt</h3>
-          <p>Số liệu này cần kiểm tra trước khi chốt; bảng lương bên dưới là cách tính hiện hành.</p>
-          {preview.rows
-            .filter(
-              (row) =>
-                staff ||
-                employeeFilter === 'ALL' ||
-                (employeeFilter === 'MINE'
-                  ? row.employeeId === data.me.id
-                  : row.employeeId === employeeFilter),
-            )
-            .map((row) => (
-              <p key={row.employeeId}>
-                {!staff && <>{staffName(data, row.employeeId)}: </>}
-                {row.status === 'READY' && row.basePay !== undefined
-                  ? payrollMoney(row.basePay)
-                  : row.status === 'MISSING_RATE'
-                    ? 'Thiếu đơn giá'
-                    : row.status === 'OVERLAPPING_ATTENDANCE'
-                      ? 'Giờ công bị trùng'
-                      : 'Cần duyệt và xác định giờ công'}
-              </p>
-            ))}
-          {!preview.rows.length && <p>Chưa có giờ công trong kỳ.</p>}
-        </section>
-      )}
-      {period && previewError && <p role="alert">Không tải được lương tạm tính. Hãy thử lại sau.</p>}
       {period && (
         <>
+          {staff && (
+            <div className="pay-summary staff-pay-summary">
+              <div>
+                <small>
+                  {period.status === 'ESTIMATED' || period.status === 'PENDING'
+                    ? 'Tổng thu nhập tạm tính'
+                    : 'Tổng thu nhập'}
+                </small>
+                <strong>{payrollMoney(totalIncome)}</strong>
+                <span>
+                  {date(period.from)} – {date(period.to)}
+                </span>
+              </div>
+            </div>
+          )}
           <div className="income-grid">
             <div className="income-card">
               <small>Số ca đã làm</small>
@@ -2667,127 +2850,269 @@ export function Payroll({ data, save, token, flash }: PageProps) {
               <strong>{payrollMoney(totalAllowance)}</strong>
             </div>
             <div className="income-card">
-              <small>Thưởng & điều chỉnh</small>
+              <small>Thưởng chuyên cần</small>
+              <strong>{payrollMoney(rows.reduce((sum, row) => sum + (row.attendanceBonus ?? 0), 0))}</strong>
+            </div>
+            <div className="income-card">
+              <small>Thưởng hiệu suất</small>
+              <strong>{payrollMoney(rows.reduce((sum, row) => sum + (row.performanceBonus ?? 0), 0))}</strong>
+            </div>
+            <div className="income-card">
+              <small>Khấu trừ khác</small>
+              <strong>{payrollMoney(rows.reduce((sum, row) => sum + (row.deduction ?? 0), 0))}</strong>
+            </div>
+            <div className="income-card">
+              <small>Tạm ứng đã đối trừ</small>
+              <strong>
+                {payrollMoney(
+                  (data.payrollTransactions ?? [])
+                    .filter(
+                      (tx) =>
+                        tx.txType === 'ADVANCE' &&
+                        tx.periodId === id &&
+                        (staff
+                          ? tx.employeeId === data.me.id
+                          : employeeFilter === 'ALL' ||
+                            (employeeFilter === 'MINE'
+                              ? tx.employeeId === data.me.id
+                              : tx.employeeId === employeeFilter)),
+                    )
+                    .reduce((sum, tx) => sum + (tx.deductedAmount ?? 0), 0),
+                )}
+              </strong>
+            </div>
+            <div className="income-card">
+              <small>Thưởng khác & điều chỉnh</small>
               <strong>{payrollMoney(totalBonus + totalAdjustment)}</strong>
             </div>
           </div>
-          <div className="pay-summary">
-            <div>
-              <small>Tổng thu nhập</small>
-              <strong>{payrollMoney(totalIncome)}</strong>
-              <span>
-                {date(period.from)} – {date(period.to)}
-              </span>
+          {!staff && (
+            <div className="pay-summary">
+              <div>
+                <small>Tổng thu nhập</small>
+                <strong>{payrollMoney(totalIncome)}</strong>
+                <span>
+                  {date(period.from)} – {date(period.to)}
+                </span>
+              </div>
+              {!staff && period.status === 'ESTIMATED' && (canEditPay || canConfirmPay) && (
+                <Button
+                  variant="secondary"
+                  onClick={() =>
+                    void save(
+                      `payroll-periods/${period.id}`,
+                      { version: period.version, status: 'PENDING' },
+                      'PATCH',
+                    )
+                  }
+                >
+                  Chuyển chờ xác nhận
+                </Button>
+              )}
+              {!staff && period.status !== 'PAID' && canConfirmPay && (
+                <Button onClick={() => setModal('confirm')}>
+                  {period.status === 'ESTIMATED' || period.status === 'PENDING'
+                    ? allMatched
+                      ? 'Xác nhận tất cả đã khớp'
+                      : 'Xác nhận kỳ lương'
+                    : 'Ghi nhận đã thanh toán'}
+                </Button>
+              )}
             </div>
-            {!staff && period.status === 'ESTIMATED' && (canEditPay || canConfirmPay) && (
-              <Button
-                variant="secondary"
-                onClick={() =>
-                  void save(
-                    `payroll-periods/${period.id}`,
-                    { version: period.version, status: 'PENDING' },
-                    'PATCH',
-                  )
-                }
-              >
-                Chuyển chờ xác nhận
-              </Button>
-            )}
-            {!staff && period.status !== 'PAID' && canConfirmPay && (
-              <Button onClick={() => setModal('confirm')}>
-                {period.status === 'ESTIMATED' || period.status === 'PENDING'
-                  ? allMatched
-                    ? 'Xác nhận tất cả đã khớp'
-                    : 'Xác nhận kỳ lương'
-                  : 'Ghi nhận đã thanh toán'}
-              </Button>
-            )}
-          </div>
+          )}
         </>
       )}
-      {!rows.length ? (
-        <Empty>Chưa có chi tiết ngày công trong kỳ.</Empty>
-      ) : (
-        <div className="table-wrap">
-          <table className="responsive-table">
-            <thead>
-              <tr>
-                <th>Ngày công</th>
-                {!staff && <th>Nhân viên</th>}
-                <th>Phút</th>
-                <th>Đơn giá</th>
-                <th>Lương cơ bản</th>
-                <th>{staff ? 'Phụ cấp' : 'Phụ cấp/thưởng/điều chỉnh'}</th>
-                {staff && <th>Thưởng & điều chỉnh</th>}
-                <th>Tổng</th>
-                {!staff && canEditPay && (period?.status === 'ESTIMATED' || period?.status === 'PENDING') && (
-                  <th>Thao tác</th>
-                )}
-              </tr>
-            </thead>
-            {groups
-              .filter((group) => group.rows.length > 0)
-              .map((group) => (
-                <tbody key={group.label}>
-                  {group.label && (
-                    <tr className="admin-payroll-group">
-                      <th scope="rowgroup" colSpan={8}>
-                        {group.label} · {group.rows.length}
-                      </th>
-                    </tr>
-                  )}
-                  {group.rows.map((r) => (
-                    <tr key={r.id}>
-                      <td data-label="Ngày công" className="tabular">
-                        {date(r.date)}
-                      </td>
-                      {!staff && (
+      {!staff && period && (
+        <section className="stack-sm" aria-labelledby="payroll-employees">
+          <h3 id="payroll-employees">Lương theo nhân viên</h3>
+          {roster.size === 0 ? (
+            <Empty>Không có nhân viên trong bộ lọc này.</Empty>
+          ) : (
+            <div className="table-wrap">
+              <table className="responsive-table">
+                <thead>
+                  <tr>
+                    <th>Nhân viên</th>
+                    <th>Số ca</th>
+                    <th>Giờ công</th>
+                    <th>Lương cơ bản</th>
+                    <th>Thưởng chuyên cần</th>
+                    <th>Thưởng hiệu suất</th>
+                    <th>Phụ cấp</th>
+                    <th>Khấu trừ khác</th>
+                    <th>Thưởng khác & điều chỉnh</th>
+                    <th>Tổng thu nhập</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...roster].map((employeeId) => {
+                    const entries = employeeRows.get(employeeId) ?? []
+                    const totals = entries.reduce(
+                      (sum, row) => ({
+                        minutes: sum.minutes + row.minutes,
+                        base: sum.base + row.basePay,
+                        extra: sum.extra + row.bonus + row.adjustment,
+                        attendanceBonus: sum.attendanceBonus + (row.attendanceBonus ?? 0),
+                        performanceBonus: sum.performanceBonus + (row.performanceBonus ?? 0),
+                        allowance: sum.allowance + row.allowance,
+                        deduction: sum.deduction + (row.deduction ?? 0),
+                        income: sum.income + row.total,
+                      }),
+                      {
+                        minutes: 0,
+                        base: 0,
+                        extra: 0,
+                        attendanceBonus: 0,
+                        performanceBonus: 0,
+                        allowance: 0,
+                        deduction: 0,
+                        income: 0,
+                      },
+                    )
+                    return (
+                      <tr key={employeeId}>
                         <td data-label="Nhân viên">
-                          <EmployeeLink data={data} id={r.employeeId} />
+                          <EmployeeLink data={data} id={employeeId} />
                         </td>
-                      )}
-                      <td data-label="Phút" className="tabular">
-                        {r.minutes}
-                      </td>
-                      <td data-label="Đơn giá" className="tabular">
-                        {payrollMoney(r.hourly)}
-                      </td>
-                      <td data-label="Lương cơ bản" className="tabular">
-                        {payrollMoney(r.basePay)}
-                      </td>
-                      <td data-label={staff ? 'Phụ cấp' : 'Phụ cấp/thưởng/điều chỉnh'} className="tabular">
-                        {payrollMoney(staff ? r.allowance : r.allowance + r.bonus + r.adjustment)}
-                      </td>
-                      {staff && (
-                        <td data-label="Thưởng & điều chỉnh" className="tabular">
-                          {payrollMoney(r.bonus + r.adjustment)}
+                        <td data-label="Số ca" className="tabular">
+                          {entries.length}
                         </td>
-                      )}
-                      <td data-label="Tổng" className="tabular">
-                        <strong>{payrollMoney(r.total)}</strong>
-                      </td>
-                      {!staff &&
-                        canEditPay &&
-                        (period?.status === 'ESTIMATED' || period?.status === 'PENDING') && (
-                          <td className="table-actions-cell">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setDetail(r)
-                                setModal('adjust')
-                              }}
-                            >
-                              Điều chỉnh
-                            </Button>
-                          </td>
-                        )}
-                    </tr>
-                  ))}
+                        <td data-label="Giờ công" className="tabular">
+                          {Math.round(totals.minutes / 6) / 10} giờ
+                        </td>
+                        <td data-label="Lương cơ bản" className="tabular">
+                          {money(totals.base)}
+                        </td>
+                        <td data-label="Thưởng chuyên cần" className="tabular">
+                          {money(totals.attendanceBonus)}
+                        </td>
+                        <td data-label="Thưởng hiệu suất" className="tabular">
+                          {money(totals.performanceBonus)}
+                        </td>
+                        <td data-label="Phụ cấp" className="tabular">
+                          {money(totals.allowance)}
+                        </td>
+                        <td data-label="Khấu trừ khác" className="tabular">
+                          {money(totals.deduction)}
+                        </td>
+                        <td data-label="Thưởng khác & điều chỉnh" className="tabular">
+                          {money(totals.extra)}
+                        </td>
+                        <td data-label="Tổng thu nhập" className="tabular">
+                          <strong>{money(totals.income)}</strong>
+                        </td>
+                        <td className="table-actions-cell">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            aria-label={`Xem phiếu lương ${staffName(data, employeeId)}`}
+                            onClick={() => setSlipEmployee(employeeId)}
+                          >
+                            Xem phiếu lương
+                          </Button>
+                          {canEditPay &&
+                            entries.length > 0 &&
+                            (period.status === 'ESTIMATED' || period.status === 'PENDING') && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => {
+                                  setDetail(entries[0])
+                                  setModal('adjust')
+                                }}
+                              >
+                                Điều chỉnh khoản lương
+                              </Button>
+                            )}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            aria-label={`Xem chi tiết ${staffName(data, employeeId)}`}
+                            onClick={() => setDetailEmployee(employeeId)}
+                          >
+                            Xem chi tiết
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
-              ))}
-          </table>
-        </div>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+      {staff &&
+        (!rows.length ? (
+          <Empty>Chưa có chi tiết ngày công trong kỳ.</Empty>
+        ) : (
+          <section className="staff-payroll-shifts">
+            <h3>Chi tiết ca làm việc ({rows.length} ca)</h3>
+            <div className="staff-payroll-shift-list">
+              {[...rows]
+                .sort((a, b) => b.date.localeCompare(a.date))
+                .map((row) => (
+                  <div className="staff-payroll-shift" key={row.id}>
+                    <div>
+                      <strong>{date(row.date)}</strong>
+                      <small>
+                        Ca làm ({row.minutes} phút / {Math.round(row.minutes / 6) / 10} giờ)
+                      </small>
+                    </div>
+                    <strong>{payrollMoney(row.total)}</strong>
+                  </div>
+                ))}
+            </div>
+          </section>
+        ))}
+      {templateOpen && (
+        <PayslipTemplateDialog data={data} save={save} onClose={() => setTemplateOpen(false)} />
+      )}
+      {slipEmployee && period && (
+        <PayslipDialog
+          data={data}
+          token={token}
+          employeeId={slipEmployee}
+          periodId={period.id}
+          onClose={() => setSlipEmployee(undefined)}
+        />
+      )}
+      {detailEmployee && period && !modal && (
+        <Dialog
+          title={`Chi tiết ca làm · ${staffName(data, detailEmployee)}`}
+          onClose={() => setDetailEmployee(undefined)}
+        >
+          <div className="stack-sm">
+            <p className="muted">
+              {date(period.from)} – {date(period.to)}
+            </p>
+            {detailShifts.length === 0 ? (
+              <Empty>Chưa có ca làm trong kỳ này.</Empty>
+            ) : (
+              <ul className="stack-sm" aria-label="Danh sách ca làm">
+                {detailShifts.map(({ row, attendance, date: day, id: attendanceId }) => {
+                  const shift = attendance && shiftById.get(attendance.shiftId)
+                  return (
+                    <li className="v25-list-row stack-sm" key={attendanceId}>
+                      <strong>
+                        {date(day)}
+                        {shift ? ` · ${shift.name}` : ''}
+                      </strong>
+                      <small>
+                        {attendance
+                          ? `${time(attendance.inAt)} – ${attendance.outAt ? time(attendance.outAt) : 'Chưa ra ca'} · `
+                          : ''}
+                        {row ? `${row.minutes} phút tính lương` : 'Chưa tính lương'}
+                        {row && needsReview(row) ? ' · Cần rà soát' : ''}
+                      </small>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        </Dialog>
       )}
       {modal === 'confirm' && period && (
         <Dialog
@@ -2801,14 +3126,11 @@ export function Payroll({ data, save, token, flash }: PageProps) {
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              submit(
-                `payroll-periods/${period.id}`,
-                {
-                  version: period.version,
-                  status: period.status === 'ESTIMATED' || period.status === 'PENDING' ? 'CONFIRMED' : 'PAID',
-                },
-                'PATCH',
-              )
+              if (period.status === 'ESTIMATED' || period.status === 'PENDING') {
+                submit(`payroll-confirm/${period.id}`, {}, 'POST')
+              } else {
+                submit(`payroll-periods/${period.id}`, { version: period.version, status: 'PAID' }, 'PATCH')
+              }
             }}
           >
             <p>
@@ -2879,7 +3201,7 @@ export function Payroll({ data, save, token, flash }: PageProps) {
         </Dialog>
       )}
       {modal === 'adjust' && detail && period && (
-        <Dialog title="Điều chỉnh thu nhập" onClose={close}>
+        <Dialog title={`Điều chỉnh khoản lương · ${staffName(data, detail.employeeId)}`} onClose={close}>
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -2888,23 +3210,59 @@ export function Payroll({ data, save, token, flash }: PageProps) {
                 `payroll-periods/${period.id}`,
                 {
                   version: period.version,
-                  attendanceId: detail.attendanceId,
+                  employeeId: detail.employeeId,
                   allowance: Number(v.allowance),
-                  bonus: Number(v.bonus),
-                  adjustment: Number(v.adjustment),
+                  attendanceBonus: Number(v.attendanceBonus),
+                  performanceBonus: Number(v.performanceBonus),
+                  deduction: Number(v.deduction),
                 },
                 'PATCH',
               )
             }}
           >
             <Field label="Phụ cấp (VND)">
-              <input type="number" min={0} name="allowance" defaultValue={detail.allowance} />
+              <input
+                type="number"
+                min={0}
+                name="allowance"
+                defaultValue={(employeeRows.get(detail.employeeId) ?? []).reduce(
+                  (sum, r) => sum + r.allowance,
+                  0,
+                )}
+              />
             </Field>
-            <Field label="Thưởng (VND)">
-              <input type="number" min={0} name="bonus" defaultValue={detail.bonus} />
+            <Field label="Thưởng chuyên cần (VND)">
+              <input
+                type="number"
+                min={0}
+                name="attendanceBonus"
+                defaultValue={(employeeRows.get(detail.employeeId) ?? []).reduce(
+                  (sum, r) => sum + (r.attendanceBonus ?? 0),
+                  0,
+                )}
+              />
             </Field>
-            <Field label="Điều chỉnh (VND)">
-              <input type="number" name="adjustment" defaultValue={detail.adjustment} />
+            <Field label="Thưởng hiệu suất (VND)">
+              <input
+                type="number"
+                min={0}
+                name="performanceBonus"
+                defaultValue={(employeeRows.get(detail.employeeId) ?? []).reduce(
+                  (sum, r) => sum + (r.performanceBonus ?? 0),
+                  0,
+                )}
+              />
+            </Field>
+            <Field label="Khấu trừ khác (VND)">
+              <input
+                type="number"
+                min={0}
+                name="deduction"
+                defaultValue={(employeeRows.get(detail.employeeId) ?? []).reduce(
+                  (sum, r) => sum + (r.deduction ?? 0),
+                  0,
+                )}
+              />
             </Field>
             <FormActions busy={busy} close={close} />
           </form>
@@ -3038,7 +3396,6 @@ export function Today({ data, save, token, flash }: PageProps) {
   }).length
   const isLastInShift = shift ? (data.shiftTeammatesWorking?.[shift.id] ?? 0) === 0 : false
   const stockReport = data.reports.find((r) => r.shiftId === shift?.id && r.employeeId === data.me.id)
-  const stock = Boolean(stockReport && stockReport.reportStatus !== 'DRAFT')
   const submittedStock = stockReport ? data.stock.filter((x) => x.reportId === stockReport.id) : []
   const assignedIds = stockReport?.assignedIngredientIds
   const activeIngredients = data.ingredients
@@ -3048,12 +3405,11 @@ export function Today({ data, save, token, flash }: PageProps) {
         ? assignedIds.indexOf(a.id) - assignedIds.indexOf(b.id)
         : (a.order ?? 99999) - (b.order ?? 99999),
     )
+  const stock = Boolean(stockReport && stockReport.reportStatus !== 'DRAFT')
   const savedDraft = new Map(
-    stock
-      ? []
-      : submittedStock
-          .filter((line) => line.reconcileStatus !== 'RECOUNT_REQUIRED')
-          .map((line) => [line.ingredientId, line]),
+    submittedStock
+      .filter((line) => line.reconcileStatus !== 'RECOUNT_REQUIRED')
+      .map((line) => [line.ingredientId, line]),
   )
   const getDraft = (id: string) => {
     const persisted = savedDraft.get(id)
@@ -3087,7 +3443,9 @@ export function Today({ data, save, token, flash }: PageProps) {
     setUndo(quick ? { id, previous: stockDraft[id], until: Date.now() + undoDuration } : undefined)
     const next = { ...stockDraft, [id]: { ...getDraft(id), quantity, checked: true } }
     setStockDraft(next)
-    setOpenIngredient(activeIngredients.find((x) => !next[x.id]?.checked)?.id ?? '')
+    setOpenIngredient(
+      activeIngredients.find((x) => x.id !== id && !next[x.id]?.checked && !getDraft(x.id).checked)?.id ?? '',
+    )
     setCustomQuantity('')
   }
   const amounts = activeIngredients.map((x) => {
@@ -3131,7 +3489,7 @@ export function Today({ data, save, token, flash }: PageProps) {
   const lowCount = amounts.filter((x) => x.checked && x.status === 'LOW').length
   const stockRemaining = stockTotal - stockDone
   const sendStock = async (draft = false) => {
-    if (!shift || stock || (!draft && stockRemaining) || !stockTotal || sendingStock) return
+    if (!shift || stock || (!draft && stockRemaining > 0) || !stockTotal || sendingStock) return
     setSendingStock(true)
     try {
       const saved = await save('stock-reports', {
@@ -3139,9 +3497,9 @@ export function Today({ data, save, token, flash }: PageProps) {
         reportStatus: draft ? 'DRAFT' : 'SUBMITTED',
         items: activeIngredients
           .filter((item) => getDraft(item.id).checked)
-          .map((x) => {
-            const d = getDraft(x.id)
-            return { ingredientId: x.id, quantity: d.quantity, good: d.good, note: d.note }
+          .map((item) => {
+            const value = getDraft(item.id)
+            return { ingredientId: item.id, quantity: value.quantity, good: value.good, note: value.note }
           }),
       })
       if (saved) setUndo(undefined)
@@ -3320,7 +3678,7 @@ export function Today({ data, save, token, flash }: PageProps) {
               ? `${outCount} mục hết, ${lowCount} mục thấp — sẽ báo quản lý khi gửi.`
               : stockDone === stockTotal && stockTotal
                 ? 'Đã kiểm xong, không có mục thiếu.'
-                : 'Chọn số lượng còn lại, app tự chuyển sang mục kế tiếp.'}
+                : 'Nhập số lượng thực tế cho từng mặt hàng, sau đó gửi báo cáo để quản lý duyệt.'}
           </div>
           {!shift ? (
             <Empty>Bạn chưa có ca làm hôm nay.</Empty>
@@ -3382,6 +3740,7 @@ export function Today({ data, save, token, flash }: PageProps) {
                     >
                       <div>
                         <div className="today-stock-editor">
+                          <strong>Số lượng thực tế ({x.unit})</strong>
                           <div className="today-quick-grid">
                             {[0, 0.5, 1, 2, 3, 5].map((quantity) => (
                               <button
@@ -3505,7 +3864,7 @@ export function Today({ data, save, token, flash }: PageProps) {
             disabled={!shift || stock || stockRemaining > 0 || !stockTotal || sendingStock}
             onClick={() => void sendStock()}
           >
-            {stock ? 'Đã gửi ✓' : sendingStock ? 'Đang gửi…' : 'Gửi báo cáo'}
+            {stock ? 'Đã gửi ✓' : sendingStock ? 'Đang gửi…' : 'Hoàn tất & gửi'}
           </Button>
           {!stock && stockDone > 0 && (
             <Button
@@ -3688,7 +4047,7 @@ export function Today({ data, save, token, flash }: PageProps) {
               <input
                 name="outAt"
                 type="datetime-local"
-                defaultValue={localInput(event?.outAt ?? shift.endsAt)}
+                defaultValue={event?.outAt ? localInput(event.outAt) : ''}
                 required
               />
             </Field>
@@ -3867,6 +4226,9 @@ export function History({ data, save, ...props }: PageProps) {
                 {results.filter((r) => r.status === 'DONE').length}/{results.length} hoàn thành
               </p>
             </div>
+            <span className="staff-history-badge">
+              {results.filter((r) => r.status === 'DONE').length}/{results.length} hoàn thành
+            </span>
             <ChevronDown className="staff-history-chevron" size={16} />
           </summary>
           <ul className="staff-history-items">
@@ -3904,6 +4266,7 @@ export function History({ data, save, ...props }: PageProps) {
                 {stock.length} đã kiểm{low > 0 ? ` · ${low} sắp hết` : ''}
               </p>
             </div>
+            <span className="staff-history-badge">{stock.length} đã kiểm</span>
             <ChevronDown className="staff-history-chevron" size={16} />
           </summary>
           <ul className="staff-history-items">
@@ -4005,11 +4368,17 @@ export function History({ data, save, ...props }: PageProps) {
 
   return (
     <div className="stack staff-history">
-      <div className="staff-reference-header">
+      <div className="staff-history-title">
+        <span>Lịch sử hoạt động · Cưng Tea</span>
         <h1>Lịch sử vận hành</h1>
+      </div>
+      <div className="staff-history-overview">
+        <h2>
+          <CalendarDays size={20} /> Tổng quan Tháng {Number(month.slice(5))}
+        </h2>
         <dl className="staff-history-kpis">
           <div>
-            <dt>Tháng {Number(month.slice(5))}</dt>
+            <dt>Ca làm việc</dt>
             <dd>{monthRows.length} ca</dd>
           </div>
           <div>
@@ -4064,13 +4433,32 @@ export function History({ data, save, ...props }: PageProps) {
                 aria-pressed={filter === value}
                 onClick={() => setFilter(value)}
               >
-                {value}
+                {value === 'Tất cả' ? `Tất cả (${monthRows.length} ca)` : value}
               </button>
             ))}
           </fieldset>
           <div className="staff-history-feed">
             {visible.length ? (
-              visible.map((item) => <div key={item.key}>{item.content}</div>)
+              <>
+                {visible.some((item) => item.day === data.today) && (
+                  <h2 className="staff-history-heading">Hôm nay · {shortDate(data.today)}</h2>
+                )}
+                {visible
+                  .filter((item) => item.day === data.today)
+                  .map((item) => (
+                    <div key={item.key}>{item.content}</div>
+                  ))}
+                {visible.some((item) => item.day !== data.today) && (
+                  <h2 className="staff-history-heading">
+                    <Clock3 size={18} /> Lịch sử trước đó
+                  </h2>
+                )}
+                {visible
+                  .filter((item) => item.day !== data.today)
+                  .map((item) => (
+                    <div key={item.key}>{item.content}</div>
+                  ))}
+              </>
             ) : (
               <Empty>Chưa có hoạt động.</Empty>
             )}

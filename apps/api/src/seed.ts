@@ -7,6 +7,7 @@ import {
   empty,
   localInstant,
   metadata,
+  monthlyPayrollBounds,
   shiftBounds,
   vietnamDay,
 } from './domain.ts'
@@ -236,19 +237,19 @@ export function seed(clock = new Date()): Tables {
       status: 'PENDING',
     })
   }
+  const currentMonth = monthlyPayrollBounds(today)
+  const previousMonth = monthlyPayrollBounds(addDays(currentMonth.from, -1))
   db.PayrollPeriods.push(
     {
       ...record('pay-previous'),
       name: 'Kỳ lương đã thanh toán',
-      from: addDays(today, -14),
-      to: addDays(today, -8),
+      ...previousMonth,
       status: 'PAID',
     },
     {
       ...record('pay-current'),
-      name: 'Kỳ lương hiện tại',
-      from: addDays(today, -7),
-      to: today,
+      name: `Tháng ${currentMonth.from.slice(5, 7)}/${currentMonth.from.slice(0, 4)}`,
+      ...currentMonth,
       status: 'ESTIMATED',
     },
   )

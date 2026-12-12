@@ -195,41 +195,6 @@ function PayslipV25Panel({ data, save }: { data: Workspace; save: Save }) {
   const paidAmount = payments.reduce((s, t) => s + t.amount, 0)
   const remaining = snapshotTotal + supplementsSum - paidAmount
 
-  function exportPayslipPng() {
-    const canvas = document.createElement('canvas')
-    canvas.width = 800
-    canvas.height = 520
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    ctx.fillStyle = '#f5f1e8'
-    ctx.fillRect(0, 0, 800, 520)
-    ctx.fillStyle = '#1d4d3a'
-    ctx.fillRect(0, 0, 800, 72)
-    ctx.fillStyle = '#ffffff'
-    ctx.font = '600 22px "Be Vietnam Pro", sans-serif'
-    ctx.fillText(`Cưng Tea · Phiếu lương ${period.name}`, 32, 44)
-
-    ctx.fillStyle = '#182720'
-    ctx.font = '500 18px "Be Vietnam Pro", sans-serif'
-    const lines = [
-      `Nhân viên: ${data.me.name}`,
-      `Số ca: ${details.length} · Tổng giờ: ${(details.reduce((s, d) => s + d.minutes, 0) / 60).toFixed(1)} giờ`,
-      `Tổng bảng lương chốt: ${money(snapshotTotal)}`,
-      `Đã đối trừ tạm ứng: ${money(advancesDeducted)}`,
-      `Điều chỉnh bổ sung: ${money(supplementsSum)}`,
-      `Đã thanh toán: ${money(paidAmount)}`,
-      `Còn phải trả: ${money(remaining)}`,
-    ]
-    lines.forEach((line, idx) => {
-      ctx.fillText(line, 32, 128 + idx * 46)
-    })
-    const url = canvas.toDataURL('image/png')
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `phieu-luong-${period.from}.png`
-    a.click()
-  }
-
   async function submitDispute(e: FormEvent) {
     e.preventDefault()
     if (!disputeReason.trim()) return
@@ -251,12 +216,6 @@ function PayslipV25Panel({ data, save }: { data: Workspace; save: Save }) {
                 </option>
               ))}
             </select>
-            <Button size="sm" variant="secondary" onClick={exportPayslipPng}>
-              Tải PNG
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => window.print()}>
-              In / PDF
-            </Button>
           </div>
         }
       />

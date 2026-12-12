@@ -306,6 +306,7 @@ export function workspace(
     ...employees.map((e) => e.id),
     ...registrations.map((r) => r.employeeId),
     ...attendance.map((a) => a.employeeId),
+    ...payroll.map((row) => row.employeeId),
     ...requests.flatMap((r) => (r.reviewedBy ? [r.employeeId, r.reviewedBy] : [r.employeeId])),
     ...results.map((r) => r.employeeId),
     ...reports.map((r) => r.employeeId),
@@ -339,7 +340,9 @@ export function workspace(
                   item.itemType === 'PREPARED_PRODUCT' &&
                   item.staffWasteAllowed === true))),
         )
-        .map(({ averageUnitCost: _cost, costStatus: _costStatus, ...rest }) => rest)
+        .map(
+          ({ averageUnitCost: _cost, costStatus: _costStatus, defaultSupplier: _supplier, ...rest }) => rest,
+        )
   return {
     me,
     mode,
@@ -370,7 +373,7 @@ export function workspace(
     attendance,
     requests,
     rates: db.SalaryRates.filter((x) => payAccess || x.employeeId === me.id),
-    periods: db.PayrollPeriods,
+    periods: [...db.PayrollPeriods].sort((a, b) => b.from.localeCompare(a.from)),
     payroll,
     checklists: db.ChecklistTemplates.filter(
       (template) => workAccess || !template.assignedEmployeeId || template.assignedEmployeeId === me.id,

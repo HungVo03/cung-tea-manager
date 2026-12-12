@@ -45,6 +45,7 @@ function setup() {
       },
     },
   ]
+  db.Shifts[0].date = '2026-12-05'
   const repo = coordinated(
     async () => db,
     async (next) => {
@@ -115,5 +116,54 @@ describe('T82 Personal Payslip & P0-C Acceptance (PAY-04, SEC-01, T14)', () => {
     expect(d1.status).toBe(200)
     expect(d2.status).toBe(200)
     expect(getDb().PayrollTransactions.filter((t) => t.txType === 'DISPUTE')).toHaveLength(1)
+  })
+})
+
+describe('T90 bảng lương theo nhân viên', () => {
+  it('lưu các khoản riêng theo kỳ và giữ lại khi chốt', async () => {
+    const { app, getDb, periodId } = setup()
+    const headers = { Authorization: 'Bearer demo-owner', 'Content-Type': 'application/json' }
+    const response = await app.request(`/api/v1/payroll-periods/${periodId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        version: 1,
+        employeeId: 'employee-1',
+        attendanceBonus: 20000,
+        performanceBonus: 30000,
+        allowance: 10000,
+        deduction: 5000,
+      }),
+    })
+    expect(response.status).toBe(200)
+    const forbidden = await app.request(`/api/v1/payroll-periods/${periodId}`, {
+      method: 'PATCH',
+      headers: { ...headers, Authorization: 'Bearer demo-employee-1' },
+      body: JSON.stringify({ version: 2, employeeId: 'employee-1', attendanceBonus: 99999 }),
+    })
+    expect(forbidden.status).toBe(403)
+    const confirm = await app.request(`/api/v1/payroll-confirm/${periodId}`, {
+      method: 'POST',
+      headers,
+      body: '{}',
+    })
+    expect(confirm.status).toBe(200)
+    const slip = await app.request(`/api/v1/payslips/${periodId}?employeeId=employee-1`, { headers })
+    const body = (await slip.json()) as { data: Record<string, number> }
+    expect(body.data).toMatchObject({
+      basePay: 100000,
+      attendanceBonus: 20000,
+      performanceBonus: 30000,
+      allowance: 10000,
+      deduction: 5000,
+      snapshotTotal: 155000,
+    })
+    expect(getDb().PayrollDetails[0].total).toBe(155000)
+    const locked = await app.request(`/api/v1/payroll-periods/${periodId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ version: 2, employeeId: 'employee-1', deduction: 1 }),
+    })
+    expect(locked.status).toBeGreaterThanOrEqual(400)
   })
 })

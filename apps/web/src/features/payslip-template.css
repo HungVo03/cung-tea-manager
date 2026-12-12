@@ -1,0 +1,164 @@
+.payslip {
+  --slip-color: #16452f;
+  background: #f7f8f4;
+  border: 1px solid #dce4dc;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.payslip-sage {
+  --slip-color: #617f66;
+}
+.payslip-gold {
+  --slip-color: #88610e;
+}
+.payslip-teal {
+  --slip-color: #197581;
+}
+.payslip-red {
+  --slip-color: #812c47;
+}
+.payslip-blue {
+  --slip-color: #253f70;
+}
+.payslip header {
+  background: var(--slip-color);
+  color: white;
+  padding: 24px;
+  text-align: center;
+}
+.payslip header h3 {
+  color: white;
+  margin: 18px 0 4px;
+}
+.payslip header p {
+  margin-bottom: 0;
+}
+.payslip-body {
+  background: white;
+  margin: 18px;
+  padding: 20px;
+  border: 1px solid #e2e6df;
+  border-radius: 12px;
+}
+.payslip-body h3 {
+  margin: 0;
+}
+.payslip-body h4 {
+  color: var(--slip-color);
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 8px;
+}
+.payslip-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+}
+.payslip-total {
+  background: #e8f3e9;
+  padding: 12px;
+  margin: 12px 0;
+  border-radius: 8px;
+}
+.payslip-footer {
+  text-align: center;
+  padding: 0 18px 18px;
+  white-space: pre-wrap;
+}
+.payslip-simple header {
+  padding: 14px;
+}
+.payslip-detailed .payslip-body {
+  border: 2px solid var(--slip-color);
+}
+.payslip-setup {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.payslip-option {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+.payslip-option input {
+  width: 20px;
+  height: 20px;
+}
+@media (max-width: 700px) {
+  .payslip-setup {
+    grid-template-columns: 1fr;
+  }
+}
+
+.payslip-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+@media print {
+  body.printing-payslip * {
+    visibility: hidden !important;
+  }
+  body.printing-payslip .payslip-print-target,
+  body.printing-payslip .payslip-print-target * {
+    visibility: visible !important;
+  }
+  body.printing-payslip .payslip-print-target {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+  }
+  body.printing-payslip .dialog-body {
+    overflow: visible !important;
+  }
+  body.printing-payslip .payslip {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
+@media print {
+  body.printing-payslip dialog.dialog[open] {
+    position: static;
+    display: block;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    border: 0;
+    box-shadow: none;
+    animation: none;
+  }
+  body.printing-payslip .payslip-print-target {
+    position: static;
+  }
+}
+.staff-payroll-shifts {
+  margin-top: 24px;
+}
+.staff-payroll-shifts h3 {
+  margin: 0 0 12px;
+}
+.staff-payroll-shift-list {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0 16px;
+}
+.staff-payroll-shift {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
+}
+.staff-payroll-shift:last-child {
+  border-bottom: 0;
+}
+.staff-payroll-shift small {
+  display: block;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}

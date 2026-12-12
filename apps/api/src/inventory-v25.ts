@@ -304,6 +304,15 @@ export function handleStockReportSubmission(
   const existing = db.StockReports.find((x) => x.shiftId === shift.id && x.employeeId === me.id)
   if (existing) {
     requireThat(existing.reportStatus === 'DRAFT', 'Ca này đã có báo cáo nguyên liệu.', 409)
+    requireThat(
+      !db.StockReportDetails.some(
+        (line) =>
+          line.reportId === existing.id &&
+          ['APPROVED', 'CONFIRMED', 'AUTO_APPLIED', 'PENDING_REVIEW'].includes(line.reconcileStatus ?? ''),
+      ),
+      'Báo cáo cũ có món đã xử lý; liên hệ quản lý để đối soát.',
+      409,
+    )
   }
 
   const assigned = existing?.assignedIngredientIds?.length

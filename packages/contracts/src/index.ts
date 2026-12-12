@@ -119,6 +119,7 @@ export const ingredientInput = z
     availableQty: z.number().nonnegative().nullable().optional(),
     targetQty: z.number().nonnegative().nullable().optional(),
     replenishMethod: z.enum(replenishMethods).optional(),
+    defaultSupplier: z.string().trim().max(150).optional(),
     staffCountEnabled: z.boolean().optional(),
     staffWasteAllowed: z.boolean().optional(),
     trackBatch: z.boolean().optional(),
@@ -139,6 +140,27 @@ export const ingredientInput = z
       (v.conversionFactor !== undefined && v.conversionFactor > 0),
     'Cần hệ số quy đổi dương khi dùng đơn vị hiển thị khác đơn vị cơ sở',
   )
+export const catalogCreateInput = z.object({
+  item: ingredientInput,
+  recipe: z
+    .object({
+      standardOutputQty: z.number().positive(),
+      defaultOtherCost: z.number().nonnegative(),
+      shelfLifeHours: z.number().int().positive().nullable(),
+      instructions: z.string().max(1000),
+      storageGuide: z.string().max(1000),
+      ingredients: z
+        .array(
+          z.object({ ingredientId: z.string().min(1), qty: z.number().positive(), unit: z.string().min(1) }),
+        )
+        .min(1)
+        .max(100),
+    })
+    .optional(),
+  openingReceipt: z
+    .object({ qty: z.number().positive(), unitPrice: z.number().nonnegative(), docDate: z.string().min(1) })
+    .optional(),
+})
 export const allowedIpSchema = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()])
 export const automationRuleTriggerSchema = z.enum([
   'BEFORE_SHIFT_START',
@@ -298,6 +320,18 @@ export const settingsInput = z.object({
   aiDailyLimit: z.number().int().nonnegative().optional(),
   overtimeMultiplier: z.number().min(1).max(5).optional(),
   nightShiftMultiplier: z.number().min(1).max(5).optional(),
+  payslipTemplate: z
+    .object({
+      showBrand: z.boolean(),
+      color: z.enum(['green', 'sage', 'gold', 'teal', 'red', 'blue']),
+      style: z.enum(['simple', 'modern', 'detailed']),
+      showHours: z.boolean(),
+      showBonus: z.boolean(),
+      showAllowance: z.boolean(),
+      showAdvances: z.boolean(),
+      footer: z.string().max(500),
+    })
+    .optional(),
 })
 export const detailInput = z.object({
   ingredientId: id,
@@ -403,6 +437,9 @@ export const entities = {
     basePay: money.nonnegative(),
     allowance: money.nonnegative(),
     bonus: money.nonnegative(),
+    attendanceBonus: money.nonnegative().optional(),
+    performanceBonus: money.nonnegative().optional(),
+    deduction: money.nonnegative().optional(),
     adjustment: money,
     total: money,
     rateSegments: z
@@ -895,10 +932,14 @@ const payrollAmounts = {
   allowance: money.nonnegative().optional(),
   bonus: money.nonnegative().optional(),
   adjustment: money.optional(),
+  attendanceBonus: money.nonnegative().optional(),
+  performanceBonus: money.nonnegative().optional(),
+  deduction: money.nonnegative().optional(),
 }
 const payrollPatch = z.union([
   version.extend({ ...payrollAmounts, status, attendanceId: z.string().min(1).optional() }),
   version.extend({ ...payrollAmounts, status: z.never().optional(), attendanceId: z.string().min(1) }),
+  version.extend({ ...payrollAmounts, status: z.never().optional(), employeeId: id }),
 ])
 export const patchInputs = {
   me: z.object({
@@ -910,6 +951,12 @@ export const patchInputs = {
   'shift-registrations': version.extend({ status: review }),
   'shift-templates': inputs['shift-templates'].safeExtend(version.shape),
   shifts: inputs.shifts.safeExtend(version.shape),
+  'attendance-events': version.extend({
+    inAt: instant,
+    outAt: instant,
+    breakMinutes: count.max(720),
+    reason: name,
+  }),
   'attendance-requests': version.extend({ status: review }),
   'payroll-periods': payrollPatch,
   checklists: z.union([
@@ -939,7 +986,10 @@ export const extraInputs = {
   'demo-reset': z.object({}),
   jobs: z.object({}),
   restore: databaseSchema,
-  broadcast: z.object({ title: name, body: note }),
+  broadcast: z.union([
+    z.object({ title: name, body: note }),
+    z.object({ kind: z.enum(['checklist', 'stock-count']), shiftId: id }),
+  ]),
   uploads: z.object({
     filename: name,
     purpose: z.literal('checklist').optional(),

@@ -58,6 +58,10 @@ export function StockReviewDialog({
         <strong>
           {data.employees.find((employee) => employee.id === report.employeeId)?.name} · {report.date}
         </strong>
+        <p>
+          Kiểm tra và điều chỉnh số lượng từng mặt hàng trước khi duyệt. Số lượng chỉ cập nhật vào kho sau khi
+          duyệt báo cáo.
+        </p>
         <Field label="Thao tác">
           <select
             value={action}
@@ -74,11 +78,13 @@ export function StockReviewDialog({
             <div className="v25-list-row" key={line.id}>
               <strong>{item?.name ?? line.ingredientId}</strong>
               <small>
-                Đếm {line.quantity} · Tồn khi đếm {line.referenceQty ?? 'chưa xác định'} · Tồn hiện tại{' '}
-                {item?.onHandQty ?? 'chưa xác định'} {item?.unit}
+                Nhân viên báo {line.quantity} · Tồn khi đếm {line.referenceQty ?? 'chưa xác định'} · Tồn hiện
+                tại {item?.onHandQty ?? 'chưa xác định'} {item?.unit}
               </small>
               {action === 'APPROVE' && (
-                <Field label={`Xác nhận ${item?.name ?? line.ingredientId}`}>
+                <Field
+                  label={`Số lượng quản lý xác nhận: ${item?.name ?? line.ingredientId} (${item?.unit ?? 'đơn vị'})`}
+                >
                   <input
                     type="number"
                     min="0"
@@ -106,7 +112,7 @@ export function StockReviewDialog({
             Tôi đã đối soát giao dịch phát sinh sau khi kiểm kê
           </label>
         )}
-        <Field label="Lý do / ghi chú">
+        <Field label={requiresNote ? 'Lý do điều chỉnh / yêu cầu kiểm kê lại (bắt buộc)' : 'Lý do / ghi chú'}>
           <textarea
             required={requiresNote}
             maxLength={1000}

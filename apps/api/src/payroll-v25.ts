@@ -209,6 +209,7 @@ export function confirmPayrollPeriodV25(db: Tables, me: Actor, periodId: string 
   }
 
   const summaries = summarizePayrollByEmployee(rows)
+  const previousDetails = db.PayrollDetails.filter((d) => d.periodId === period.id)
   db.PayrollDetails = db.PayrollDetails.filter((d) => d.periodId !== period.id)
 
   const lockedRows: Tables['PayrollDetails'][number][] = []
@@ -224,16 +225,33 @@ export function confirmPayrollPeriodV25(db: Tables, me: Actor, periodId: string 
       (t) => t.periodId === period.id && t.employeeId === summary.employeeId && t.txType === 'DEDUCTION',
     ).reduce((s, t) => s + t.amount, 0)
 
-    const gross = summary.basePay + allowanceSum + bonusSum - deductionSum
+    const previous = previousDetails.filter((d) => d.employeeId === summary.employeeId)
+    const attendanceBonus = previous.reduce((s, d) => s + (d.attendanceBonus ?? 0), 0)
+    const performanceBonus = previous.reduce((s, d) => s + (d.performanceBonus ?? 0), 0)
+    const manualAllowance = previous.reduce((s, d) => s + d.allowance, 0)
+    const manualBonus = previous.reduce((s, d) => s + d.bonus, 0)
+    const manualDeduction = previous.reduce((s, d) => s + (d.deduction ?? 0), 0)
+    const manualAdjustment = previous.reduce((s, d) => s + d.adjustment, 0)
+    const gross =
+      summary.basePay +
+      allowanceSum +
+      manualAllowance +
+      bonusSum +
+      manualBonus +
+      attendanceBonus +
+      performanceBonus +
+      manualAdjustment -
+      deductionSum -
+      manualDeduction
     const { totalDeducted } = deductAdvancesForPeriod(db, summary.employeeId, period.id, gross, now)
 
     for (const [idx, r] of empRows.entries()) {
       const att = db.Attendance.find((a) => a.id === r.attendanceId)
       const rowDate = att ? vietnamDay(att.inAt) : period.from
       const isFirst = idx === 0
-      const allowance = isFirst ? allowanceSum : 0
-      const bonus = isFirst ? bonusSum : 0
-      const adjustment = isFirst ? -(deductionSum + totalDeducted) : 0
+      const allowance = isFirst ? allowanceSum + manualAllowance : 0
+      const bonus = isFirst ? bonusSum + manualBonus : 0
+      const adjustment = isFirst ? manualAdjustment - totalDeducted : 0
       const rowBase = isFirst ? summary.basePay : 0
       const total = isFirst ? Math.max(0, gross - totalDeducted) : 0
       const detail: Tables['PayrollDetails'][number] = {
@@ -247,6 +265,9 @@ export function confirmPayrollPeriodV25(db: Tables, me: Actor, periodId: string 
         basePay: rowBase,
         allowance,
         bonus,
+        attendanceBonus: isFirst ? attendanceBonus : 0,
+        performanceBonus: isFirst ? performanceBonus : 0,
+        deduction: isFirst ? deductionSum + manualDeduction : 0,
         adjustment,
         total,
         rateSegments: r.segments,
@@ -372,6 +393,9 @@ export function getEmployeePayslip(db: Tables, me: Actor, periodId: string, empl
   const allowance = details.reduce((s, d) => s + d.allowance, 0)
   const bonus = details.reduce((s, d) => s + d.bonus, 0)
   const adjustment = details.reduce((s, d) => s + d.adjustment, 0)
+  const attendanceBonus = details.reduce((s, d) => s + (d.attendanceBonus ?? 0), 0)
+  const performanceBonus = details.reduce((s, d) => s + (d.performanceBonus ?? 0), 0)
+  const deduction = details.reduce((s, d) => s + (d.deduction ?? 0), 0)
   const snapshotTotal = details.reduce((s, d) => s + d.total, 0)
   const rateSegments = details.flatMap((d) => d.rateSegments ?? [])
 
@@ -409,6 +433,9 @@ export function getEmployeePayslip(db: Tables, me: Actor, periodId: string, empl
     basePay,
     allowance,
     bonus,
+    attendanceBonus,
+    performanceBonus,
+    deduction,
     adjustment,
     advancesDeducted,
     snapshotTotal,

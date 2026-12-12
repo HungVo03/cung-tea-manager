@@ -1,5 +1,64 @@
 # Bàn giao Cưng Tea Manager
 
+## T101 — Lịch sử vận hành nhân viên, 12/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; chưa commit, chưa push, chưa deploy; bảng theo dõi chưa cập nhật.
+- Chỉnh tổng quan tháng, phân nhóm hôm nay và trước đó, nhãn checklist/kiểm kê; giữ bộ lọc và giải trình. Phạm vi `operations.tsx`, `style.css`, `tests/stock-forms-local.spec.ts`; không đổi backend/database.
+- TypeScript đạt, Playwright mục tiêu 1/1 kiểm tra tổng quan và lọc, đã xem bản demo nhân viên trên trình duyệt. Chưa gửi giải trình hoặc kiểm tra trên điện thoại thật.
+
+## T100 — Chỉnh bảng thông báo sát mẫu, 12/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; chưa commit, chưa push, chưa deploy; bảng theo dõi chưa cập nhật.
+- Chỉnh bố cục, thẻ, nút và trình bày trên điện thoại; nút xem tất cả trở lại bộ lọc tất cả. Phạm vi `main.tsx`, `components/lucian.tsx`, `style.css`. Không đổi backend/database.
+- TypeScript đạt; Playwright mục tiêu 1/1; đã xem bảng trên trình duyệt local. Chưa kiểm tra thiết bị thật hoặc đánh dấu đã đọc.
+
+## T99 — Giao diện thông báo, 12/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; chưa commit, chưa push, chưa deploy; bảng theo dõi chưa cập nhật.
+- Chỉnh bảng thông báo, thêm lọc ca làm và nguyên liệu; giữ âm thanh, cài đặt và đánh dấu đã đọc. Phạm vi `main.tsx`, `components/lucian.tsx`, `style.css`, `tests/stock-forms-local.spec.ts`. Không đổi backend/database.
+- TypeScript đạt; Playwright mục tiêu 1/1 kiểm tra bộ lọc và mở cài đặt; đã xem bảng trên trình duyệt local. Chưa kiểm tra thao tác đánh dấu đã đọc hay thiết bị thật.
+
+## T98 — Giao diện chấm công quản trị, 12/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; chưa commit, chưa push, chưa deploy. Bảng theo dõi chưa cập nhật.
+- Nhóm bản ghi theo ngày, thêm lọc thiếu giờ ra và đi muộn, giữ duyệt giờ và yêu cầu bổ sung; phạm vi `operations.tsx`, `style.css`, `tests/stock-forms-local.spec.ts`. Không đổi backend/database.
+- TypeScript đạt; Playwright mục tiêu 1/1 kiểm tra lọc và mở duyệt giờ; đã xem giao diện demo local. Chưa lưu phê duyệt hoặc kiểm tra thiết bị thật.
+
+## T92 — Gộp sản xuất vào thành phẩm, 12/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; thay đổi chưa commit, chưa push, chưa deploy. Bảng theo dõi chưa cập nhật.
+- Lối tắt Sản xuất mở mục Thành phẩm; mục này gồm quản lý thành phẩm, nấu mẻ, tồn và hạn dùng, lịch sử. Giữ đường dẫn cũ. Phạm vi: `admin.tsx`, `stock-page.tsx`, `production-page.tsx`, `tests/stock-forms-local.spec.ts`.
+- Kiểm tra TypeScript đạt; Playwright local 1/1 chuyển tab và mở hộp thoại nấu mẻ, chưa xác nhận sản xuất để tránh tạo giao dịch. Lần kiểm tra tại cổng 3201 bị treo tải dữ liệu; kiểm tra đạt trên máy chủ demo mới cổng 3202. Không đổi backend hoặc database.
+
+## T90 — Các khoản bảng lương, 11/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; thay đổi chưa commit, chưa push, chưa deploy. Bảng theo dõi chưa cập nhật.
+- Nhập thưởng chuyên cần, thưởng hiệu suất, phụ cấp và khấu trừ theo nhân viên/kỳ trên bản local; hiển thị trong bảng và mẫu phiếu chung; giữ thưởng cũ là thưởng khác. Chốt kỳ qua luồng V2.5, giữ các khoản nhập.
+- Kiểm thử liên quan: Vitest 3/3, Playwright 1/1 nhập và xem phiếu, TypeScript kiểm tra riêng. Các giá trị kiểm thử đã được ghi vào dữ liệu demo local.
+- Giới hạn: hiện chỉ nhập được cho nhân viên có ít nhất một ca có dữ liệu tính lương trong kỳ. Chưa xác minh cập nhật cột Google Sheets V4, dữ liệu kỳ cũ hoặc tạm ứng đối trừ qua nhiều kỳ; không coi bản này là sẵn sàng production. Cần giải quyết các trường hợp này và kiểm tra PDF thực tế trước khi phát hành.
+
+## T89 — Thu nhập nhân viên và xuất phiếu, 11/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, thay đổi chưa commit và chưa push; chưa deploy production.
+- Thu nhập nhân viên đưa tổng lên trước, danh sách ca gọn; nút xuất mở cùng mẫu phiếu quản trị. PNG dùng ảnh từ giao diện mẫu, In / PDF dùng bố cục in của chính phiếu. Phạm vi: `operations.tsx`, `payroll-v25.tsx`, `payslip-template.tsx`, `payslip-template.css`, `package.json`, `pnpm-lock.yaml`, `tests/payslip-employee-export.spec.ts`.
+- Kiểm thử: Vitest liên quan 2/2; Playwright nhân viên tải PNG và xác nhận nút gọi in, dùng Chrome local; kiểm tra thực tế PDF trong hộp thoại in chưa hoàn tất. Tiếp tục kiểm tra trên thiết bị thật và Sheets V4 trước khi phát hành. Bảng theo dõi chưa cập nhật; bàn giao ghi tại đây.
+
+## T88 — Phiếu lương, gộp vào bản local V2.5, 11/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`. Các thay đổi chưa commit, chưa push; giữ nguyên phần checklist và nguyên liệu đang làm.
+- Phạm vi: nút xem phiếu lương từng nhân viên, thiết lập mẫu và xem trước; `apps/web/src/features/operations.tsx`, `payslip-template.tsx`, `payslip-template.css`, `packages/contracts/src/index.ts`, `apps/api/src/infrastructure/google.ts` và test T88.
+- Demo riêng của worktree đã gộp: mở phiếu Lan Phạm, đối chiếu 7 ca và 889.933 đồng với bảng lương; thay đổi thiết lập, lưu và tải lại vẫn giữ. Vitest mục tiêu 2/2 và TypeScript đạt. Playwright mục tiêu từng bị treo, chưa xác nhận đạt.
+- Còn lại: đối soát lưu thiết lập qua Google Sheets V4 thực tế và phiếu kỳ đã chốt; một số trường minh họa trong ảnh mẫu chưa có dữ liệu nghiệp vụ. Chưa deploy production. Bảng theo dõi chưa cập nhật; bàn giao ghi tại đây.
+
+## T68, T72, T79–T81 — Bổ sung V2.5, 11/12/2026
+
+- Codex phụ trách. Nhánh codex/t67-v25-ui-flows, worktree E:/cungteamanager/.worktrees/v25-ui. Thay đổi đang làm việc chưa commit, chưa push.
+- Danh mục nguyên liệu lưu nhà cung cấp mặc định, phiếu nhập đề xuất nhà cung cấp khi các dòng cùng nhà cung cấp. Giá nhập gần nhất tính từ sổ nhập đã xác nhận, theo đơn vị cơ sở.
+- Tiền lương hiển thị nhân viên, tổng thu nhập và chi tiết ca. Tác vụ định kỳ tạo kỳ từ ngày 1 đến ngày cuối tháng theo giờ Việt Nam, tránh tạo kỳ chồng lấn kỳ cũ. Duyệt giờ công thực hiện tại Chấm công.
+- Đối soát bảng mẫu V4 lên V2.5, dữ liệu hư cấu, audit 28 nhóm dữ liệu không lỗi. Bản sao https://docs.google.com/spreadsheets/d/1c7wWvMprjd_cZZIbSLf9rygrF6WYEjYJbm_vhbHoltI/edit. Đã đọc lại nhà cung cấp, giá nhập, tồn và kỳ tháng.
+- Kiểm thử trực tiếp demo đã bấm xem ca, lưu nhà cung cấp và xác nhận nhập. Hai Playwright mục tiêu đạt. Vitest 241/241 đạt trước thay đổi cuối loại phần duyệt ở màn lương. Chưa chạy lại toàn bộ Playwright theo yêu cầu mới.
+- Còn lại nghiệm thu quy trình đồng bộ Sheets qua adapter và các điều kiện lịch chạy thực tế. Chưa deploy production.
+
 ## T67–T86 — Đồng bộ đặc tả và prototype V2.5, 11/12/2026
 
 - Phụ trách Codex. Nguồn `Cung_Tea_Manager_V2.5_Dac_ta_day_du.md` và `Cung_Tea_Manager_V2.5_Prototype (1).html`. Worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows` từ `1c88fd9`. Nhánh chưa push. T87 có worktree riêng.
@@ -552,3 +611,170 @@
 - Codex đã tích hợp T41 vào `E:/cungteamanager` trên `codex/t28-integrate-agents` tại `c65994d`. Tám tệp mã và kiểm thử khớp commit nguồn `c4d068e`. Đã đối chiếu nội dung 31 tệp có thay đổi ngoài phạm vi tích hợp. Phần tích hợp đang ở working tree, chưa commit hoặc push.
 - Demo chính `http://127.0.0.1:3000/#overview` đã phục vụ bản T41. Chromium kiểm tra cả bốn màn ở 360, 390 và 430 px. Build, lint, typecheck, 103 Vitest và 42 Playwright đạt trên checkout chính. Playwright dùng cổng 3100 và tệp dữ liệu riêng.
 - Tiếp theo là thử trên điện thoại thật. Ba trường cấu hình giờ mở cửa, giờ đóng cửa và ngày bắt đầu tuần cần hỗ trợ từ hợp đồng dữ liệu.
+# T91 — Giao diện quản trị và kho (đã kiểm tra local)
+
+- Phụ trách: Codex. Nhánh `codex/t67-v25-ui-flows`, chưa commit hoặc push; không deploy.
+- Đã bổ sung thẻ thông tin quản lý, nhóm lối tắt, mở công thức từ từng thành phẩm và xem quy đổi khi nhập nguyên liệu. Giữ luồng chứng từ kho hiện tại.
+- Thêm biểu mẫu tạo thành phẩm kèm công thức và giá vốn dự kiến; nguyên liệu có quy đổi, tồn đầu và giá nhập, lưu qua chứng từ kho. API `catalog-create` lưu gộp, không đổi schema DB. Sửa công thức thành phẩm hiện có thực hiện bằng nút riêng trong mục Thành phẩm.
+- Kiểm tra: Vitest `catalog-create.test.ts` 1/1; Playwright `stock-forms-local.spec.ts` 2/2 (có tạo dữ liệu demo); TypeScript và build đạt. Đã xem trang Thêm trên trình duyệt; chưa kiểm tra giao diện dark mode, thiết bị thật hoặc Google Sheets production. Bảng theo dõi chưa cập nhật; tiếp theo rà soát phần còn lại và tích hợp khi phù hợp.
+
+## T93 — Làm lại thành phẩm theo mẫu, 12/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; chưa commit, push hoặc deploy. Bảng theo dõi chưa cập nhật.
+- Làm lại danh mục thành phẩm theo ảnh, thêm tìm kiếm và bộ lọc, nấu mẻ tại từng thành phẩm, thu gọn phần tồn theo mẻ và lịch sử. Phạm vi: `stock-page.tsx`, `production-page.tsx`, `style.css`, `tests/stock-forms-local.spec.ts`.
+- TypeScript đạt; Playwright mục tiêu 1/1 đạt, kiểm tra lọc, mở hộp thoại nấu và tab theo dõi; đã xem giao diện demo trên trình duyệt. Không xác nhận tạo mẻ và không sửa backend/database.
+
+## T94 — Giao diện nguyên liệu theo mẫu, 12/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; chưa commit, push hoặc deploy. Bảng theo dõi chưa cập nhật.
+- Chỉnh danh sách nguyên liệu: tìm kiếm, lọc trạng thái và nhóm, thẻ tồn, giá nhập, nhà cung cấp và giá vốn; giữ thao tác nhập kho, thêm, sửa, điều chỉnh tồn. Phạm vi: `stock-page.tsx`, `style.css`, `tests/stock-forms-local.spec.ts`.
+- Playwright mục tiêu 1/1 đạt, mở các hộp thoại và lọc; đã bấm lọc nhóm trên trình duyệt demo. Không ghi giao dịch; không sửa backend/database.
+
+## T95 — Tổng quan kho theo mẫu, 12/12/2026
+
+- Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; chưa commit, push hoặc deploy. Bảng theo dõi chưa cập nhật.
+- Điều chỉnh thẻ trạng thái, bố cục kiểm kê và lối vào hao hụt/lịch sử; giữ dữ liệu và thao tác hiện tại. Phạm vi: `stock-page.tsx`, `style.css`, `tests/stock-forms-local.spec.ts`.
+- TypeScript đạt; Playwright mục tiêu 1/1 đạt, kiểm tra mở cấu hình, lịch sử, hao hụt; đã xem giao diện trên trình duyệt local. Không thay đổi backend/database và không tạo giao dịch.
+
+### T96 — Giao diện theo dõi checklist admin
+
+- Phụ trách: Codex. Trạng thái: đã chỉnh và kiểm tra local; chưa deploy, chưa push. Nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec` (thay đổi chưa commit).
+- Phạm vi: `apps/web/src/features/admin.tsx`, `apps/web/src/style.css`, `tests/stock-forms-local.spec.ts`. Bổ sung tổng tiến độ theo ngày, thẻ ca và giữ chức năng duyệt hiện có. Không thay đổi BE/DB.
+- Kiểm tra: TypeScript `pnpm exec tsc --noEmit` đạt; Playwright test theo dõi checklist 1/1 đạt; đã thử chuyển tab trên trình duyệt local. Nút nhắc nhở theo ảnh chưa triển khai; dữ liệu local không có kết quả chờ duyệt để thử thao tác duyệt.
+- Bảng theo dõi chưa cập nhật trong lượt này. Tiếp theo: kiểm tra nhắc nhở và luồng duyệt với dữ liệu demo phù hợp nếu cần.
+
+### T97 — Giao diện sửa mẫu checklist
+
+- Phụ trách: Codex. Đã chỉnh local; chưa commit, push hoặc deploy. Nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`.
+- Phạm vi: `apps/web/src/features/admin.tsx`, `apps/web/src/style.css`, `tests/stock-forms-local.spec.ts`; bố cục thông tin, quy tắc và danh sách công việc; giữ logic và API hiện có.
+- Kiểm tra: TypeScript đạt; Playwright kiểm tra mở hộp thoại, thêm/xóa dòng nháp và hủy đạt 1/1; đã thử thêm/xóa dòng nháp trên trình duyệt. Chưa thử lưu thay đổi dữ liệu; bảng theo dõi chưa cập nhật.
+
+### T102 — Nhắc nhân viên checklist và kiểm kê đầu ca
+
+- Phụ trách: Codex. Trạng thái: hoàn thành trên local, chưa deploy.
+- Nhánh: `codex/t67-v25-ui-flows`; HEAD `9c1c6ec`, thay đổi chưa commit/push. Giữ nguyên các thay đổi đang có trong worktree.
+- Phạm vi: `apps/web/src/features/admin.tsx`, `apps/web/src/features/stock-page.tsx`, `apps/api/src/services.ts`, `packages/contracts/src/index.ts`, `tests/reminders.test.ts`.
+- Nhắc theo ca, chỉ gửi tới nhân viên đang hoạt động có đăng ký ca CONFIRMED; phân quyền theo checklist/kiểm kê. Dùng hệ thống thông báo và hàng đợi push hiện có.
+- Kiểm tra: `pnpm exec vitest run tests/reminders.test.ts` (1/1), `pnpm exec tsc --noEmit` (đạt); bấm cả hai nút trên demo local, giao diện xác nhận gửi thành công. Chưa kiểm tra push trên thiết bị thực.
+- Bảng theo dõi chưa cập nhật; bước tiếp theo kiểm tra trên thiết bị thực khi cần và đồng bộ tracker. Không triển khai production.
+
+### T103 — Thông báo thao tác và âm thanh đẩy
+
+- Phụ trách: Codex; hoàn thành phần web trên local, chưa deploy. Nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, chưa commit/push.
+- Phạm vi: `apps/web/src/main.tsx`, `components/lucian.tsx`, `components/brand-sound-card.tsx`, `style.css`, `lib/operation-message.ts`, `tests/operation-message.test.ts`.
+- Thông báo thao tác ở đầu màn hình; nội dung theo tài nguyên/trạng thái, giải trình có tên và ngày ca. Thiết lập ghi rõ chuông thương hiệu chỉ áp dụng khi app mở.
+- Kiểm tra: TypeScript, Vitest thông báo và âm thanh; bấm thử gửi nhắc kiểm kê trên trình duyệt demo. Chưa kiểm tra push và âm thanh trên điện thoại thực.
+- Giới hạn: Web Push không hỗ trợ chỉ định âm thanh tùy chỉnh khi app đóng/thiết bị khóa; cần ứng dụng native để thực hiện yêu cầu này. Bảng theo dõi chưa cập nhật.
+
+### T104 — Hiển thị và đối soát kiểm kê đầu ca
+
+- Phụ trách: Codex; local, chưa deploy. Nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, chưa commit/push.
+- Phạm vi: `apps/web/src/features/stock-page.tsx`, `operations.tsx`, `style.css`, `tests/stock-forms-local.spec.ts`.
+- Quản lý xem danh sách đang cấu hình, tồn hiện tại và báo cáo theo ngày/ca; số đếm hiển thị riêng với tồn. Nhân viên được hướng dẫn nhập số thực tế và hoàn tất gửi. Tồn chỉ thay đổi sau duyệt như nghiệp vụ sẵn có. Bộ đếm chờ duyệt theo bộ lọc ngày/ca.
+- Kiểm tra: `pnpm exec tsc --noEmit`, `pnpm exec vitest run tests/inventory-stocktake.test.ts` (2/2), Playwright mục kiểm kê (1/1; giả lập ca được xếp cho nhân viên vì tài khoản demo không có ca hôm nay); kiểm tra danh sách quản lý trên browser local. Chưa thử luồng đầy đủ trên điện thoại thực.
+- Bảng theo dõi chưa cập nhật; dữ liệu danh sách hiện tại áp dụng báo cáo mới, các báo cáo đã gửi giữ danh sách và số đếm tại thời điểm gửi.
+
+### T105 — Làm mới báo cáo kiểm kê trên trang quản lý
+
+- Phụ trách: Codex; local, chưa deploy, commit hoặc push; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`.
+- Phạm vi: `apps/web/src/main.tsx`, `apps/web/src/features/stock-page.tsx`, `tests/inventory-stocktake.test.ts`. Trang tổng quan kho tự làm mới 5 giây khi đang mở và có nút Làm mới; báo cáo chỉ xuất hiện sau khi nhân viên gửi toàn bộ, tồn cập nhật sau quản lý duyệt.
+- Kiểm tra: TypeScript đạt; Vitest kiểm kê 2/2 đạt, bao gồm dữ liệu báo cáo trong workspace quản lý; đã xem nút Làm mới trên browser local. Playwright không hoàn thành; chưa thử gửi thực tế giữa hai thiết bị. Bảng theo dõi chưa cập nhật.
+
+### T106 — Gửi kiểm kê từng mặt hàng
+
+- Codex phụ trách; local, chưa commit/push/deploy; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`. Bảng theo dõi chưa cập nhật.
+- Phạm vi: `packages/contracts/src/index.ts`, `apps/api/src/inventory-v25.ts`, `apps/web/src/features/operations.tsx`, `stock-page.tsx`, các kiểm thử kiểm kê. Mỗi số lượng được gửi riêng, quản lý duyệt các dòng đã nhận; dòng đã duyệt không bị ghi đè khi gửi tiếp. Nút nhắc giải thích cần chọn ca.
+- Kiểm tra: Vitest kiểm kê 3/3, TypeScript đạt; Playwright kiểm tra giao diện gửi một dòng (mock lỗi API để không ghi dữ liệu), API test xác nhận gửi, duyệt, gửi tiếp. Chưa kiểm tra giữa hai thiết bị thực.
+
+### T107 — Mặc định nhắc ca đang diễn ra
+
+- Codex phụ trách; local, chưa commit/push/deploy; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`. Bảng theo dõi chưa cập nhật.
+- Phạm vi: `apps/web/src/features/stock-page.tsx`, `apps/web/src/lib/current-shift.ts`, `tests/current-shift.test.ts`. Khi lọc tất cả ca, nhắc ca duy nhất đang diễn ra; ca được chọn thủ công được ưu tiên. Không tự chọn khi không có ca hoặc nhiều ca trùng giờ.
+- Kiểm tra: Vitest chọn ca và nhắc nhân viên 2/2 đạt; TypeScript đạt. Chưa gửi thông báo thực tế trong lượt này.
+
+### T108 — Giao diện kiểm kê và cấu hình danh sách
+
+- Codex phụ trách; local, chưa commit/push/deploy; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`. Bảng theo dõi chưa cập nhật.
+- Phạm vi: `stock-page.tsx`, `stock-count-config.tsx`, `style.css`. Cập nhật bố cục kiểm kê và hộp cấu hình theo ảnh; giữ danh sách mặt hàng và luồng gửi từng món đã yêu cầu. Biểu tượng dùng icon sẵn có thay cho minh họa riêng từng nguyên liệu.
+- Kiểm tra: TypeScript đạt; Vitest kiểm kê/chọn ca 4/4; Playwright mở cấu hình, lịch sử và hao hụt 1/1; đã xem trang kho local. Chưa kiểm tra thiết bị thật.
+
+### T109 — Khôi phục gửi toàn bộ báo cáo kiểm kê
+
+- Codex phụ trách; local, chưa commit/push/deploy; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`. Bảng theo dõi chưa cập nhật.
+- Phạm vi: `operations.tsx`, `stock-page.tsx`, `inventory-v25.ts`, contracts và kiểm thử kiểm kê. Thay T106: nhân viên kiểm đủ rồi gửi một báo cáo; quản lý duyệt và có thể sửa số lượng; giữ tùy chọn lưu nháp. Dòng cũ đã xử lý được bảo vệ khỏi ghi đè.
+- Kiểm tra: TypeScript đạt; Vitest kiểm kê 2/2; Playwright xác nhận nhập từng món không gửi và nút gửi chỉ mở khi kiểm đủ, payload đủ hai món giả lập (API trả lỗi giả lập); chưa thử giữa hai thiết bị thực.
+
+### T110 — Chỉnh giao diện biểu mẫu kho
+
+- Phụ trách: Codex. Trạng thái: chỉnh sửa local; chưa deploy, chưa push. Nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec` (thay đổi chưa commit).
+- Phạm vi: `apps/web/src/features/stock-page.tsx`, `apps/web/src/style.css`. Sắp xếp biểu mẫu nguyên liệu và thành phẩm theo mẫu, giữ xử lý lưu và tính toán hiện có.
+- Kiểm tra: `pnpm exec tsc --noEmit` đạt; kiểm tra trình duyệt biểu mẫu đang thực hiện. Chưa kiểm tra trên điện thoại thực.
+- Theo dõi: chưa cập nhật bảng theo dõi; tiếp tục kiểm tra giao diện và luồng nhập liệu trên local.
+- Bổ sung kết quả: `pnpm build` đạt. Playwright kiểm tra công thức không đạt vì môi trường thử nghiệm có 0 thành phẩm, dừng trước khi mở biểu mẫu; chưa xác nhận trực quan hoặc thao tác lưu hai biểu mẫu.
+
+### T111 — Bổ sung giao diện đơn vị nguyên liệu
+
+- Phụ trách: Codex; local, chưa deploy, chưa push; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, thay đổi chưa commit.
+- Phạm vi: `apps/web/src/features/stock-page.tsx`, `apps/web/src/style.css`; bổ sung gợi ý đơn vị, nhãn và khối tính toán theo ảnh. Hệ số tiếp tục tính theo đơn vị cơ sở.
+- Kiểm tra: `pnpm exec tsc --noEmit` đạt. Chưa kiểm tra trực quan trình duyệt hoặc trên điện thoại; cần kiểm tra tiếp luồng lưu và đối chiếu ảnh. Chưa cập nhật bảng theo dõi.
+
+### T112 — Đối chiếu lại biểu mẫu nguyên liệu
+
+- Phụ trách Codex; local, chưa deploy/push; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, chưa commit.
+- File: `apps/web/src/features/stock-page.tsx`, `apps/web/src/features/stock-item-dialog.css`, `apps/web/src/style.css`. Bố cục hai cột, đầu biểu mẫu và đơn vị định lượng.
+- Kiểm tra: mở biểu mẫu trực tiếp tại local và đối chiếu bố cục; chưa thử lưu dữ liệu hoặc kiểm tra trên điện thoại thực. Bảng theo dõi chưa cập nhật.
+
+### T113 — Đồng bộ nhãn trường nguyên liệu
+
+- Phụ trách Codex; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, chưa commit/push/deploy. Chỉnh nhãn số lượng tồn kho đúng ảnh mẫu trong `apps/web/src/features/stock-page.tsx`; các nhãn còn lại đã đối chiếu.
+- Kiểm tra: `pnpm exec tsc --noEmit` đạt. Bảng theo dõi chưa cập nhật.
+
+### T114 — Rút gọn tạo thành phẩm (Codex, 12/12/2026)
+
+- Trạng thái: hoàn thành local; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, thay đổi chưa commit/push; không deploy production.
+- Phạm vi: biểu mẫu tạo thành phẩm trong `apps/web/src/features/stock-page.tsx`, kiểm thử `tests/catalog-create.test.ts`. Tên, số lượng đầu ra công thức, đơn vị và nguyên liệu; mặc định một đơn vị, bật tùy chọn mẻ nhiều thành phẩm để đổi sản lượng. Dùng giá trị mặc định cho các trường kho khác.
+- Kiểm tra: TypeScript web đạt; Vitest catalog-create đạt, gồm sản lượng 5 can; kiểm tra hiển thị biểu mẫu trên local. Chưa kiểm tra lưu thông qua giao diện và thiết bị thật. Bảng theo dõi chưa cập nhật.
+
+### T115 — Sản lượng thành phẩm theo mẻ (Codex, 12/12/2026)
+
+- Hoàn thành local; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, chưa commit/push; không deploy production.
+- `apps/web/src/features/stock-page.tsx`, `apps/web/src/features/production-page.tsx`: hiển thị rõ số thành phẩm từ 1 mẻ trong tạo và sửa công thức; nấu mẻ hiển thị định mức và cập nhật lại sản lượng khi thay đổi số mẻ.
+- Kiểm thử `tests/prepared-batch-local.spec.ts` trên server demo riêng: tạo 5 can/mẻ, nấu 2 mẻ, kiểm tra 10 can và 4 kg nguyên liệu: đạt. Vitest catalog-create và production-cogs: 3 test đạt; TypeScript web đạt. Chưa kiểm tra trên thiết bị thật. Bảng theo dõi chưa cập nhật.
+
+### T116 — Chỉ hiện báo cáo kiểm kê nhân viên theo ngày (Codex, 12/12/2026)
+
+- Hoàn thành local; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, chưa commit/push; không deploy production.
+- `apps/web/src/features/stock-page.tsx`: bỏ danh mục cấu hình khỏi khu báo cáo, giữ bộ lọc ngày/ca, chỉ hiện báo cáo nhân viên đã gửi, loại báo cáo tổng hợp hệ thống; không có báo cáo thì để trống. Giữ chức năng cấu hình và duyệt.
+- Kiểm tra: TypeScript web đạt; Playwright `tests/stock-reports-day.spec.ts` đạt trên local với báo cáo ngày chọn, ngày khác, nháp và bản ghi hệ thống. Cập nhật kỳ vọng trong `tests/stock-forms-local.spec.ts`; chưa chạy toàn bộ bộ kiểm thử đó. Bảng theo dõi chưa cập nhật.
+
+### T117 — Giao diện báo cáo kiểm kê (Codex, 12/12/2026)
+
+- Hoàn thành local; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, chưa commit/push; không deploy production.
+- Phạm vi: `apps/web/src/features/stock-page.tsx`, `stock-item-dialog.css`, `tests/stock-reports-day.spec.ts`. Thẻ báo cáo hiển thị nhân viên, ca, giờ gửi nếu có, trạng thái, bảng số lượng, xem chi tiết và nút duyệt. Giữ lọc ngày và trạng thái trống.
+- TypeScript web đạt; Playwright kiểm tra báo cáo theo ngày, cột, chi tiết và nút duyệt đạt trên local. Chưa kiểm tra thao tác duyệt thực tế hoặc thiết bị thật. Bảng theo dõi chưa cập nhật.
+
+### T118 — Điều chỉnh số lượng trước duyệt kiểm kê (Codex, 12/12/2026)
+
+- Hoàn thành local; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, chưa commit/push; không deploy production.
+- Làm rõ nút điều chỉnh và duyệt, số nhân viên báo, ô số lượng quản lý xác nhận và lý do bắt buộc khi sửa; giữ nguyên đối soát phiên bản và cập nhật tồn khi duyệt. File `stock-page.tsx`, `stock-review-v25.tsx`, `tests/stock-reports-day.spec.ts`.
+- Playwright local: sửa 2 thành 3, yêu cầu lý do và kiểm tra dữ liệu gửi đạt (API duyệt được giả lập); Vitest `inventory-stocktake.test.ts`: 2 test đạt, xác minh cập nhật tồn và lưu số nhân viên báo. TypeScript web đạt. Bảng theo dõi chưa cập nhật.
+
+### T119 — Sửa số lượng ngay trên báo cáo (Codex, 12/12/2026)
+
+- Hoàn thành local; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, chưa commit/push; không deploy production.
+- `stock-page.tsx`, `stock-item-dialog.css`: số lượng quản lý xác nhận được sửa trực tiếp trên thẻ cho mọi dòng chờ duyệt; giữ số nhân viên báo, lý do khi sửa và đối soát phát sinh; duyệt toàn báo cáo. Yêu cầu kiểm kê lại vẫn có trong hộp thoại.
+- TypeScript web đạt; Playwright local sửa ngay trên thẻ và xác nhận dữ liệu gửi đạt (API duyệt giả lập); Vitest inventory-stocktake 2 test đạt, xác minh backend ghi nhận tồn khi duyệt. Lần chạy đầu bị timeout lúc tải trang, chạy lại đạt. Bảng theo dõi chưa cập nhật.
+
+### T120 — Chuẩn bị phát hành V2.5 và giữ sửa lỗi chấm công (Codex, 12/12/2026)
+
+- Đang thực hiện; nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`, thay đổi chưa commit/push; production chưa triển khai. Tracker chưa cập nhật.
+- Đã tích hợp thay đổi T87 đang chạy production từ worktree `t87` vào `services.ts`, contracts, màn chấm công và kiểm thử; giữ nguyên các chức năng duyệt giờ V2.5. Chưa thay đổi worktree T87.
+- Vitest 249/249 và typecheck đạt sau tích hợp; build đạt trước tích hợp; lint thất bại 53 lỗi và 14 cảnh báo. Cần chạy lại build và nghiệm thu tích hợp.
+- Chặn phát hành: production hiện là Cloudflare `e59d3bcd-6e6e-4683-a25a-7dab1510b184`, database V4 còn thiếu cột V2.5 (đối chiếu header Ingredients). Cần sao lưu, thử nâng cấp trên bản sao thực tế, đối soát dữ liệu và có quy trình ngừng ghi trước khi nâng cấp schema production; không triển khai mù hoặc đẩy main khi chưa hoàn tất.
+- Bổ sung: build đạt sau tích hợp; Playwright `t87-attendance.spec.ts` thất bại do timeout 30 giây, chưa xác nhận được luồng qua giao diện. Môi trường shell thiếu các biến kết nối Sheets nên chưa chạy kiểm tra migration qua script.
+
+### T121 — Sao lưu và kiểm tra chuẩn bị phát hành (Codex, 12/12/2026)
+- Phạm vi: ứng dụng V2.5, tích hợp T87, kiểm tra schema. Nhánh `codex/t67-v25-ui-flows`; chưa triển khai production; tracker chưa cập nhật.
+- Bản sao lưu Google Sheets `1UPyYDhMkHDdFVqV6L2dUnxrxrF5rxpV0G3hoKpJZzKY`; bản thử `1JqiMaADKaAI5KyQcBo1MzpwpJeIH1_hXiQNTq07Sak0`. Bản thử đã bổ sung cột và 5 bảng: kiểm tra 28/28 header, đối chiếu toàn bộ vùng dữ liệu gốc 23/23 bảng với bản sao lưu; chưa kiểm chứng đọc/ghi từ ứng dụng bằng service account. Sao lưu là ảnh chụp lúc tạo, cần sao lưu lại khi dừng ghi trước cutover.
+- Sửa hiển thị nút chủ quán điều chỉnh giờ trên giao diện mới, bảng báo cáo kiểm kê có ngữ nghĩa HTML phù hợp; formatter và lint đạt (14 cảnh báo). Typecheck và 249/249 Vitest đạt; Playwright báo thành công 2/2 luồng T87 và kiểm kê.
+- Còn chặn: thiếu biến kết nối Sheets của service account trong shell để thử adapter đọc/ghi bản sao; cần thử trên bản sao, xác minh đóng băng và backup lại trước nâng cấp production. Chưa merge/push main, chưa deploy production.
