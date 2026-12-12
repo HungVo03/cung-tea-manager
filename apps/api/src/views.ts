@@ -372,7 +372,7 @@ export function workspace(
     templates: db.ShiftTemplates,
     attendance,
     requests,
-    rates: db.SalaryRates.filter((x) => payAccess || x.employeeId === me.id),
+    rates: db.SalaryRates.filter((x) => payAccess || !x.employeeId || x.employeeId === me.id),
     periods: [...db.PayrollPeriods].sort((a, b) => b.from.localeCompare(a.from)),
     payroll,
     checklists: db.ChecklistTemplates.filter(

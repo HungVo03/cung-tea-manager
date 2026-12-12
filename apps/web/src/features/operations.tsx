@@ -2755,9 +2755,13 @@ export function Payroll({ data, save, token, flash }: PageProps) {
   const totalBonus = rows.reduce((sum, row) => sum + row.bonus, 0)
   const totalAdjustment = rows.reduce((sum, row) => sum + row.adjustment, 0)
   const totalIncome = rows.reduce((sum, row) => sum + row.total, 0)
-  const myRate = data.rates
-    .filter((r) => r.employeeId === data.me.id && r.effective <= data.today)
-    .sort((a, b) => b.effective.localeCompare(a.effective))[0]
+  const effectiveRates = data.rates.filter((r) =>
+    r.effectiveAt ? Date.parse(r.effectiveAt) <= Date.now() : r.effective <= data.today,
+  )
+  const myRate = [data.me.id, undefined]
+    .map((employeeId) => effectiveRates.filter((r) => r.employeeId === employeeId)
+      .sort((a, b) => (b.effectiveAt ?? b.effective).localeCompare(a.effectiveAt ?? a.effective))[0])
+    .find(Boolean)
   return (
     <Panel className={staff ? 'staff-payroll' : undefined}>
       <SectionTitle

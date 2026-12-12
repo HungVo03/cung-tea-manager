@@ -1,4 +1,5 @@
 import { checklistApplies, tableNames, type Tables } from '../../../packages/contracts/src/index.ts'
+import { calculateRateSegments } from './payroll-rates.ts'
 export const TZ = 'Asia/Ho_Chi_Minh'
 export const vietnamDay = (value: Date | string = new Date()) =>
   new Intl.DateTimeFormat('sv-SE', {
@@ -52,9 +53,16 @@ export const tasksFor = (db: Tables, shift: Tables['Shifts'][number], employeeId
       db.ChecklistTemplates.some((t) => t.id === item.checklistId && checklistApplies(t, shift, employeeId)),
   ).sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
 export const rateFor = (db: Tables, id: string, date: string) =>
-  db.SalaryRates.filter((x) => x.employeeId === id && x.effective <= date).sort((a, b) =>
-    b.effective.localeCompare(a.effective),
-  )[0]?.hourly ?? 0
+  ([id, undefined] as (string | undefined)[])
+    .map(
+      (employeeId) =>
+        db.SalaryRates.filter((x) => x.employeeId === employeeId && x.effective <= date).sort((a, b) =>
+          (b.effectiveAt ?? localInstant(b.effective, '00:00')).localeCompare(
+            a.effectiveAt ?? localInstant(a.effective, '00:00'),
+          ),
+        )[0],
+    )
+    .find(Boolean)?.hourly ?? 0
 export const basePay = (minutes: number, hourly: number) => Math.round((minutes * hourly) / 60)
 export function parseIpv4(ip: string): bigint | null {
   const parts = ip.trim().split('.')
@@ -189,7 +197,22 @@ export function calculatePayroll(db: Tables, period: Tables['PayrollPeriods'][nu
     const date = db.Shifts.find((s) => s.id === event.shiftId)?.date
     if (!date || date < period.from || date > period.to || !event.outAt) return []
     const hourly = rateFor(db, event.employeeId, date)
-    const base = basePay(event.minutes, hourly)
+    let base = basePay(event.minutes, hourly)
+    if (event.approval?.intervals.length) {
+      try {
+        base = calculateRateSegments(
+          event.employeeId,
+          event.approval.intervals,
+          db.SalaryRates.map((r) => ({
+            employeeId: r.employeeId ?? null,
+            effective: r.effectiveAt ?? localInstant(r.effective, '00:00'),
+            hourly: r.hourly,
+          })),
+        ).basePay
+      } catch (error) {
+        if (error instanceof Error && error.message === 'MISSING_RATE') base = 0
+      }
+    }
     const adjustment = db.PayrollDetails.find((x) => x.periodId === period.id && x.attendanceId === event.id)
     const {
       allowance = 0,
