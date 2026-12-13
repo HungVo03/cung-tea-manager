@@ -206,4 +206,91 @@ describe('T69 Inventory Catalog & Stocktake Permissions (SEC-01, INV-01/02)', ()
     })
     expect(directStockEdit.status).toBe(409)
   })
+
+  it('deletes unused raw materials and prepared products, and blocks items with references', async () => {
+    const { app, getDb } = setup()
+
+    const rawRes = await app.request('/api/v1/ingredients', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Bột cacao thử nghiệm',
+        group: 'Bột',
+        unit: 'g',
+        minimum: 100,
+        itemType: 'RAW_MATERIAL',
+        active: true,
+      }),
+    })
+    expect(rawRes.status).toBe(200)
+    const raw = (await rawRes.json()) as { data: { id: string; version: number } }
+
+    const prepRes = await app.request('/api/v1/catalog-create', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        item: {
+          name: 'Sốt cacao thử nghiệm',
+          group: 'Thành phẩm',
+          unit: 'ml',
+          minimum: 100,
+          itemType: 'PREPARED_PRODUCT',
+          replenishMethod: 'PRODUCE',
+          active: true,
+        },
+        recipe: {
+          standardOutputQty: 500,
+          defaultOtherCost: 0,
+          shelfLifeHours: null,
+          instructions: '',
+          storageGuide: '',
+          ingredients: [{ ingredientId: raw.data.id, qty: 50, unit: 'g' }],
+        },
+      }),
+    })
+    expect(prepRes.status).toBe(200)
+    const prep = (await prepRes.json()) as { data: { id: string; version: number } }
+
+    // Raw material used in prepared product's recipe cannot be deleted yet
+    const blockedRawDelete = await app.request(`/api/v1/ingredients/${raw.data.id}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ version: raw.data.version }),
+    })
+    expect(blockedRawDelete.status).toBe(409)
+
+    // Deleting the unused prepared product removes it and its recipe
+    const delPrep = await app.request(`/api/v1/ingredients/${prep.data.id}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ version: prep.data.version }),
+    })
+    expect(delPrep.status).toBe(200)
+    expect(getDb().Ingredients.some((item) => item.id === prep.data.id)).toBe(false)
+    expect(getDb().Recipes.some((recipe) => recipe.outputItemId === prep.data.id)).toBe(false)
+
+    // Now the raw material has no references and can be deleted
+    const delRaw = await app.request(`/api/v1/ingredients/${raw.data.id}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ version: raw.data.version }),
+    })
+    expect(delRaw.status).toBe(200)
+    expect(getDb().Ingredients.some((item) => item.id === raw.data.id)).toBe(false)
+  })
 })

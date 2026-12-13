@@ -192,7 +192,8 @@ export function openapi() {
           [pathId],
         )
     }
-    if (group === 'checklists' || group === 'shifts') item.delete = read(output, [pathId, idempotency])
+    if (group === 'checklists' || group === 'shifts' || group === 'ingredients')
+      item.delete = read(output, [pathId, idempotency])
     paths[path] = collection
     if (Object.keys(item).length) paths[`${path}/{id}`] = item
   }

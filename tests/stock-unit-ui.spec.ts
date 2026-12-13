@@ -27,7 +27,7 @@ test('tồn và ngưỡng đóng gói được quy đổi khi điều chỉnh', 
   await expect(card).toContainText('2 Hũ / 2 Hũ')
   await expect(card).toContainText('1 Hũ /')
   await card.getByRole('button', { name: 'Sửa', exact: true }).click()
-  const edit = page.getByRole('dialog', { name: 'Sửa mặt hàng' })
+  const edit = page.getByRole('dialog', { name: 'Sửa nguyên liệu' })
   await expect(edit.getByLabel('Tồn tối thiểu (Hũ)')).toHaveValue('1')
   await edit.getByLabel('Tồn tối thiểu (Hũ)').fill('2')
   await edit.getByRole('button', { name: 'Lưu nguyên liệu' }).click()

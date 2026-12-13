@@ -25,6 +25,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Trash2,
   Calculator,
 } from 'lucide-react'
 import type { Tables } from '../../../../packages/contracts/src/index'
@@ -59,6 +60,8 @@ const movementLabels: Record<Tables['InventoryMovements'][number]['movementType'
 
 function ItemDialog({
   item,
+  recipe,
+  purchasePrice,
   prepared,
   items,
   today,
@@ -66,45 +69,64 @@ function ItemDialog({
   close,
 }: {
   item?: Item
+  recipe?: Tables['Recipes'][number]
+  purchasePrice?: { qty: number; total: number; complete: boolean }
   prepared: boolean
   items: Item[]
   today: string
   save: PageProps['save']
   close: () => void
 }) {
-  const { busy, submit } = useForm(save, close)
+  const initialPackFactor =
+    item?.displayUnit && item.displayUnit !== item.unit && item.conversionFactor ? item.conversionFactor : 1
+  const initialUnitBasePrice = purchasePrice?.complete
+    ? purchasePrice.total / purchasePrice.qty
+    : (item?.averageUnitCost ?? null)
+  const initialStockQty =
+    item?.onHandQty != null ? String(Number((item.onHandQty / initialPackFactor).toFixed(6))) : ''
+  const initialUnitPrice =
+    initialUnitBasePrice != null ? String(Number((initialUnitBasePrice * initialPackFactor).toFixed(2))) : ''
+  const [busy, setBusy] = useState(false)
   const [packUnit, setPackUnit] = useState(item?.displayUnit ?? '')
   const [baseUnit, setBaseUnit] = useState(item?.unit ?? '')
   const [factor, setFactor] = useState(item?.conversionFactor ?? 1)
-  const [stockQty, setStockQty] = useState('')
-  const [unitPrice, setUnitPrice] = useState('')
-  const [yieldQty, setYieldQty] = useState(1)
-  const [lines, setLines] = useState<{ id: string; qty: number }[]>([])
+  const [stockQty, setStockQty] = useState(initialStockQty)
+  const [unitPrice, setUnitPrice] = useState(initialUnitPrice)
+  const [yieldQty, setYieldQty] = useState(recipe?.standardOutputQty ?? 1)
+  const [lines, setLines] = useState<{ id: string; qty: number }[]>(
+    () => recipe?.ingredients.map((line) => ({ id: line.ingredientId, qty: line.qty })) ?? [],
+  )
   const options = items.filter((entry) => entry.active && entry.id !== item?.id)
+  const packFactor = packUnit && packUnit !== baseUnit && factor > 0 ? factor : 1
   return (
     <Dialog
-      title={item ? 'Sửa mặt hàng' : prepared ? 'Thêm thành phẩm' : 'Thêm nguyên liệu'}
+      title={
+        item
+          ? prepared
+            ? 'Sửa thành phẩm'
+            : 'Sửa nguyên liệu'
+          : prepared
+            ? 'Thêm thành phẩm'
+            : 'Thêm nguyên liệu'
+      }
       onClose={() => !busy && close()}
       className="stock-item-dialog"
     >
       <form
         className="stack-sm stock-item-form"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault()
           const fields = new FormData(event.currentTarget)
           const value = (key: string) => String(fields.get(key) ?? '').trim()
           const payload = {
             name: value('name'),
-            group: prepared && !item ? 'Thành phẩm' : value('group'),
+            group: value('group'),
             unit: value('unit'),
             displayUnit: value('displayUnit') || value('unit'),
             conversionFactor: value('displayUnit') ? Number(value('conversionFactor')) : 1,
             itemType: prepared ? 'PREPARED_PRODUCT' : 'RAW_MATERIAL',
             replenishMethod: prepared ? 'PRODUCE' : 'PURCHASE',
-            minimum:
-              prepared && !item
-                ? 0
-                : stockToBaseQty(Number(value('minimum')), {
+            minimum: stockToBaseQty(Number(value('minimum')), {
                     unit: baseUnit,
                     displayUnit: packUnit,
                     conversionFactor: factor,
@@ -117,152 +139,260 @@ function ItemDialog({
                   conversionFactor: factor,
                 })
               : null,
-            active: prepared && !item ? true : fields.has('active'),
+            active: fields.has('active'),
             trackBatch: prepared || fields.has('trackBatch'),
-            staffCountEnabled: prepared && !item ? true : fields.has('staffCount'),
+            staffCountEnabled: fields.has('staffCount'),
             staffWasteAllowed: fields.has('staffWaste'),
-            order: prepared && !item ? 99999 : Number(value('order')),
+            order: Number(value('order')),
             version: item?.version,
           }
-          if (item) submit(`ingredients/${item.id}`, payload, 'PATCH')
-          else
-            submit('catalog-create', {
-              item: payload,
-              recipe: prepared
-                ? {
-                    standardOutputQty: yieldQty,
-                    defaultOtherCost: 0,
-                    shelfLifeHours: value('shelf') ? Number(value('shelf')) : null,
-                    instructions: value('instructions'),
-                    storageGuide: value('storage'),
-                    ingredients: lines.map((line) => ({
-                      ingredientId: line.id,
-                      qty: line.qty,
-                      unit: items.find((entry) => entry.id === line.id)?.unit ?? '',
-                    })),
+          setBusy(true)
+          try {
+            if (item) {
+              const ok = await save(`ingredients/${item.id}`, payload, 'PATCH')
+              if (!ok) return
+              if (!prepared && stockQty !== '') {
+                if (item.onHandQty == null) {
+                  const receiptOk = await save(
+                    'inventory-receipts',
+                    {
+                      docDate: today,
+                      status: 'CONFIRMED',
+                      supplier: payload.defaultSupplier,
+                      lines: [
+                        {
+                          itemId: item.id,
+                          qty: Number(stockQty),
+                          unit: payload.displayUnit || payload.unit,
+                          unitPrice: Number(unitPrice),
+                          confirmOpeningZero: true,
+                        },
+                      ],
+                    },
+                    'POST',
+                  )
+                  if (!receiptOk) return
+                } else {
+                  const nextBaseQty = Number(stockQty) * packFactor
+                  const deltaBase = nextBaseQty - item.onHandQty
+                  if (Math.abs(deltaBase) > 1e-6) {
+                    if (deltaBase > 0 && unitPrice !== '') {
+                      const receiptOk = await save(
+                        'inventory-receipts',
+                        {
+                          docDate: today,
+                          status: 'CONFIRMED',
+                          supplier: payload.defaultSupplier,
+                          lines: [
+                            {
+                              itemId: item.id,
+                              qty: Number((deltaBase / packFactor).toFixed(6)),
+                              unit: payload.displayUnit || payload.unit,
+                              unitPrice: Number(unitPrice),
+                              confirmOpeningZero: true,
+                            },
+                          ],
+                        },
+                        'POST',
+                      )
+                      if (!receiptOk) return
+                    } else {
+                      const adjOk = await save(
+                        'inventory-adjustments',
+                        {
+                          itemId: item.id,
+                          movementType: 'ADJUSTMENT',
+                          qtyDelta: deltaBase,
+                          reason: 'Điều chỉnh từ mục sửa mặt hàng',
+                        },
+                        'POST',
+                      )
+                      if (!adjOk) return
+                    }
                   }
-                : undefined,
-              openingReceipt:
-                !prepared && stockQty !== ''
-                  ? { qty: Number(stockQty), unitPrice: Number(unitPrice), docDate: today }
+                }
+              }
+              if (prepared && lines.length > 0) {
+                const nextIngredients = lines.map((line) => ({
+                  ingredientId: line.id,
+                  qty: line.qty,
+                  unit: items.find((entry) => entry.id === line.id)?.unit ?? '',
+                }))
+                const recipeChanged =
+                  !recipe ||
+                  recipe.standardOutputQty !== yieldQty ||
+                  recipe.outputUnit !== payload.unit ||
+                  JSON.stringify(recipe.ingredients) !== JSON.stringify(nextIngredients)
+                if (recipeChanged) {
+                  const recipeOk = await save(
+                    recipe ? `recipes/${recipe.id}` : 'recipes',
+                    {
+                      outputItemId: item.id,
+                      standardOutputQty: yieldQty,
+                      outputUnit: payload.unit,
+                      defaultOtherCost: recipe?.defaultOtherCost ?? 0,
+                      shelfLifeHours: recipe?.shelfLifeHours ?? null,
+                      instructions: recipe?.instructions ?? '',
+                      storageGuide: recipe?.storageGuide ?? '',
+                      ingredients: nextIngredients,
+                      version: recipe?.version,
+                    },
+                    recipe ? 'PATCH' : 'POST',
+                  )
+                  if (!recipeOk) return
+                }
+              }
+              close()
+            } else {
+              const ok = await save('catalog-create', {
+                item: payload,
+                recipe: prepared
+                  ? {
+                      standardOutputQty: yieldQty,
+                      defaultOtherCost: 0,
+                      shelfLifeHours: value('shelf') ? Number(value('shelf')) : null,
+                      instructions: value('instructions'),
+                      storageGuide: value('storage'),
+                      ingredients: lines.map((line) => ({
+                        ingredientId: line.id,
+                        qty: line.qty,
+                        unit: items.find((entry) => entry.id === line.id)?.unit ?? '',
+                      })),
+                    }
                   : undefined,
-            })
+                openingReceipt:
+                  !prepared && stockQty !== ''
+                    ? { qty: Number(stockQty), unitPrice: Number(unitPrice), docDate: today }
+                    : undefined,
+              })
+              if (ok) close()
+            }
+          } finally {
+            setBusy(false)
+          }
         }}
       >
         <h3>Thông tin cơ bản</h3>
         <Field label={prepared ? 'Tên thành phẩm' : 'Tên nguyên liệu'}>
           <input name="name" defaultValue={item?.name} required />
         </Field>
-        {(!prepared || item) && (
-          <>
-            <div className="v25-field-grid stock-basic-grid">
-              <Field label="Nhóm">
-                <input name="group" defaultValue={item?.group} required />
-              </Field>
-              {!prepared && (
-                <Field label="Nhà cung cấp mặc định">
-                  <input name="defaultSupplier" maxLength={150} defaultValue={item?.defaultSupplier} />
-                </Field>
-              )}
+        <div className="v25-field-grid stock-basic-grid">
+          <Field label="Nhóm">
+            <input name="group" defaultValue={item?.group ?? (prepared ? 'Thành phẩm' : '')} required />
+          </Field>
+          {!prepared && (
+            <Field label="Nhà cung cấp mặc định">
+              <input name="defaultSupplier" maxLength={150} defaultValue={item?.defaultSupplier} />
+            </Field>
+          )}
+        </div>
+        <h3 className="stock-item-section">{prepared ? 'Đơn vị & tồn kho' : 'Định lượng & nhập kho'}</h3>
+        <div className="v25-field-grid">
+          <Field label="Đơn vị cơ sở">
+            <input
+              name="unit"
+              list={prepared ? 'prepared-output-units' : 'stock-base-units'}
+              placeholder={prepared ? 'Ví dụ: khay, can' : 'Chọn đơn vị'}
+              value={baseUnit}
+              onChange={(e) => setBaseUnit(e.target.value)}
+              onBlur={() => {
+                if (item?.onHandQty != null) return
+                const normalized = normalizeBaseUnit(baseUnit, factor)
+                if (normalized.unit !== baseUnit) {
+                  if (!packUnit) setPackUnit(baseUnit)
+                  setBaseUnit(normalized.unit)
+                  setFactor(normalized.factor)
+                }
+              }}
+              readOnly={item?.onHandQty != null}
+              required
+            />
+          </Field>
+          <Field label="Đơn vị đóng gói">
+            <input
+              name="displayUnit"
+              list="stock-pack-units"
+              placeholder="Chọn đơn vị"
+              value={packUnit}
+              onChange={(e) => setPackUnit(e.target.value)}
+            />
+          </Field>
+          <Field label="Định lượng mỗi gói">
+            <div className="stock-quantity-unit">
+              <input
+                name="conversionFactor"
+                type="number"
+                min="0.000001"
+                step="any"
+                value={factor}
+                onChange={(e) => setFactor(Number(e.target.value))}
+                required
+              />
+              <span>{baseUnit || 'đơn vị'}</span>
             </div>
-            <h3 className="stock-item-section">{prepared ? 'Đơn vị & tồn kho' : 'Định lượng & nhập kho'}</h3>
-            <div className="v25-field-grid">
-              <Field label="Đơn vị cơ sở">
-                <input
-                  name="unit"
-                  list="stock-base-units"
-                  placeholder="Chọn đơn vị"
-                  value={baseUnit}
-                  onChange={(e) => setBaseUnit(e.target.value)}
-                  onBlur={() => {
-                    if (item?.onHandQty != null) return
-                    const normalized = normalizeBaseUnit(baseUnit, factor)
-                    if (normalized.unit !== baseUnit) {
-                      if (!packUnit) setPackUnit(baseUnit)
-                      setBaseUnit(normalized.unit)
-                      setFactor(normalized.factor)
-                    }
-                  }}
-                  readOnly={item?.onHandQty != null}
-                  required
-                />
-              </Field>
-              <Field label="Đơn vị đóng gói">
-                <input
-                  name="displayUnit"
-                  list="stock-pack-units"
-                  placeholder="Chọn đơn vị"
-                  value={packUnit}
-                  onChange={(e) => setPackUnit(e.target.value)}
-                />
-              </Field>
-              <Field label="Định lượng mỗi gói">
-                <div className="stock-quantity-unit">
-                  <input
-                    name="conversionFactor"
-                    type="number"
-                    min="0.000001"
-                    step="any"
-                    value={factor}
-                    onChange={(e) => setFactor(Number(e.target.value))}
-                    required
-                  />
-                  <span>{baseUnit || 'đơn vị'}</span>
-                </div>
-              </Field>
-              <Field label={`Tồn tối thiểu (${packUnit || baseUnit || 'đơn vị'})`}>
-                <input
-                  name="minimum"
-                  type="number"
-                  min="0"
-                  step="any"
-                  defaultValue={item ? displayStockQty(item.minimum, item) : 0}
-                  required
-                />
-              </Field>
-              <Field label={`Tồn mục tiêu (${packUnit || baseUnit || 'đơn vị'})`}>
-                <input
-                  name="targetQty"
-                  placeholder="Nhập số lượng"
-                  type="number"
-                  min="0"
-                  step="any"
-                  defaultValue={item?.targetQty != null ? displayStockQty(item.targetQty, item) : ''}
-                />
-              </Field>
-              <Field label="Thứ tự kiểm kê">
-                <input
-                  name="order"
-                  type="number"
-                  min="0"
-                  max="99999"
-                  defaultValue={item?.order ?? 99999}
-                  required
-                />
-              </Field>
+          </Field>
+          <Field label={`Tồn tối thiểu (${packUnit || baseUnit || 'đơn vị'})`}>
+            <div className="stock-quantity-unit">
+              <input
+                name="minimum"
+                type="number"
+                min="0"
+                step="any"
+                defaultValue={
+                  item?.minimum != null ? Number((item.minimum / initialPackFactor).toFixed(6)) : 0
+                }
+                required
+              />
+              <span>{packUnit || baseUnit || 'đơn vị'}</span>
             </div>
-            <datalist id="stock-base-units">
-              <option value="g" />
-              <option value="kg" />
-              <option value="ml" />
-              <option value="lít" />
-              <option value="cái" />
-            </datalist>
-            <datalist id="stock-pack-units">
-              <option value="Gói" />
-              <option value="Hộp" />
-              <option value="Chai" />
-              <option value="Túi" />
-              <option value="Thùng" />
-            </datalist>
-            {packUnit && baseUnit && factor > 0 && (
-              <small>
-                1 {packUnit} = {number.format(factor)} {baseUnit} (đơn vị tính công thức)
-              </small>
-            )}
-          </>
+          </Field>
+          <Field label={`Tồn mục tiêu (${packUnit || baseUnit || 'đơn vị'})`}>
+            <input
+              name="targetQty"
+              placeholder="Nhập số lượng"
+              type="number"
+              min="0"
+              step="any"
+              defaultValue={item?.targetQty != null ? displayStockQty(item.targetQty, item) : ''}
+            />
+          </Field>
+          <Field label="Thứ tự kiểm kê">
+            <input
+              name="order"
+              type="number"
+              min="0"
+              max="99999"
+              defaultValue={item?.order ?? 99999}
+              required
+            />
+          </Field>
+        </div>
+        <datalist id="stock-base-units">
+          <option value="g" />
+          <option value="kg" />
+          <option value="ml" />
+          <option value="lít" />
+          <option value="cái" />
+        </datalist>
+        <datalist id="stock-pack-units">
+          <option value="Gói" />
+          <option value="Hộp" />
+          <option value="Chai" />
+          <option value="Túi" />
+          <option value="Thùng" />
+        </datalist>
+        <datalist id="prepared-output-units">
+          <option value="khay" />
+          <option value="can" />
+          <option value="nồi" />
+          <option value="hộp" />
+        </datalist>
+        {packUnit && baseUnit && factor > 0 && (
+          <small>
+            1 {packUnit} = {number.format(factor)} {baseUnit} (đơn vị tính công thức)
+          </small>
         )}
-        {prepared && !item && (
+        {prepared && (
           <>
             <div className="v25-field-grid">
               <Field label="Số thành phẩm từ 1 mẻ">
@@ -275,30 +405,14 @@ function ItemDialog({
                   onChange={(e) => setYieldQty(Number(e.target.value))}
                 />
               </Field>
-              <Field label="Đơn vị">
-                <input
-                  name="unit"
-                  list="prepared-output-units"
-                  placeholder="Ví dụ: khay, can"
-                  value={baseUnit}
-                  onChange={(e) => setBaseUnit(e.target.value)}
-                  required
-                />
-              </Field>
             </div>
-            <datalist id="prepared-output-units">
-              <option value="khay" />
-              <option value="can" />
-              <option value="nồi" />
-              <option value="hộp" />
-            </datalist>
             <small>
               Ví dụ: 1 nồi tạo ra 5 can thì nhập 5, đơn vị can. Định lượng nguyên liệu bên dưới áp dụng cho cả
               mẻ.
             </small>
           </>
         )}
-        {!prepared && !item && (
+        {!prepared && (
           <>
             <h3 className="stock-item-heading">
               <Box size={20} /> Tồn kho &amp; giá nhập
@@ -308,7 +422,7 @@ function ItemDialog({
                 <input
                   type="number"
                   placeholder="Nhập số lượng"
-                  min="0.000001"
+                  min={item?.onHandQty != null ? '0' : '0.000001'}
                   step="any"
                   value={stockQty}
                   onChange={(e) => setStockQty(e.target.value)}
@@ -320,7 +434,8 @@ function ItemDialog({
                   placeholder="Nhập giá tiền"
                   min="0"
                   step="any"
-                  required={stockQty !== ''}
+                  required={stockQty !== '' && item?.onHandQty == null}
+                  readOnly={item?.onHandQty != null && Number(stockQty) * packFactor <= item.onHandQty}
                   value={unitPrice}
                   onChange={(e) => setUnitPrice(e.target.value)}
                 />
@@ -341,24 +456,22 @@ function ItemDialog({
               <span>
                 Tổng tồn quy đổi{' '}
                 <b>
-                  {stockQty
-                    ? `${number.format(Number(stockQty) * (packUnit ? factor : 1))} ${baseUnit}`
-                    : 'Chưa xác định'}
+                  {stockQty ? `${number.format(Number(stockQty) * packFactor)} ${baseUnit}` : 'Chưa xác định'}
                 </b>
               </span>
               <span>
                 Đơn giá pha chế{' '}
                 <b>
                   {unitPrice !== '' && factor > 0
-                    ? `${number.format(Number(unitPrice) / (packUnit ? factor : 1))} đ/${baseUnit}`
+                    ? `${number.format(Number(unitPrice) / packFactor)} đ/${baseUnit}`
                     : 'Chưa xác định'}
                 </b>
               </span>
             </div>
-            <small>Để trống số lượng nếu chưa xác định tồn đầu. Số lượng nhập sẽ tạo phiếu nhập kho.</small>
+            <small>{item?.onHandQty != null ? 'Giá nhập áp dụng khi tăng số lượng tồn và tạo phiếu nhập mới.' : 'Để trống số lượng nếu chưa xác định tồn đầu. Số lượng nhập sẽ tạo phiếu nhập kho.'}</small>
           </>
         )}
-        {prepared && !item && (
+        {prepared && (
           <>
             <h3>Công thức</h3>
             {lines.map((line, index) => {
@@ -431,29 +544,25 @@ function ItemDialog({
             )}
           </>
         )}
-        {(!prepared || item) && (
-          <>
-            <h3 className="stock-item-heading">
-              <Settings size={20} /> Cảnh báo &amp; cài đặt
-            </h3>
-            <SwitchControl name="active" label="Đang sử dụng" defaultChecked={item?.active ?? true} />
-            <SwitchControl
-              name="staffCount"
-              label="Kiểm kê đầu ca"
-              defaultChecked={item?.staffCountEnabled !== false}
-            />
-            {prepared ? (
-              <label className="v25-check">
-                <input type="checkbox" name="staffWaste" defaultChecked={item?.staffWasteAllowed} /> Cho nhân
-                viên báo hao hụt
-              </label>
-            ) : (
-              <label className="v25-check">
-                <input type="checkbox" name="trackBatch" defaultChecked={item?.trackBatch} /> Theo dõi lô và
-                hạn dùng
-              </label>
-            )}
-          </>
+        <h3 className="stock-item-heading">
+          <Settings size={20} /> Cảnh báo &amp; cài đặt
+        </h3>
+        <SwitchControl name="active" label="Đang sử dụng" defaultChecked={item?.active ?? true} />
+        <SwitchControl
+          name="staffCount"
+          label="Kiểm kê đầu ca"
+          defaultChecked={item?.staffCountEnabled !== false}
+        />
+        {prepared ? (
+          <label className="v25-check">
+            <input type="checkbox" name="staffWaste" defaultChecked={item?.staffWasteAllowed} /> Cho nhân viên
+            báo hao hụt
+          </label>
+        ) : (
+          <label className="v25-check">
+            <input type="checkbox" name="trackBatch" defaultChecked={item?.trackBatch} /> Theo dõi lô và hạn
+            dùng
+          </label>
         )}
         <FormActions
           busy={busy}
@@ -550,6 +659,8 @@ export function StockPage({
   const [movementType, setMovementType] = useState('')
   const [receipt, setReceipt] = useState(false)
   const [editing, setEditing] = useState<Item | 'new'>()
+  const [deleting, setDeleting] = useState<Item>()
+  const [deleteBusy, setDeleteBusy] = useState(false)
   const [adjusting, setAdjusting] = useState<Item>()
   const [recipeItem, setRecipeItem] = useState<Item>()
   const [cookItem, setCookItem] = useState<Item>()
@@ -803,6 +914,14 @@ export function StockPage({
                       <Button size="sm" variant="secondary" onClick={() => setAdjusting(item)}>
                         <Box size={17} /> Điều chỉnh tồn
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Xóa ${item.name}`}
+                        onClick={() => setDeleting(item)}
+                      >
+                        <Trash2 size={17} /> Xóa
+                      </Button>
                     </div>
                   </div>
                 )}
@@ -918,11 +1037,11 @@ export function StockPage({
                     </strong>
                   </div>
                   <div>
-                    <span>Giá vốn bình quân</span>
+                    <span>Giá tồn kho</span>
                     <strong>
-                      {item.averageUnitCost == null
+                      {item.averageUnitCost == null || item.onHandQty == null
                         ? 'Chưa xác định'
-                        : `${number.format(item.averageUnitCost)} ₫/${item.unit}`}
+                        : money(item.averageUnitCost * item.onHandQty)}
                     </strong>
                   </div>
                 </div>
@@ -933,6 +1052,14 @@ export function StockPage({
                     </Button>
                     <Button size="sm" variant="secondary" onClick={() => setAdjusting(item)}>
                       <Box size={17} /> Điều chỉnh tồn
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      aria-label={`Xóa ${item.name}`}
+                      onClick={() => setDeleting(item)}
+                    >
+                      <Trash2 size={17} /> Xóa
                     </Button>
                   </div>
                 )}
@@ -1434,6 +1561,8 @@ export function StockPage({
       {editing && (
         <ItemDialog
           item={editing === 'new' ? undefined : editing}
+          recipe={editing === 'new' ? undefined : recipes.get(editing.id)}
+          purchasePrice={editing === 'new' ? undefined : purchasePrices.get(editing.id)}
           prepared={sub === 'prepared'}
           items={data.ingredients}
           today={data.today}
@@ -1459,6 +1588,105 @@ export function StockPage({
           save={save}
           close={() => setRecipeItem(undefined)}
         />
+      )}
+      {deleting && (
+        <Dialog
+          title={deleting.itemType === 'PREPARED_PRODUCT' ? 'Xóa thành phẩm' : 'Xóa nguyên liệu'}
+          onClose={() => !deleteBusy && setDeleting(undefined)}
+        >
+          {(() => {
+            const hasHistory =
+              (data.inventoryMovements ?? []).some((m) => m.itemId === deleting.id) ||
+              (data.inventoryBatches ?? []).some((b) => b.itemId === deleting.id) ||
+              data.stock.some((s) => s.ingredientId === deleting.id) ||
+              (data.stockCountTemplates ?? []).some((t) => t.ingredientIds.includes(deleting.id)) ||
+              deleting.onHandQty != null
+            if (!hasHistory) {
+              return (
+                <>
+                  <p className="muted">
+                    Xóa {deleting.itemType === 'PREPARED_PRODUCT' ? 'thành phẩm' : 'nguyên liệu'}{' '}
+                    <strong>{deleting.name}</strong> khỏi danh mục? Thao tác này không thể hoàn tác.
+                  </p>
+                  <div className="form-actions">
+                    <Button variant="secondary" disabled={deleteBusy} onClick={() => setDeleting(undefined)}>
+                      Hủy
+                    </Button>
+                    <Button
+                      variant="danger"
+                      disabled={deleteBusy}
+                      onClick={() => {
+                        setDeleteBusy(true)
+                        void save(`ingredients/${deleting.id}`, { version: deleting.version }, 'DELETE')
+                          .then((ok) => {
+                            if (ok) setDeleting(undefined)
+                          })
+                          .finally(() => setDeleteBusy(false))
+                      }}
+                    >
+                      {deleteBusy ? 'Đang xóa…' : 'Xác nhận xóa'}
+                    </Button>
+                  </div>
+                </>
+              )
+            }
+            if (deleting.active) {
+              return (
+                <>
+                  <p className="muted">
+                    Mặt hàng <strong>{deleting.name}</strong> đã có dữ liệu phát sinh hoặc đang được sử dụng
+                    nên không thể xóa vĩnh viễn. Bạn có thể chuyển sang <strong>Ngừng sử dụng</strong> để giữ
+                    nguyên lịch sử.
+                  </p>
+                  <div className="form-actions">
+                    <Button variant="secondary" disabled={deleteBusy} onClick={() => setDeleting(undefined)}>
+                      Hủy
+                    </Button>
+                    <Button
+                      variant="danger"
+                      disabled={deleteBusy}
+                      onClick={() => {
+                        setDeleteBusy(true)
+                        void save(
+                          `ingredients/${deleting.id}`,
+                          {
+                            name: deleting.name,
+                            group: deleting.group,
+                            unit: deleting.unit,
+                            minimum: deleting.minimum,
+                            order: deleting.order,
+                            active: false,
+                            version: deleting.version,
+                          },
+                          'PATCH',
+                        )
+                          .then((ok) => {
+                            if (ok) setDeleting(undefined)
+                          })
+                          .finally(() => setDeleteBusy(false))
+                      }}
+                    >
+                      {deleteBusy ? 'Đang cập nhật…' : 'Ngừng sử dụng'}
+                    </Button>
+                  </div>
+                </>
+              )
+            }
+            return (
+              <>
+                <p className="muted">
+                  Mặt hàng <strong>{deleting.name}</strong> đã có dữ liệu lịch sử và đang ở trạng thái ngừng
+                  sử dụng nên không thể xóa vĩnh viễn.
+                </p>
+                <div className="form-actions">
+                  <Button variant="secondary" onClick={() => setDeleting(undefined)}>
+                    Đóng
+                  </Button>
+                </div>
+              </>
+            )
+          })()}
+        </Dialog>
       )}
     </div>
   )

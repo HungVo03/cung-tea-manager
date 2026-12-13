@@ -115,7 +115,7 @@ export const writeRoutes = {
   'payslip-disputes': ['POST'],
   checklists: ['POST', 'PATCH', 'DELETE'],
   'checklist-results': ['POST', 'PATCH'],
-  ingredients: ['POST', 'PATCH'],
+  ingredients: ['POST', 'PATCH', 'DELETE'],
   'catalog-create': ['POST'],
   'inventory-adjustments': ['POST'],
   'inventory-reversals': ['POST'],
@@ -2088,6 +2088,47 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'ingredients') {
     right('ingredients.edit')
+    if (method === 'DELETE') {
+      const existing = byId(db.Ingredients, id)
+      const hasVersion =
+        body !== null &&
+        typeof body === 'object' &&
+        'version' in body &&
+        (body as { version?: unknown }).version !== undefined
+      if (hasVersion)
+        requireThat(
+          existing.version === versionInput.parse(body).version,
+          'Dữ liệu đã thay đổi. Hãy tải lại và thử lại.',
+        )
+      const inTemplates = db.Settings.some((setting) =>
+        (setting.stockCountTemplates ?? []).some((template) => template.ingredientIds.includes(existing.id)),
+      )
+      const hasReferences =
+        inTemplates ||
+        db.InventoryMovements.some((m) => m.itemId === existing.id) ||
+        db.InventoryBatches.some((b) => b.itemId === existing.id) ||
+        db.InventoryDocuments.some(
+          (doc) =>
+            doc.outputItemId === existing.id ||
+            doc.lines.some((line) => line.itemId === existing.id || line.ingredientId === existing.id),
+        ) ||
+        db.StockReportDetails.some((s) => s.ingredientId === existing.id) ||
+        db.Recipes.some((r) => r.ingredients.some((line) => line.ingredientId === existing.id))
+      if (hasReferences) {
+        throw new Problem(
+          409,
+          'CONFLICT',
+          'Mặt hàng đã có dữ liệu phát sinh hoặc đang dùng trong công thức/mẫu kiểm kê, hãy chuyển sang Ngừng sử dụng.',
+        )
+      }
+      db.Recipes = db.Recipes.filter((r) => r.outputItemId !== existing.id)
+      db.Ingredients = db.Ingredients.filter((item) => item.id !== existing.id)
+      audit(
+        existing.id,
+        `Xóa ${existing.itemType === 'PREPARED_PRODUCT' ? 'thành phẩm' : 'nguyên liệu'}: ${existing.name}`,
+      )
+      return existing
+    }
     const req = inputs[resource].parse(body)
     if (
       req.onHandQty !== undefined &&
