@@ -13,6 +13,8 @@ import {
   FileText,
   History,
   Inbox,
+  Moon,
+  Sunrise,
   PackageX,
   Pencil,
   Plus,
@@ -572,8 +574,20 @@ export function StockPage({
       report.date === day &&
       (shift === '' || report.shiftId === shift) &&
       !isStockBatchShiftId(report.shiftId) &&
-      report.reportStatus !== 'DRAFT',
+      Boolean(report.templateId) &&
+      (report.reportStatus !== 'DRAFT' ||
+        data.stock.some((line) => line.reportId === report.id && line.reconcileStatus === 'RECOUNT_REQUIRED')),
   )
+  const reportGroups: Array<{ id: string | undefined; name: string; reports: typeof reports }> =
+    (data.stockCountTemplates ?? []).map((template) => ({ id: template.id, name: template.name, reports: [] }))
+  for (const report of reports) {
+    let group = reportGroups.find((item) => item.id === report.templateId)
+    if (!group) {
+      group = { id: report.templateId, name: report.templateName || 'Kiểm kê không theo mẫu', reports: [] }
+      reportGroups.push(group)
+    }
+    group.reports.push(report)
+  }
   const pending = new Set(
     data.stock.filter((line) => line.reconcileStatus === 'PENDING_REVIEW').map((line) => line.reportId),
   )
@@ -959,33 +973,34 @@ export function StockPage({
               </Field>
             </div>
             {(edit || can(data, 'work.review')) && (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!targetShift || reminding}
-                onClick={() => {
-                  if (!targetShift) return
-                  setReminding(true)
-                  void save('notifications', { kind: 'stock-count', shiftId: targetShift.id }).finally(() =>
-                    setReminding(false),
-                  )
-                }}
-              >
-                <Bell size={18} /> {reminding ? 'Đang gửi...' : 'Nhắc nhân viên kiểm kê'}
-              </Button>
+              <div className="stock-reminder">
+                <strong><Bell size={18} aria-hidden="true" /> {targetShift ? `${targetShift.name}${!shift ? ' đang diễn ra' : ''}` : 'Chọn ca làm'}</strong>
+                <span>{targetShift ? 'Nhắc nhân viên kiểm kê ngay' : 'Chọn ca làm để gửi nhắc nhân viên.'}</span>
+              </div>
             )}
-            {(edit || can(data, 'work.review')) && (
-              <small className="stock-reminder-help">
-                {targetShift
-                  ? `Gửi nhắc đến nhân viên ${targetShift.name}${!shift ? ' đang diễn ra' : ''}.`
-                  : 'Không xác định được một ca đang diễn ra. Vui lòng chọn ca làm để gửi nhắc.'}
-              </small>
-            )}
-            {data.me.role === 'OWNER' && (
-              <Button type="button" variant="secondary" onClick={() => setTemplateDialog(true)}>
-                <Plus size={18} /> Tạo mẫu kiểm kê
-              </Button>
-            )}
+            <div className="stock-count-actions">
+              {data.me.role === 'OWNER' && (
+                <Button type="button" variant="secondary" onClick={() => setTemplateDialog(true)}>
+                  <Plus size={18} /> Tạo mẫu kiểm kê
+                </Button>
+              )}
+              {(edit || can(data, 'work.review')) && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!targetShift || reminding}
+                  onClick={() => {
+                    if (!targetShift) return
+                    setReminding(true)
+                    void save('notifications', { kind: 'stock-count', shiftId: targetShift.id }).finally(() =>
+                      setReminding(false),
+                    )
+                  }}
+                >
+                  {reminding ? 'Đang gửi...' : 'Gửi nhắc nhở'}
+                </Button>
+              )}
+            </div>
             {edit && active.length > 0 && !data.stockCountTemplates?.length && (
               <Button
                 className="stock-config-button"
@@ -997,7 +1012,9 @@ export function StockPage({
                 Cấu hình danh sách kiểm kê
               </Button>
             )}
-            <div className="v25-row-heading">
+          </Panel>
+          <Panel className="stack-sm stock-overview-panel stock-report-panel-v2">
+            <div className="stock-report-section-heading">
               <h3 className="stock-count-reports-title">
                 <FileText size={20} /> Báo cáo của nhân viên
               </h3>
@@ -1009,9 +1026,22 @@ export function StockPage({
                 <RefreshCw size={16} /> Làm mới
               </Button>
             </div>
-            {reports.map((report) => {
+            {reportGroups.map((group) => (
+              <section className="stock-report-group" key={group.id ?? 'legacy'} aria-label={`Báo cáo mẫu ${group.name}`}>
+                <details className="stock-report-group-toggle" open>
+                <summary className="stock-report-group-heading">
+                  <h4>
+                    {/cuối|tối/i.test(group.name) ? <Moon size={20} aria-hidden="true" /> : /đầu|sáng/i.test(group.name) ? <Sunrise size={20} aria-hidden="true" /> : <ClipboardList size={20} aria-hidden="true" />}
+                    {group.name}
+                  </h4>
+                  <span>{group.reports.length} báo cáo · {group.reports.filter((report) => pending.has(report.id)).length} chờ duyệt</span>
+                  <ChevronRight className="stock-report-group-chevron" size={18} aria-hidden="true" />
+                </summary>
+                {!group.reports.length && <p className="stock-report-group-empty">Chưa có báo cáo cho mẫu này.</p>}
+                {group.reports.map((report) => {
               const employee = actors.get(report.employeeId) ?? 'Nhân viên'
               const lines = data.stock.filter((line) => line.reportId === report.id)
+              const recountRequested = lines.some((line) => line.reconcileStatus === 'RECOUNT_REQUIRED')
               const canReview = pending.has(report.id) && (edit || can(data, 'work.review'))
               const pendingLines = lines.filter((line) => line.reconcileStatus === 'PENDING_REVIEW')
               const edited = pendingLines.some(
@@ -1085,7 +1115,7 @@ export function StockPage({
                         pending.has(report.id) ? 'stock-report-status pending' : 'stock-report-status'
                       }
                     >
-                      {pending.has(report.id) ? '● Chờ duyệt' : '✓ Đã xử lý'}
+                      {pending.has(report.id) ? '● Chờ duyệt' : recountRequested ? '↻ Chờ kiểm lại' : '✓ Đã duyệt'}
                     </span>
                   </div>
                   <table className="stock-report-table" aria-label={`Báo cáo của ${employee}`}>
@@ -1097,7 +1127,7 @@ export function StockPage({
                       </tr>
                     </thead>
                     <tbody>
-                      {(canReview ? lines : lines.slice(0, 4)).map((line) => (
+                      {lines.map((line) => (
                         <tr className="stock-report-row" key={line.id}>
                           <td>
                             <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>
@@ -1196,7 +1226,11 @@ export function StockPage({
                   )}
                 </form>
               )
-            })}
+                })}
+                </details>
+              </section>
+            ))}
+            {!reportGroups.length && <Empty>Chưa có báo cáo kiểm kê.</Empty>}
           </Panel>
           <Panel className="stack-sm stock-overview-panel">
             <SectionTitle title="Mặt hàng cần bổ sung" />

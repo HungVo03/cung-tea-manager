@@ -2,8 +2,11 @@ import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Bell,
+  BarChart3,
+  ChevronRight,
+  Database,
+  Settings2,
   UsersRound,
-  Factory,
   ReceiptText,
   ChevronDown,
   ClipboardList,
@@ -1784,11 +1787,12 @@ export function More(
       ) : (
         <div className="admin-more-hub">
           <div className="admin-hub-profile">
-            <strong>{data.me.name}</strong>
+            <span className="admin-hub-avatar" aria-hidden="true">{data.me.name.split(/\s+/).filter(Boolean).slice(-2).map((part) => part[0]).join('').toUpperCase()}</span>
+            <span className="admin-hub-profile-copy"><strong>{data.me.name}</strong>
             <small>
               {data.roles.find((role) => role.code === data.me.role)?.name ?? data.me.role} ·{' '}
               {settings?.name ?? 'Cưng Tea'}
-            </small>
+            </small></span>
           </div>
           <div className="admin-hub-shortcuts">
             {can(data, 'employees') && (
@@ -1797,15 +1801,6 @@ export function More(
                 <span>
                   <strong>Nhân viên</strong>
                   <small>Danh sách &amp; ca</small>
-                </span>
-              </Button>
-            )}
-            {can(data, 'ingredients.edit') && (
-              <Button variant="secondary" onClick={() => go('stock/prepared')}>
-                <Factory size={20} />
-                <span>
-                  <strong>Sản xuất</strong>
-                  <small>Theo dõi sản xuất</small>
                 </span>
               </Button>
             )}
@@ -1822,13 +1817,14 @@ export function More(
           <button
             type="button"
             className="admin-hub-link admin-push-link"
+            role="switch"
+            aria-checked={Boolean(pushDevice.currentDevice)}
             disabled={
               !identity?.push ||
               pushDevice.pushBusy ||
-              pushDevice.devices.isPending ||
-              Boolean(pushDevice.currentDevice)
+              pushDevice.devices.isPending
             }
-            onClick={() => void pushDevice.togglePush()}
+            onClick={() => void pushDevice.togglePush(pushDevice.currentDevice)}
           >
             <span className="admin-push-icon" aria-hidden="true">
               <Bell size={20} />
@@ -1847,22 +1843,18 @@ export function More(
                         : 'Nhận tin trên thiết bị này khi đóng ứng dụng'}
               </small>
             </span>
-            {!pushDevice.currentDevice && identity?.push && <span aria-hidden="true">›</span>}
+            <span className={`admin-push-switch${pushDevice.currentDevice ? ' is-on' : ''}`} aria-hidden="true"><span /></span>
           </button>
           {canReports && (
-            <Button variant="secondary" onClick={() => go('more/reports-v25')}>
-              Kho, sản xuất và lương
-            </Button>
-          )}
-          {canReports && (
             <button type="button" className="admin-report-preview" onClick={() => setTab('Báo cáo')}>
-              <strong>Báo cáo tổng hợp</strong>
+              <span className="admin-hub-icon" aria-hidden="true"><BarChart3 size={21} /></span>
+              <span className="admin-hub-copy"><strong>Báo cáo tổng hợp</strong>
               {data.dashboard && (
                 <span>
                   {number(data.dashboard.hours)} giờ công · {data.dashboard.stockReports} ca gửi báo cáo hôm
                   nay
                 </span>
-              )}
+              )}</span><ChevronRight size={20} aria-hidden="true" />
             </button>
           )}
           {groups
@@ -1874,11 +1866,12 @@ export function More(
                 className="admin-hub-link"
                 onClick={() => (group.pages[0] === 'Cấu hình' ? go('more/settings') : setTab(group.pages[0]))}
               >
-                <span>
+                <span className="admin-hub-icon" aria-hidden="true">{group.name === 'Quy tắc & Tự động hóa' ? <Settings2 size={21} /> : group.name === 'Dữ liệu & Hệ thống' ? <Database size={21} /> : <ShieldCheck size={21} />}</span>
+                <span className="admin-hub-copy">
                   <strong>{group.name}</strong>
                   {group.pages.length > 1 && <small>{group.pages.join(' · ')}</small>}
                 </span>
-                <span aria-hidden="true">›</span>
+                <ChevronRight size={20} aria-hidden="true" />
               </button>
             ))}
         </div>

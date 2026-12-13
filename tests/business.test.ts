@@ -58,6 +58,26 @@ function fixture(mode: 'demo' | 'production' = 'demo') {
   }
 }
 describe('Quy tắc dùng chung', () => {
+  it('cho sửa giờ kết thúc ca đã chấm công và tính lại về sớm', async () => {
+    const { call, db } = fixture()
+    const shift = db().Shifts.find((s) => !db().PayrollPeriods.some((p) => (p.status === 'CONFIRMED' || p.status === 'PAID') && p.from <= s.date && p.to >= s.date) && db().Attendance.some((a) => a.shiftId === s.id && a.outAt))
+    if (!shift) throw new Error('Thiếu ca có chấm công')
+    const event = db().Attendance.find((a) => a.shiftId === shift.id && a.outAt)!
+    const localTime = (instant: string) => new Date(Date.parse(instant) + 7 * 3600000).toISOString().slice(11, 16)
+    const changedEnd = new Date(Date.parse(shift.endsAt) + 15 * 60000).toISOString()
+    const body = { templateId: shift.templateId, date: shift.date, name: shift.name, capacity: shift.capacity, note: shift.note, start: localTime(shift.startsAt), end: localTime(changedEnd), version: shift.version }
+    const originalIn = event.inAt, originalOut = event.outAt, originalMinutes = event.minutes
+    const res = await call(`shifts/${shift.id}`, body, 'owner', 'PATCH')
+    expect(res.status, await res.clone().text()).toBe(200)
+    const updated = db().Attendance.find((a) => a.id === event.id)!
+    expect(updated.inAt).toBe(originalIn)
+    expect(updated.outAt).toBe(originalOut)
+    expect(updated.minutes).toBe(originalMinutes)
+    expect(updated.early).toBe(attendanceTotals({ startsAt: shift.startsAt, endsAt: changedEnd }, originalIn, originalOut, event.breakMinutes, db().Settings[0]?.lateGrace ?? 0).early)
+    const current = db().Shifts.find((s) => s.id === shift.id)!
+    expect((await call(`shifts/${shift.id}`, { ...body, name: 'Tên khác', version: current.version }, 'owner', 'PATCH')).status).toBe(409)
+  })
+
   it('T67 từ chối phát lại thao tác kho sau khi quyền bị thu hồi', async () => {
     const { call, db } = fixture()
     const item = db().Ingredients[0]
@@ -2432,3 +2452,4 @@ describe('T62 — Đăng ký ca, danh sách chờ và điều phối ca', () => 
     expect(db().Settings[0].automationRules).toHaveLength(2)
   })
 })
+

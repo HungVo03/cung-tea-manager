@@ -79,8 +79,7 @@ test('chủ quán bấm nhập kho, tạo thành phẩm, lưu công thức và n
   await page.getByRole('button', { name: 'Tồn và hạn dùng' }).click()
   await expect(page.getByText('Còn 24 ml', { exact: false })).toBeVisible()
 
-  await nav.getByRole('link', { name: 'Thêm' }).click()
-  await page.getByRole('button', { name: 'Kho, sản xuất và lương' }).click()
+  await page.goto('/#more/reports-v25')
   await page.getByRole('button', { name: 'Sản xuất', exact: true }).click()
   await expect(page.getByRole('cell', { name: 'Trà nấu mẫu V2.5' })).toBeVisible()
   const exported = page.waitForEvent('download')

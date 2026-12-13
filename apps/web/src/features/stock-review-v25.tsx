@@ -18,7 +18,7 @@ export function StockReviewDialog({
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [note, setNote] = useState('')
   const [verified, setVerified] = useState(false)
-  const [action, setAction] = useState<'APPROVE' | 'RECOUNT'>('APPROVE')
+  const [action, setAction] = useState<'APPROVE' | 'RECOUNT'>('RECOUNT')
   const items = new Map(data.ingredients.map((item) => [item.id, item]))
   const details = data.stock.filter(
     (line) => line.reportId === report.id && line.reconcileStatus === 'PENDING_REVIEW',
@@ -56,7 +56,7 @@ export function StockReviewDialog({
         }}
       >
         <strong>
-          {data.employees.find((employee) => employee.id === report.employeeId)?.name} · {report.date}
+          {data.employees.find((employee) => employee.id === report.employeeId)?.name} · {report.date}{report.templateName && ` · ${report.templateName}`}
         </strong>
         <p>
           Kiểm tra và điều chỉnh số lượng từng mặt hàng trước khi duyệt. Số lượng chỉ cập nhật vào kho sau khi

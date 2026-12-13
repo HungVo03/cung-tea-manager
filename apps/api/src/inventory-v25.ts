@@ -420,7 +420,7 @@ export function handleStockReportSubmission(
         db,
         person.id,
         alerts ? 'Cảnh báo nguyên liệu' : 'Báo cáo nguyên liệu mới',
-        `${shift.name} · ${summaryParts.join(' · ')}`,
+        `${me.name} · ${shift.name}${template ? ` · ${template.name}` : ''} · ${summaryParts.join(' · ')}`,
         'work',
         now,
       )

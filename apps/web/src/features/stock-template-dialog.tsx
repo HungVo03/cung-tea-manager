@@ -1,4 +1,6 @@
+import { Info, Search } from 'lucide-react'
 import { useState } from 'react'
+import './stock-template-dialog.css'
 import type { Workspace } from '../../../../packages/contracts/src/index'
 import { Button, Dialog, Field } from '../components/ui'
 import { randomId } from '../lib/client'
@@ -18,10 +20,12 @@ export function StockTemplateDialog({
   const templates = data.stockCountTemplates ?? []
   const [editingId, setEditingId] = useState('')
   const [name, setName] = useState('')
+  const [search, setSearch] = useState('')
   const [openTime, setOpenTime] = useState('')
   const [ingredientIds, setIngredientIds] = useState<string[]>([])
   const { busy, submit } = useForm(save, close)
   const items = data.ingredients.filter((item) => item.active)
+  const filteredItems = items.filter((item) => item.name.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))
   const select = (template: Template) => {
     setEditingId(template.id)
     setName(template.name)
@@ -39,17 +43,20 @@ export function StockTemplateDialog({
     submit('stock-count-templates', { version: data.settings.version, templates: next }, 'PATCH')
   }
   return (
-    <Dialog title="Mẫu kiểm kê" onClose={() => !busy && close()}>
+    <Dialog title="Mẫu kiểm kê" className="stock-template-dialog" onClose={() => !busy && close()}>
       <div className="stack-sm">
-        <p className="muted">
-          Chọn nguyên liệu và giờ mở theo giờ Việt Nam. Nhân viên chỉ kiểm được khi đến giờ.
-        </p>
+        <div className="stock-template-notice">
+          <Info size={21} aria-hidden="true" />
+          <span>Chọn nguyên liệu và giờ mở theo giờ Việt Nam. Nhân viên chỉ kiểm được khi đến giờ.</span>
+          <strong>GMT+7</strong>
+        </div>
         {templates.map((template) => (
-          <div className="v25-row-heading" key={template.id}>
+          <div className="stock-template-saved" key={template.id}>
             <span>
               <strong>{template.name}</strong> · từ {template.openTime} · {template.ingredientIds.length} mặt
               hàng
             </span>
+            <div className="stock-template-saved-actions">
             <Button
               type="button"
               variant="secondary"
@@ -71,10 +78,11 @@ export function StockTemplateDialog({
             >
               Xóa
             </Button>
+            </div>
           </div>
         ))}
         <form
-          className="stack-sm"
+          className="stock-template-form"
           onSubmit={(event) => {
             event.preventDefault()
             if (busy || !name.trim() || !openTime || ingredientIds.length === 0) return
@@ -87,6 +95,7 @@ export function StockTemplateDialog({
           }}
         >
           <h3>{editingId ? 'Sửa mẫu' : 'Tạo mẫu mới'}</h3>
+          <div className="stock-template-fields">
           <Field label="Tên mẫu">
             <input
               value={name}
@@ -104,9 +113,20 @@ export function StockTemplateDialog({
               required
             />
           </Field>
-          <fieldset className="stack-sm">
+          </div>
+          <fieldset className="stock-template-ingredients">
             <legend>Nguyên liệu cần kiểm</legend>
-            {items.map((item) => (
+            <div className="stock-template-toolbar">
+              <button type="button" onClick={() => setIngredientIds(items.map((item) => item.id))}>Chọn tất cả</button>
+              <button type="button" onClick={() => setIngredientIds([])}>Bỏ chọn</button>
+              <span>Đã chọn: {ingredientIds.length}/{items.length}</span>
+            </div>
+            <div className="stock-template-search">
+              <Search size={20} aria-hidden="true" />
+              <input aria-label="Tìm kiếm nguyên liệu" placeholder="Tìm kiếm nguyên liệu..." value={search} onChange={(event) => setSearch(event.target.value)} />
+            </div>
+            <div className="stock-template-grid">
+            {filteredItems.map((item) => (
               <label key={item.id}>
                 <input
                   type="checkbox"
@@ -120,8 +140,11 @@ export function StockTemplateDialog({
                 {item.name} ({item.unit})
               </label>
             ))}
+            </div>
+            {!filteredItems.length && <p className="muted">Không tìm thấy nguyên liệu.</p>}
           </fieldset>
-          <div className="v25-row-heading">
+          <div className="stock-template-actions">
+            <Button type="button" variant="secondary" onClick={close} disabled={busy}>Hủy</Button>
             <Button type="submit" disabled={busy || !name.trim() || !openTime || !ingredientIds.length}>
               {busy ? 'Đang lưu…' : editingId ? 'Lưu mẫu' : 'Tạo mẫu'}
             </Button>

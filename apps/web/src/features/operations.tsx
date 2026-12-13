@@ -3444,7 +3444,8 @@ export function Today({ data, save, token, flash }: PageProps) {
   }).length
   const isLastInShift = shift ? (data.shiftTeammatesWorking?.[shift.id] ?? 0) === 0 : false
   const stockTemplates = data.stockCountTemplates ?? []
-  const selectedTemplate = stockTemplates.find((item) => item.id === selectedTemplateId) ?? stockTemplates[0]
+  const selectedTemplate = stockTemplates.find((item) => item.id === selectedTemplateId)
+  const showStockDetails = stockTemplates.length === 0 || Boolean(selectedTemplate)
   const templateLocked = Boolean(
     shift && selectedTemplate && currentTime < Date.parse(stockTemplateOpensAt(selectedTemplate, shift)),
   )
@@ -3730,30 +3731,57 @@ export function Today({ data, save, token, flash }: PageProps) {
       {todayTab === 'stock' ? (
         <>
           {shift && stockTemplates.length > 0 && (
-            <Field label="Mẫu kiểm kê">
-              <select
-                value={selectedTemplate?.id ?? ''}
-                onChange={(event) => {
-                  if (
-                    !stock &&
-                    Object.keys(stockDraft).length &&
-                    !window.confirm('Dữ liệu chưa lưu sẽ mất. Đổi mẫu kiểm kê?')
-                  )
-                    return
-                  setSelectedTemplateId(event.target.value)
-                  setStockDraft({})
-                  setOpenIngredient(undefined)
-                  setUndo(undefined)
-                }}
-              >
-                {stockTemplates.map((template) => (
-                  <option key={template.id} value={template.id}>
-                    {template.name} · từ {template.openTime}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <div className="staff-stock-templates" aria-label="Mẫu kiểm kê">
+              {stockTemplates.map((template) => {
+                const expanded = selectedTemplate?.id === template.id
+                const locked = currentTime < Date.parse(stockTemplateOpensAt(template, shift))
+                const report = data.reports.find(
+                  (item) => item.shiftId === shift.id && item.employeeId === data.me.id && item.templateId === template.id,
+                )
+                return (
+                  <button
+                    type="button"
+                    key={template.id}
+                    className="staff-stock-template"
+                    aria-expanded={expanded}
+                    onClick={() => {
+                      if (
+                        !stock &&
+                        Object.keys(stockDraft).length &&
+                        !window.confirm('Dữ liệu chưa lưu sẽ mất. Đổi mẫu kiểm kê?')
+                      )
+                        return
+                      setSelectedTemplateId(expanded ? '' : template.id)
+                      setStockDraft({})
+                      setOpenIngredient(undefined)
+                      setUndo(undefined)
+                      setStockFilter('Tất cả')
+                      setStockSearch('')
+                    }}
+                  >
+                    <span>
+                      <strong>{template.name}</strong>
+                      <small>{locked ? `Mở lúc ${template.openTime}` : `Từ ${template.openTime} · ${template.ingredientIds.length} nguyên liệu`}</small>
+                    </span>
+                    <span className="staff-stock-template-status">
+                      {report?.reportStatus === 'SUBMITTED'
+                        ? 'Chờ duyệt'
+                        : report?.reportStatus === 'RECONCILED'
+                          ? 'Đã duyệt'
+                          : report && data.stock.some((line) => line.reportId === report.id && line.reconcileStatus === 'RECOUNT_REQUIRED')
+                            ? 'Cần kiểm lại'
+                            : report?.reportStatus === 'DRAFT'
+                              ? 'Đã lưu nháp'
+                              : locked ? 'Chưa đến giờ' : 'Kiểm kê'}
+                      <ChevronDown size={18} aria-hidden="true" className={expanded ? 'is-open' : ''} />
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
           )}
+          {showStockDetails && (
+            <>
           {templateLocked && (
             <p role="status">
               Mẫu {selectedTemplate?.name} mở lúc {selectedTemplate?.openTime}.
@@ -3908,6 +3936,8 @@ export function Today({ data, save, token, flash }: PageProps) {
               })}
             </div>
           )}
+            </>
+          )}
         </>
       ) : (
         <div className="today-clean-list tab-motion">
@@ -3964,7 +3994,7 @@ export function Today({ data, save, token, flash }: PageProps) {
           onUndo={undoQuantity}
         />
       )}
-      {shift && !templateLocked && !missingTemplateItems && (
+      {shift && showStockDetails && !templateLocked && !missingTemplateItems && (
         <div className="today-sticky-footer">
           <button
             type="button"
@@ -4391,7 +4421,7 @@ export function History({ data, save, ...props }: PageProps) {
                 {report.templateName ?? 'Kiểm kê nguyên liệu'} · {shortDate(report.date)}
               </h2>
               <p>
-                {stock.length} đã kiểm{low > 0 ? ` · ${low} sắp hết` : ''}
+                {report.reportStatus === 'SUBMITTED' ? 'Chờ duyệt' : report.reportStatus === 'RECONCILED' ? 'Đã duyệt' : stock.some((line) => line.reconcileStatus === 'RECOUNT_REQUIRED') ? 'Cần kiểm lại' : 'Bản nháp'} · {stock.length} đã kiểm{low > 0 ? ` · ${low} sắp hết` : ''}
               </p>
             </div>
             <span className="staff-history-badge">{stock.length} đã kiểm</span>
@@ -4408,6 +4438,9 @@ export function History({ data, save, ...props }: PageProps) {
                   </span>
                   <strong>
                     {detail.quantity} {ingredient?.unit}
+                    {detail.confirmedQuantity != null && detail.confirmedQuantity !== detail.quantity && (
+                      <small>Quản lý xác nhận: {detail.confirmedQuantity} {ingredient?.unit}</small>
+                    )}
                   </strong>
                 </li>
               )

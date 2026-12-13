@@ -1195,7 +1195,15 @@ export function mutate(db: Tables, input: Mutation): unknown {
     if (method === 'POST') return insert(db.Shifts, payload)
     const row = byId(activeShifts(db), id),
       staff = activeRegistrations(db, row.id)
-    requireThat(!db.Attendance.some((a) => a.shiftId === row.id), 'Ca đã có dữ liệu chấm công.')
+    const attendance = db.Attendance.filter((a) => a.shiftId === row.id)
+    if (attendance.length) {
+      requireThat(!locked(row.date), 'Kỳ lương của ca này đã khóa.')
+      requireThat(
+        payload.templateId === row.templateId && payload.date === row.date && payload.name === row.name &&
+          payload.startsAt === row.startsAt && payload.capacity === row.capacity && payload.note === row.note,
+        'Ca đã có chấm công, chỉ được thay đổi giờ kết thúc.',
+      )
+    }
     requireThat(
       staff.length <= payload.capacity &&
         !staff.some((r) => overlapFor(r.employeeId, { ...row, ...payload })),
@@ -1210,6 +1218,8 @@ export function mutate(db: Tables, input: Mutation): unknown {
       notify(db, manager.id, 'Lịch làm đã thay đổi', `${payload.name} · ${payload.date}`, 'shifts', now)
     audit(row.id, `Cập nhật ca làm: ${payload.name} · ${payload.date}`)
     const saved = update(row, payload)
+    for (const event of attendance)
+      update(event, attendanceTotals(saved, event.inAt, event.outAt, event.breakMinutes, db.Settings[0]?.lateGrace ?? 0), false)
     promoteWaitlist(saved)
     return saved
   }
@@ -2212,7 +2222,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
       const recount = res.report.reportStatus === 'DRAFT'
       const title = recount ? 'Yêu cầu kiểm kê lại' : 'Kiểm kê đã được duyệt'
       if (res.report.employeeId !== 'system')
-        notify(db, res.report.employeeId, title, res.reason || res.report.date, 'work', now)
+        notify(db, res.report.employeeId, title, [res.report.templateName, res.report.date, res.reason].filter(Boolean).join(' · '), 'work', now)
       audit(res.report.id, res.reason ? `${title} · ${res.reason}` : title)
       return res
     }

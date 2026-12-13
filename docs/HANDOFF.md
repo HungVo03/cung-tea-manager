@@ -809,3 +809,54 @@
 - Quyền production `firebaseauth.users.delete` chưa cấp cho tài khoản dịch vụ Worker. Nếu Firebase hoặc lưu trữ lỗi giữa các bước, có thể cần thao tác lại; các bước xóa được thiết kế để thử lại. Chưa xác minh xóa tài khoản Firebase thật và Sheets thật trên bản sao.
 - Kế tiếp: xác nhận và cấp đúng quyền còn thiếu, kiểm tra lại, triển khai Worker, smoke test, xác minh nghiệp vụ với dữ liệu thử phù hợp; cập nhật bảng theo dõi.
 
+
+### T126 — Cập nhật giao diện mẫu kiểm kê (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Cập nhật hộp thoại theo ảnh: tìm kiếm, chọn tất cả, bỏ chọn, đếm nguyên liệu và bố cục tương thích điện thoại. Giữ thao tác sửa/xóa và quy tắc giờ mở.
+- Kiểm tra: TypeScript, Vite build và Playwright stock-templates (1/1) đạt. Cần người dùng xem lại giao diện local.
+
+### T126 — Danh sách mẫu kiểm kê cho nhân viên (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Hiển thị tất cả mẫu, giờ mở và trạng thái; bấm mở/đóng danh sách nguyên liệu, xác nhận khi có dữ liệu chưa lưu. Giữ chặn kiểm trước giờ.
+- Kiểm tra: TypeScript, Vite build và Playwright stock-templates (1/1) đạt; cần người dùng xem lại bản local.
+
+### T126 — Đối chiếu báo cáo quản lý và nhân viên (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Báo cáo hiển thị đủ nguyên liệu, giữ báo cáo đang chờ kiểm lại trên màn hình quản lý; phía nhân viên phân biệt nháp, chờ duyệt, kiểm lại, đã duyệt và số lượng quản lý xác nhận. Thông báo nêu tên mẫu; nút kiểm lại mở đúng thao tác. Chỉnh hàng mẫu và các nút sửa/xóa gọn trên điện thoại.
+- Kiểm thử: TypeScript, Vite build, Vitest mẫu kiểm kê 3/3 và Playwright 1/1 đối chiếu số lượng, gửi, yêu cầu kiểm lại, gửi lại và duyệt; chưa kiểm thử dữ liệu thật hoặc production.
+
+### T126 — Tách báo cáo theo mẫu tại admin (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Nhóm báo cáo theo ID mẫu, hiển thị số báo cáo/chờ duyệt và nhóm rỗng; giữ báo cáo mẫu đã xóa và báo cáo cũ không theo mẫu.
+- Kiểm tra: TypeScript, Vite build và Playwright 1/1 (nhóm mẫu, kiểm lại và duyệt) đạt; cần người dùng xem bản local.
+
+### T126 — Giao diện trang Kho theo ảnh (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Tách khối thiết lập kiểm kê và báo cáo; chỉnh nhóm mẫu, danh sách nguyên liệu, nút chi tiết và khối gửi nhắc theo ảnh, có bố cục điện thoại.
+- Kiểm tra TypeScript và Playwright 1/1 luồng báo cáo, yêu cầu kiểm lại và duyệt đạt; cần người dùng xem bản local.
+
+### T126 — Ẩn báo cáo không theo mẫu tại admin (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Chỉ hiển thị báo cáo có mẫu và số chờ duyệt tương ứng; dữ liệu cũ không bị xóa, kể cả báo cáo chưa duyệt.
+- Kiểm tra TypeScript và Playwright luồng báo cáo theo mẫu 1/1 đạt.
+
+### T126 — Sửa bố cục xác nhận kiểm kê trên điện thoại (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Đưa ô xác nhận xuống dòng riêng, thể hiện rõ tồn khi đếm và số nhân viên báo.
+- Kiểm tra TypeScript, Vite build, Playwright 1/1 với phép đo vị trí tại 390px và kiểm tra ảnh thực tế; chưa kiểm tra trên thiết bị vật lý.
+
+### T126 — Thu gọn tổng quan kho trên điện thoại (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Thu gọn thẻ thống kê và khối kiểm kê, giữ chọn ngày/ca và nút nhắc.
+- TypeScript và Vite build đạt; ảnh kiểm tra tại 390px không tràn ngang, các khối hiển thị gọn. Chưa kiểm tra trên điện thoại vật lý.
+
+### T126 — Thu gọn nhóm báo cáo kiểm kê (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Bấm tên mẫu để đóng/mở báo cáo, số báo cáo và chờ duyệt vẫn hiển thị.
+- TypeScript và Playwright 1/1 kiểm tra đóng/mở, kiểm lại và duyệt đạt.
+
+### T126 — Hiệu ứng thu gọn báo cáo (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Thêm chuyển động mở/đóng và xoay mũi tên; trình duyệt cũ vẫn đóng/mở bình thường, chế độ giảm chuyển động không chạy hiệu ứng.
+- Vite build đạt; kiểm thử Chrome 390px đóng/mở bằng bàn phím ở cả hai chế độ chuyển động đạt.
+
+### T126 — Chỉnh trang Thêm và nút kiểm kê (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Ẩn lối tắt Sản xuất và nút Kho, sản xuất và lương tại Thêm; đồng bộ các thẻ trang Thêm, đặt Tạo mẫu kiểm kê và Gửi nhắc nhở cùng hàng.
+- TypeScript, Vite build, Playwright login-role và stock-templates 4/4 đạt; ảnh 390px hai màn hình và đường dẫn báo cáo trực tiếp đã kiểm tra. Kiểm thử v25 mở rộng bị dừng vì chạy lâu, chưa hoàn tất.
+
+- T126 / Codex: Cho phép đổi giờ kết thúc ca đã chấm công trong kỳ lương chưa khóa; tính lại chấm công, giữ giờ vào/ra thực tế. Giữ chặn sửa thuộc tính khác và ca thuộc kỳ đã chốt. Kiểm thử business: 68/68. Nhánh codex/t126-stocktake-templates, thay đổi chưa commit/push; chưa triển khai production.
