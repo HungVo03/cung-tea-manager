@@ -878,3 +878,9 @@
   - Playwright E2E (`PLAYWRIGHT_CHROMIUM_EXECUTABLE="C:/Program Files/Google/Chrome/Application/chrome.exe"`): `tests/daily-checklist.spec.ts` (**1/1**), `tests/admin-mobile-v5.spec.ts` (**2/2**), `apps/web/tests/layout-overflow.spec.ts` + `a11y-keyboard.spec.ts` (**11/11**).
 - Lưu ý: Có chạy thử `tests/work-navigation.spec.ts` (lỗi do spec cũ tìm nút `'Theo dõi'` thay vì `'Theo dõi ca'`), `tests/qa-plan-e2e.spec.ts` (8/15 đạt, 7 ca cũ kiểm tra chuỗi toast `'Đã lưu'` thay vì `'Đã cập nhật thành công!'`), `tests/staff-v3.spec.ts` & `today-mobile.spec.ts` (spec cũ V2.0). Không sửa các spec ngoài phạm vi T127.
 - Tiếp theo: Rà soát PR từ `antigravity/t127-daily-checklist` vào `main` và kiểm tra trực tiếp trên giao diện khi sẵn sàng.
+
+## STOCK-UNIT-1213 — Đã triển khai production (2026-12-14)
+- Codex; nhánh `codex/stock-pack-production`, worktree `C:/Users/HUNG VO/.codex/worktrees/stock-pack-production/cungteamanager`, commit `6c330f21`, chưa push. Nền `0842f122`: các bundle index, stock-page, operations, inventory, production được đối chiếu khớp production trước triển khai.
+- Đã phát hành Worker `cung-tea-manager` version `91e3ad94-fabd-4986-b73c-f71a123ba1f6`, giữ biến môi trường và cron. Quy đổi tồn, ngưỡng, điều chỉnh, đếm và duyệt theo đóng gói; giá tồn đầu hiển thị theo gói; nhập kg/lít quy đổi gr/ml.
+- Kiểm thử: 268 Vitest đạt trước sửa giao diện duyệt cuối; TypeScript, build và Wrangler dry-run đạt; Playwright demo 3/3 gồm kiểm kê nhân viên, duyệt và kho nhận đúng 454 gr. Production xác nhận 25 nguyên liệu, Rich's 192 hũ và 29.375đ/hũ. Chưa tạo giao dịch thật để kiểm thử ghi trên production.
+- Chú ý: ngưỡng Rich's trước phát hành là 1 gr, sau quy đổi hiển thị khoảng 0,0022 hũ, giá trị lưu không tự đổi. Chủ quán có thể đặt lại theo số hũ mong muốn. Tính năng tách lịch sử khi xóa nguyên liệu ở worktree khác chưa phát hành và không thuộc bản này.
