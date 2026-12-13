@@ -59,6 +59,7 @@ type Options = {
     push?: { apiKey: string; projectId: string; appId: string; messagingSenderId: string; vapidKey: string }
   }
   provisionEmployee?: (email: string, name: string, password?: string) => Promise<string>
+  removeEmployeeIdentity?: (uid: string) => Promise<void>
   signInEmployee?: (
     email: string,
     password: string,
@@ -79,6 +80,7 @@ type Options = {
   uploads?: {
     save: (filename: string, contentType: string, bytes: Uint8Array, purpose?: 'checklist') => Promise<string>
     load: (id: string) => Promise<{ bytes: Uint8Array; contentType: string } | null>
+    remove?: (id: string) => Promise<void>
   }
 }
 const demoUsers = ['owner', 'manager', 'employee-1']
@@ -138,6 +140,9 @@ export function createApi(options: Options) {
       return fileId
     },
     load: async (fileId) => memoryUploads.get(fileId) ?? null,
+    remove: async (fileId) => {
+      memoryUploads.delete(fileId)
+    },
   }
   app.get('/uploads/:id', async (c) => {
     const fileId = c.req.param('id')
@@ -429,7 +434,34 @@ export function createApi(options: Options) {
           'Thao tác không tồn tại.',
           404,
         )
+        const deleteEmployee =
+          resource === 'account-delete' ? db.Employees.find((employee) => employee.id === id) : undefined
+        const employeeUid = deleteEmployee?.uid
+        const personalImages =
+          resource === 'account-delete'
+            ? [
+                deleteEmployee?.avatarUrl,
+                ...db.ChecklistResults.filter((entry) => entry.employeeId === id).map(
+                  (entry) => entry.evidenceUrl,
+                ),
+              ].filter((url): url is string => Boolean(url))
+            : []
         const result = mutate(db, { method, resource, id, body, me, clock: now, ip, mode })
+        const imagesToRemove: string[] = []
+        if (resource === 'account-delete') {
+          const remaining = JSON.stringify(db)
+          for (const url of new Set(personalImages)) {
+            const match = /^\/api\/v1\/uploads\/([A-Za-z0-9_.-]{1,120})$/.exec(url)
+            if (!match || remaining.includes(url)) continue
+            requireThat(uploads.remove, 'Chưa cấu hình xóa ảnh nhân viên.', 503)
+            imagesToRemove.push(match[1])
+          }
+        }
+        if (mode === 'production' && resource === 'account-delete' && employeeUid) {
+          requireThat(options.removeEmployeeIdentity, 'Chưa cấu hình xóa tài khoản Firebase.', 503)
+          await options.removeEmployeeIdentity(employeeUid)
+        }
+        for (const fileId of imagesToRemove) await uploads.remove?.(fileId)
         if (mode === 'production' && resource === 'employees') {
           const employee = result as Tables['Employees'][number]
           if (employeeCredentials?.password)

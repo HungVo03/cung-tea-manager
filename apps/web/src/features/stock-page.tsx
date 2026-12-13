@@ -972,7 +972,7 @@ export function StockPage({
               </Button>
             )}
             {(edit || can(data, 'work.review')) && (
-              <small>
+              <small className="stock-reminder-help">
                 {targetShift
                   ? `Gửi nhắc đến nhân viên ${targetShift.name}${!shift ? ' đang diễn ra' : ''}.`
                   : 'Không xác định được một ca đang diễn ra. Vui lòng chọn ca làm để gửi nhắc.'}

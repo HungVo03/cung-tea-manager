@@ -5,6 +5,27 @@ import { seed } from '../apps/api/src/seed'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Google Drive photo storage', () => {
+  it('only deletes an image within the configured folder and tolerates an absent image', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ access_token: 'access', expires_in: 3600 }))
+      .mockResolvedValueOnce(Response.json({ parents: ['other-folder'], mimeType: 'image/png' }))
+      .mockResolvedValueOnce(Response.json({ parents: ['folder'], mimeType: 'image/png' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const photos = drivePhotos({
+      clientId: 'id',
+      clientSecret: 'secret',
+      refreshToken: 'refresh',
+      folderId: 'folder',
+    })
+    await expect(photos.remove('drive-elsewhere')).rejects.toThrow()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await photos.remove('drive-allowed')
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: 'DELETE' })
+    await expect(photos.remove('drive-missing')).resolves.toBeUndefined()
+  })
   it('refreshes the owner token and saves and reads image bytes', async () => {
     const fetchMock = vi
       .fn()

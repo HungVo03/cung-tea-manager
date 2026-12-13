@@ -1172,6 +1172,18 @@ export class GoogleClient {
     }
     throw unavailable('Không thể tạo tài khoản đăng nhập Firebase. Hãy thử lại.')
   }
+  async removeEmployeeIdentity(project: string, localId: string) {
+    const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(project)}/accounts:delete`
+    const response = await this.request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ localId }),
+    })
+    if (response.ok) return
+    const detail = (await response.json().catch(() => null)) as { error?: { message?: string } } | null
+    if (response.status === 400 && detail?.error?.message === 'USER_NOT_FOUND') return
+    throw unavailable('Không thể xóa tài khoản Firebase. Kiểm tra quyền hoặc thử lại.')
+  }
   async batch(requests: unknown[], responseRanges: string[] = []) {
     const responseOptions = responseRanges.length
       ? { includeSpreadsheetInResponse: true, responseRanges, responseIncludeGridData: true }
@@ -1248,6 +1260,18 @@ export class GoogleClient {
       bytes: new Uint8Array(await response.arrayBuffer()),
       contentType: response.headers.get('Content-Type') ?? 'application/octet-stream',
     }
+  }
+  async removeUploadedFile(fileId: string) {
+    if (!this.env.DRIVE_FOLDER_ID) throw unavailable('Chưa cấu hình thư mục tệp Google Drive.')
+    const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`
+    const metadata = await this.request(`${url}?fields=parents,mimeType&supportsAllDrives=true`)
+    if (metadata.status === 404) return
+    if (!metadata.ok) throw unavailable('Không thể kiểm tra tệp Google Drive.')
+    const info = (await metadata.json()) as { parents?: string[]; mimeType?: string }
+    if (!info.parents?.includes(this.env.DRIVE_FOLDER_ID) || !info.mimeType?.startsWith('image/'))
+      throw unavailable('Tệp không nằm trong thư mục tải lên được cấu hình.')
+    const response = await this.request(`${url}?supportsAllDrives=true`, { method: 'DELETE' })
+    if (!response.ok && response.status !== 404) throw unavailable('Không thể xóa tệp Google Drive.')
   }
   async push(project: string, token: string, item: Tables['Notifications'][number]) {
     const response = await this.request(

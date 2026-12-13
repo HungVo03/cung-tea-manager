@@ -80,6 +80,22 @@ export function drivePhotos(config: DriveOAuthConfig) {
         contentType: response.headers.get('Content-Type') ?? 'application/octet-stream',
       }
     },
+    async remove(id: string) {
+      const fileId = id.slice('drive-'.length)
+      const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`
+      const headers = { Authorization: `Bearer ${await token()}` }
+      const metadata = await fetch(`${url}?fields=parents,mimeType`, {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      })
+      if (metadata.status === 404) return
+      if (!metadata.ok) throw new Error('Không thể kiểm tra ảnh trên Google Drive.')
+      const info = (await metadata.json()) as { parents?: string[]; mimeType?: string }
+      if (!info.parents?.includes(config.folderId) || !info.mimeType?.startsWith('image/'))
+        throw new Error('Tệp không nằm trong thư mục ảnh được cấu hình.')
+      const response = await fetch(url, { method: 'DELETE', headers, signal: AbortSignal.timeout(12000) })
+      if (!response.ok && response.status !== 404) throw new Error('Không thể xóa ảnh trên Google Drive.')
+    },
   }
 }
 

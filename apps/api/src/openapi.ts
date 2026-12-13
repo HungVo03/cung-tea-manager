@@ -215,6 +215,9 @@ export function openapi() {
     [`${prefix}/account-deactivate/{id}`]: {
       post: write(versionInput, z.object({ deactivated: z.literal(true) }), [pathId]),
     },
+    [`${prefix}/account-delete/{id}`]: {
+      post: write(versionInput, z.object({ deleted: z.literal(true) }), [pathId]),
+    },
     [`${prefix}/openapi.json`]: {
       get: {
         security: [],

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getRequestListener } from '@hono/node-server'
@@ -33,6 +33,13 @@ function demoApi(): Plugin {
           return { bytes: new Uint8Array(bytes), contentType }
         } catch {
           return null
+        }
+      },
+      remove: async (id) => {
+        try {
+          await unlink(resolve(uploadDir, id))
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
         }
       },
     },

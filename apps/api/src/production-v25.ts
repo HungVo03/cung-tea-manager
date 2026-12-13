@@ -694,7 +694,8 @@ export function handleInventoryWaste(
       report.status = 'REJECTED'
       report.updatedAt = now
       report.version += 1
-      notifyFn(db, report.actorId, 'Hao hụt bị từ chối', review.note ?? report.note, 'work', now)
+      if (report.actorId !== 'system')
+        notifyFn(db, report.actorId, 'Hao hụt bị từ chối', review.note ?? report.note, 'work', now)
       return { document: report }
     }
     const original = wasteInput.parse(report.lines[0])
@@ -828,7 +829,8 @@ export function handleInventoryWaste(
   }
   if (report) {
     Object.assign(report, doc)
-    notifyFn(db, report.actorId, 'Hao hụt đã được duyệt', item.name, 'work', now)
+    if (report.actorId !== 'system')
+      notifyFn(db, report.actorId, 'Hao hụt đã được duyệt', item.name, 'work', now)
   } else db.InventoryDocuments.push(doc)
 
   for (const person of db.Employees.filter((e) => e.active && e.id !== me.id && allowed(db, e, 'work'))) {

@@ -95,6 +95,7 @@ const protectedFields = ['version', 'id', 'createdAt', 'updatedAt']
 export const writeRoutes = {
   me: ['PATCH'],
   'account-deactivate': ['POST'],
+  'account-delete': ['POST'],
   employees: ['POST', 'PATCH'],
   roles: ['POST', 'PATCH'],
   'shift-templates': ['POST', 'PATCH'],
@@ -478,7 +479,8 @@ export function assertWriteAuthorized(
     requireThat(mode === 'demo', 'Chức năng chỉ khả dụng trong demo.', 404)
     return
   }
-  if (resource === 'restore' || resource === 'account-deactivate') return owner()
+  if (resource === 'restore' || resource === 'account-deactivate' || resource === 'account-delete')
+    return owner()
   if (resource === 'jobs' || resource === 'settings') return right('settings')
   if (resource === 'notifications') {
     if (method === 'POST') {
@@ -756,16 +758,202 @@ export function mutate(db: Tables, input: Mutation): unknown {
     owner()
     const target = byId(db.Employees, id)
     requireThat(target.id !== me.id && target.role !== 'OWNER', 'Không thể xóa tài khoản chủ quán.', 400)
-    requireThat(
-      target.employmentStatus !== 'PENDING',
-      'Tài khoản chờ duyệt không thể xóa bằng thao tác này.',
-      409,
-    )
     update(target, { active: false, employmentStatus: 'LEFT', sessionRevokedAt: now })
     for (const device of db.Devices.filter((entry) => entry.employeeId === target.id && entry.active))
       update(device, { active: false }, false)
     audit(target.id, 'Ngừng tài khoản, giữ lịch sử')
     return { deactivated: true }
+  }
+  if (resource === 'account-delete') {
+    owner()
+    const target = byId(db.Employees, id)
+    requireThat(target.id !== me.id && target.role !== 'OWNER', 'Không thể xóa tài khoản chủ quán.', 400)
+    requireThat(
+      target.version === versionInput.parse(body).version,
+      'Dữ liệu đã thay đổi. Hãy tải lại và thử lại.',
+    )
+    const employeeId = target.id
+    const affectedShifts = new Set(
+      db.ShiftRegistrations.filter((row) => row.employeeId === employeeId && row.status === 'CONFIRMED').map(
+        (row) => row.shiftId,
+      ),
+    )
+    const attendanceIds = new Set(
+      db.Attendance.filter((row) => row.employeeId === employeeId).map((row) => row.id),
+    )
+    const personalIds = new Set([employeeId, ...attendanceIds])
+    for (const table of [
+      db.Devices,
+      db.ShiftRegistrations,
+      db.AttendanceRequests,
+      db.SalaryRates,
+      db.PayrollDetails,
+      db.PayrollTransactions,
+      db.ChecklistResults,
+      db.Notifications,
+    ]) {
+      for (const row of table) if (row.employeeId === employeeId) personalIds.add(row.id)
+    }
+    const identityStrings = [target.name, target.email, target.phone, target.uid, target.code].filter(
+      (value): value is string => !!value && value.length >= 3,
+    )
+    const containsPersonalId = (value: unknown): boolean => {
+      if (typeof value === 'string') return personalIds.has(value) || identityStrings.includes(value)
+      if (Array.isArray(value)) return value.some(containsPersonalId)
+      if (value && typeof value === 'object') return Object.values(value).some(containsPersonalId)
+      return false
+    }
+    const redactText = (text: string) =>
+      identityStrings.reduce((value, identifier) => value.replaceAll(identifier, '[đã xóa]'), text)
+    db.Employees = db.Employees.filter((row) => row.id !== employeeId)
+    db.Devices = db.Devices.filter((row) => row.employeeId !== employeeId)
+    db.ShiftRegistrations = db.ShiftRegistrations.filter((row) => row.employeeId !== employeeId)
+    db.Attendance = db.Attendance.filter((row) => row.employeeId !== employeeId)
+    db.AttendanceRequests = db.AttendanceRequests.filter(
+      (row) => row.employeeId !== employeeId && (!row.attendanceId || !attendanceIds.has(row.attendanceId)),
+    )
+    db.SalaryRates = db.SalaryRates.filter((row) => row.employeeId !== employeeId)
+    db.PayrollDetails = db.PayrollDetails.filter(
+      (row) => row.employeeId !== employeeId && !attendanceIds.has(row.attendanceId),
+    )
+    db.PayrollTransactions = db.PayrollTransactions.filter((row) => row.employeeId !== employeeId)
+    db.ChecklistResults = db.ChecklistResults.filter((row) => row.employeeId !== employeeId)
+    db.Notifications = db.Notifications.filter((row) => row.employeeId !== employeeId)
+    db.Operations = db.Operations.filter(
+      (row) => row.employeeId !== employeeId && !containsPersonalId(row.result),
+    )
+    db.AuditLogs = db.AuditLogs.filter(
+      (row) => row.employeeId !== employeeId && !personalIds.has(row.subject),
+    )
+    const touched = (row: { version: number; updatedAt: string }) => {
+      row.version += 1
+      row.updatedAt = now
+    }
+    for (const row of db.StockReports) {
+      if (row.employeeId === employeeId || row.reviewedBy === employeeId) {
+        if (row.employeeId === employeeId) row.employeeId = 'system'
+        if (row.reviewedBy === employeeId) delete row.reviewedBy
+        touched(row)
+      }
+    }
+    for (const row of db.StockReportDetails) {
+      const note = redactText(row.note)
+      if (row.reviewedBy === employeeId || note !== row.note) {
+        if (row.reviewedBy === employeeId) delete row.reviewedBy
+        row.note = note
+        touched(row)
+      }
+    }
+    for (const row of db.InventoryMovements) {
+      const reason = redactText(row.reason)
+      if (row.actorId === employeeId || reason !== row.reason) {
+        if (row.actorId === employeeId) row.actorId = 'system'
+        row.reason = reason
+        touched(row)
+      }
+    }
+    for (const row of db.InventoryDocuments) {
+      let changed = false
+      if (row.actorId === employeeId) {
+        row.actorId = 'system'
+        changed = true
+      }
+      const note = redactText(row.note)
+      if (row.note !== note) {
+        row.note = note
+        changed = true
+      }
+      for (const line of row.lines) {
+        for (const key of ['reviewedBy', 'employeeId', 'actorId']) {
+          if (line[key] === employeeId) {
+            delete line[key]
+            changed = true
+          }
+        }
+        for (const [key, value] of Object.entries(line)) {
+          if (typeof value !== 'string') continue
+          const redacted = redactText(value)
+          if (redacted !== value) {
+            line[key] = redacted
+            changed = true
+          }
+        }
+      }
+      if (changed) touched(row)
+    }
+    for (const row of db.ShiftRegistrations) {
+      if (row.cancelReviewedBy === employeeId) {
+        delete row.cancelReviewedBy
+        touched(row)
+      }
+    }
+    for (const row of db.AttendanceRequests) {
+      if (row.reviewedBy === employeeId) {
+        delete row.reviewedBy
+        touched(row)
+      }
+    }
+    for (const row of db.Attendance) {
+      if (row.approval?.reviewedBy === employeeId) {
+        row.approval.reviewedBy = 'system'
+        touched(row)
+      }
+    }
+    for (const row of db.PayrollPeriods) {
+      if (row.confirmedBy === employeeId) {
+        delete row.confirmedBy
+        touched(row)
+      }
+    }
+    for (const row of db.PayrollTransactions) {
+      let changed = false
+      if (row.actorId === employeeId) {
+        row.actorId = 'system'
+        changed = true
+      }
+      if (row.reviewedBy === employeeId) {
+        delete row.reviewedBy
+        changed = true
+      }
+      if (changed) touched(row)
+    }
+    for (const row of db.ChecklistTemplates) {
+      if (row.assignedEmployeeId === employeeId) {
+        row.active = false
+        delete row.assignedEmployeeId
+        touched(row)
+      }
+    }
+    for (const row of db.PayrollDetails) {
+      let changed = false
+      for (const segment of row.rateSegments ?? []) {
+        if (segment.rateEmployeeId === employeeId) {
+          segment.rateEmployeeId = null
+          changed = true
+        }
+      }
+      if (changed) touched(row)
+    }
+    for (const row of db.Notifications) {
+      const title = redactText(row.title),
+        body = redactText(row.body)
+      if (title !== row.title || body !== row.body) {
+        row.title = title
+        row.body = body
+        touched(row)
+      }
+    }
+    for (const row of db.AuditLogs) {
+      const detail = redactText(row.detail)
+      if (detail !== row.detail) {
+        row.detail = detail
+        touched(row)
+      }
+    }
+    for (const shift of activeShifts(db).filter((row) => affectedShifts.has(row.id) && row.endsAt > now))
+      promoteWaitlist(shift)
+    audit('system', 'Xóa vĩnh viễn nhân viên và lịch sử cá nhân')
+    return { deleted: true }
   }
   if (resource === 'employees') {
     right(method === 'POST' ? 'employees.create' : 'employees.edit')
@@ -1982,7 +2170,8 @@ export function mutate(db: Tables, input: Mutation): unknown {
       const res = reviewWholeStockReport(db, me, id, body, now)
       const recount = res.report.reportStatus === 'DRAFT'
       const title = recount ? 'Yêu cầu kiểm kê lại' : 'Kiểm kê đã được duyệt'
-      notify(db, res.report.employeeId, title, res.reason || res.report.date, 'work', now)
+      if (res.report.employeeId !== 'system')
+        notify(db, res.report.employeeId, title, res.reason || res.report.date, 'work', now)
       audit(res.report.id, res.reason ? `${title} · ${res.reason}` : title)
       return res
     }
