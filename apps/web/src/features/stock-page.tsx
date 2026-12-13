@@ -5,10 +5,14 @@ import {
   AlertTriangle,
   Bell,
   Box,
+  Calendar,
   Check,
+  ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleHelp,
   ClipboardList,
+  Clock3,
   Download,
   FileText,
   History,
@@ -26,7 +30,7 @@ import {
 import type { Tables } from '../../../../packages/contracts/src/index'
 import { isStockBatchShiftId } from '../../../../packages/contracts/src/index'
 import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, Tabs } from '../components/ui'
-import { can, money } from '../lib/client'
+import { addDays, can, money } from '../lib/client'
 import { reminderShift } from '../lib/current-shift'
 import { formatStockQty } from './inventory-v25'
 import { FormActions, type PageProps, useForm } from './operations'
@@ -576,10 +580,13 @@ export function StockPage({
       !isStockBatchShiftId(report.shiftId) &&
       Boolean(report.templateId) &&
       (report.reportStatus !== 'DRAFT' ||
-        data.stock.some((line) => line.reportId === report.id && line.reconcileStatus === 'RECOUNT_REQUIRED')),
+        data.stock.some(
+          (line) => line.reportId === report.id && line.reconcileStatus === 'RECOUNT_REQUIRED',
+        )),
   )
-  const reportGroups: Array<{ id: string | undefined; name: string; reports: typeof reports }> =
-    (data.stockCountTemplates ?? []).map((template) => ({ id: template.id, name: template.name, reports: [] }))
+  const reportGroups: Array<{ id: string | undefined; name: string; reports: typeof reports }> = (
+    data.stockCountTemplates ?? []
+  ).map((template) => ({ id: template.id, name: template.name, reports: [] }))
   for (const report of reports) {
     let group = reportGroups.find((item) => item.id === report.templateId)
     if (!group) {
@@ -943,38 +950,115 @@ export function StockPage({
           <Panel className="stack-sm stock-overview-panel stock-count-panel">
             <header className="stock-count-title">
               <h2>
-                <ClipboardList size={22} />{' '}
+                <span className="stock-count-title-icon" aria-hidden="true">
+                  <ClipboardList size={18} />
+                </span>
                 {data.stockCountTemplates?.length ? 'Kiểm kê theo mẫu' : 'Kiểm kê đầu ca'}
               </h2>
               <Badge status={visiblePending > 0 ? 'PENDING' : 'ENOUGH'}>{visiblePending} chờ duyệt</Badge>
             </header>
-            <div className="v25-field-grid stock-count-fields">
-              <Field label="Ngày kiểm kê">
-                <input
-                  type="date"
-                  value={day}
-                  onChange={(e) => {
-                    setDay(e.target.value)
-                    setShift('')
-                  }}
-                />
-              </Field>
-              <Field label="Ca làm">
-                <select value={shift} onChange={(e) => setShift(e.target.value)}>
-                  <option value="">Tất cả ca</option>
-                  {data.shifts
-                    .filter((item) => item.date === day)
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                </select>
-              </Field>
-            </div>
+            {(() => {
+              const parsed = new Date(`${day}T00:00:00+07:00`)
+              const formattedDate = Number.isNaN(parsed.getTime())
+                ? day
+                : new Intl.DateTimeFormat('vi-VN', {
+                    timeZone: 'Asia/Ho_Chi_Minh',
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                  }).format(parsed)
+              const weekday = Number.isNaN(parsed.getTime())
+                ? ''
+                : new Intl.DateTimeFormat('vi-VN', {
+                    timeZone: 'Asia/Ho_Chi_Minh',
+                    weekday: 'long',
+                  }).format(parsed)
+              const weekdayLabel = weekday ? weekday.replace(/^./, (c) => c.toUpperCase()) : ''
+              return (
+                <div className="v25-field-grid stock-count-fields">
+                  <div className="field stock-count-date-field">
+                    <div className="stock-count-field-head">
+                      <span>Ngày kiểm kê</span>
+                      <small>(Ngày/Tháng/Năm)</small>
+                    </div>
+                    <div className="stock-date-control">
+                      <Calendar size={17} aria-hidden="true" className="stock-date-icon" />
+                      <span className="stock-date-display">
+                        {formattedDate}
+                        {weekdayLabel ? ` (${weekdayLabel})` : ''}
+                      </span>
+                      {day === data.today && <span className="stock-today-pill">Hôm nay</span>}
+                      <div className="stock-date-nav">
+                        <button
+                          type="button"
+                          className="stock-date-step"
+                          aria-label="Ngày trước"
+                          onClick={() => {
+                            setDay(addDays(day, -1))
+                            setShift('')
+                          }}
+                        >
+                          <ChevronLeft size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="stock-date-step"
+                          aria-label="Ngày sau"
+                          onClick={() => {
+                            setDay(addDays(day, 1))
+                            setShift('')
+                          }}
+                        >
+                          <ChevronRight size={16} />
+                        </button>
+                        <span className="stock-date-picker-wrap">
+                          <ChevronDown size={16} aria-hidden="true" />
+                          <input
+                            type="date"
+                            aria-label="Ngày kiểm kê"
+                            value={day}
+                            onChange={(e) => {
+                              if (!e.target.value) return
+                              setDay(e.target.value)
+                              setShift('')
+                            }}
+                          />
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="field stock-count-shift-field">
+                    <label htmlFor="stock-count-shift-select">Ca làm</label>
+                    <div className="stock-select-control">
+                      <Clock3 size={17} aria-hidden="true" className="stock-select-icon" />
+                      <select
+                        id="stock-count-shift-select"
+                        value={shift}
+                        onChange={(e) => setShift(e.target.value)}
+                      >
+                        <option value="">Tất cả ca</option>
+                        {data.shifts
+                          .filter((item) => item.date === day)
+                          .map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name}
+                            </option>
+                          ))}
+                      </select>
+                      <ChevronDown size={16} aria-hidden="true" className="stock-select-chevron" />
+                    </div>
+                  </div>
+                </div>
+              )
+            })()}
             <div className="stock-count-actions">
               {data.me.role === 'OWNER' && (
-                <Button type="button" variant="secondary" onClick={() => setTemplateDialog(true)}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="stock-template-create-btn"
+                  onClick={() => setTemplateDialog(true)}
+                >
                   <Plus size={18} /> Tạo mẫu kiểm kê
                 </Button>
               )}
@@ -990,10 +1074,14 @@ export function StockPage({
                     )
                   }}
                 >
-                  <span className="stock-count-remind-icon"><Bell size={18} aria-hidden="true" /></span>
+                  <span className="stock-count-remind-icon">
+                    <Bell size={18} aria-hidden="true" />
+                  </span>
                   <span className="stock-count-remind-copy">
                     <strong>{reminding ? 'Đang gửi...' : 'Gửi nhắc nhở'}</strong>
-                    <small>{targetShift ? `${targetShift.name}${!shift ? ' đang diễn ra' : ''}` : 'Chọn ca làm'}</small>
+                    <small>
+                      {targetShift ? `${targetShift.name}${!shift ? ' đang diễn ra' : ''}` : 'Chọn ca làm'}
+                    </small>
                   </span>
                 </Button>
               )}
@@ -1024,206 +1112,234 @@ export function StockPage({
               </Button>
             </div>
             {reportGroups.map((group) => (
-              <section className="stock-report-group" key={group.id ?? 'legacy'} aria-label={`Báo cáo mẫu ${group.name}`}>
+              <section
+                className="stock-report-group"
+                key={group.id ?? 'legacy'}
+                aria-label={`Báo cáo mẫu ${group.name}`}
+              >
                 <details className="stock-report-group-toggle" open>
-                <summary className="stock-report-group-heading">
-                  <h4>
-                    {/cuối|tối/i.test(group.name) ? <Moon size={20} aria-hidden="true" /> : /đầu|sáng/i.test(group.name) ? <Sunrise size={20} aria-hidden="true" /> : <ClipboardList size={20} aria-hidden="true" />}
-                    {group.name}
-                  </h4>
-                  <span>{group.reports.length} báo cáo · {group.reports.filter((report) => pending.has(report.id)).length} chờ duyệt</span>
-                  <ChevronRight className="stock-report-group-chevron" size={18} aria-hidden="true" />
-                </summary>
-                {!group.reports.length && <p className="stock-report-group-empty">Chưa có báo cáo cho mẫu này.</p>}
-                {group.reports.map((report) => {
-              const employee = actors.get(report.employeeId) ?? 'Nhân viên'
-              const lines = data.stock.filter((line) => line.reportId === report.id)
-              const recountRequested = lines.some((line) => line.reconcileStatus === 'RECOUNT_REQUIRED')
-              const canReview = pending.has(report.id) && (edit || can(data, 'work.review'))
-              const pendingLines = lines.filter((line) => line.reconcileStatus === 'PENDING_REVIEW')
-              const edited = pendingLines.some(
-                (line) =>
-                  reviewQuantities[line.id] !== undefined &&
-                  Number(reviewQuantities[line.id]) !== line.quantity,
-              )
-              const changed = pendingLines.some(
-                (line) =>
-                  line.referenceVersion !== undefined &&
-                  data.ingredients.find((item) => item.id === line.ingredientId)?.version !==
-                    line.referenceVersion,
-              )
-              const sentAt = report.countedAt ?? report.createdAt
-              const sentDate = sentAt ? new Date(sentAt) : null
-              const sentLabel =
-                sentDate && !Number.isNaN(sentDate.getTime())
-                  ? new Intl.DateTimeFormat('vi-VN', {
-                      timeZone: 'Asia/Ho_Chi_Minh',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      day: '2-digit',
-                      month: '2-digit',
-                    }).format(sentDate)
-                  : ''
-              return (
-                <form
-                  key={report.id}
-                  className="stock-report-card"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    if (
-                      !canReview ||
-                      reviewBusy ||
-                      (edited && !reviewNotes[report.id]?.trim()) ||
-                      (changed && !reviewVerified[report.id])
+                  <summary className="stock-report-group-heading">
+                    <h4>
+                      {/cuối|tối/i.test(group.name) ? (
+                        <Moon size={20} aria-hidden="true" />
+                      ) : /đầu|sáng/i.test(group.name) ? (
+                        <Sunrise size={20} aria-hidden="true" />
+                      ) : (
+                        <ClipboardList size={20} aria-hidden="true" />
+                      )}
+                      {group.name}
+                    </h4>
+                    <span>
+                      {group.reports.length} báo cáo ·{' '}
+                      {group.reports.filter((report) => pending.has(report.id)).length} chờ duyệt
+                    </span>
+                    <ChevronRight className="stock-report-group-chevron" size={18} aria-hidden="true" />
+                  </summary>
+                  {!group.reports.length && (
+                    <p className="stock-report-group-empty">Chưa có báo cáo cho mẫu này.</p>
+                  )}
+                  {group.reports.map((report) => {
+                    const employee = actors.get(report.employeeId) ?? 'Nhân viên'
+                    const lines = data.stock.filter((line) => line.reportId === report.id)
+                    const recountRequested = lines.some((line) => line.reconcileStatus === 'RECOUNT_REQUIRED')
+                    const canReview = pending.has(report.id) && (edit || can(data, 'work.review'))
+                    const pendingLines = lines.filter((line) => line.reconcileStatus === 'PENDING_REVIEW')
+                    const edited = pendingLines.some(
+                      (line) =>
+                        reviewQuantities[line.id] !== undefined &&
+                        Number(reviewQuantities[line.id]) !== line.quantity,
                     )
-                      return
-                    setReviewBusy(report.id)
-                    void save(`stock-report-reviews/${report.id}`, {
-                      action: 'APPROVE',
-                      version: report.version,
-                      note: reviewNotes[report.id] ?? '',
-                      confirmInterimTransactions: !!reviewVerified[report.id],
-                      lines: pendingLines.map((line) => ({
-                        id: line.id,
-                        quantity: Number(reviewQuantities[line.id] ?? line.quantity),
-                        itemVersion: data.ingredients.find((item) => item.id === line.ingredientId)?.version,
-                      })),
-                    }).finally(() => setReviewBusy(undefined))
-                  }}
-                >
-                  <div className="stock-report-header">
-                    <span className="stock-report-avatar" aria-hidden="true">
-                      {employee
-                        .trim()
-                        .split(/\s+/)
-                        .slice(-2)
-                        .map((part) => part[0])
-                        .join('')
-                        .toLocaleUpperCase('vi')}
-                    </span>
-                    <div className="stock-report-person">
-                      <strong>{employee}</strong> ·{' '}
-                      {data.shifts.find((item) => item.id === report.shiftId)?.name ?? report.date}
-                      {report.templateName && <> · {report.templateName}</>}
-                      {sentLabel && <small>Gửi lúc {sentLabel}</small>}
-                    </div>
-                    <span
-                      className={
-                        pending.has(report.id) ? 'stock-report-status pending' : 'stock-report-status'
-                      }
-                    >
-                      {pending.has(report.id) ? '● Chờ duyệt' : recountRequested ? '↻ Chờ kiểm lại' : '✓ Đã duyệt'}
-                    </span>
-                  </div>
-                  <table className="stock-report-table" aria-label={`Báo cáo của ${employee}`}>
-                    <thead>
-                      <tr className="stock-report-row stock-report-labels">
-                        <th scope="col">Mặt hàng</th>
-                        <th scope="col">Tồn khi đếm</th>
-                        <th scope="col">Nhân viên báo</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {lines.map((line) => (
-                        <tr className="stock-report-row" key={line.id}>
-                          <td>
-                            <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>
-                          </td>
-                          <td>
-                            {line.referenceQty == null ? 'Chưa xác định' : number.format(line.referenceQty)}
-                          </td>
-                          <td>
-                            <b>
-                              {number.format(line.quantity)}{' '}
-                              {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ?? ''}
-                            </b>
-                            {canReview && line.reconcileStatus === 'PENDING_REVIEW' && (
-                              <label className="stock-report-edit">
-                                Quản lý xác nhận{' '}
-                                <input
-                                  aria-label={`Số lượng xác nhận ${names.get(line.ingredientId) ?? line.ingredientId}`}
-                                  type="number"
-                                  min="0"
-                                  step="any"
-                                  required
-                                  value={reviewQuantities[line.id] ?? line.quantity}
-                                  onChange={(event) =>
-                                    setReviewQuantities((previous) => ({
-                                      ...previous,
-                                      [line.id]: event.target.value,
-                                    }))
-                                  }
-                                />{' '}
-                                <span>
-                                  {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ?? ''}
-                                </span>
-                              </label>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {canReview && edited && (
-                    <Field label="Lý do điều chỉnh (bắt buộc)">
-                      <textarea
-                        required
-                        maxLength={1000}
-                        value={reviewNotes[report.id] ?? ''}
-                        onChange={(event) =>
-                          setReviewNotes((previous) => ({ ...previous, [report.id]: event.target.value }))
-                        }
-                      />
-                    </Field>
-                  )}
-                  {canReview && changed && (
-                    <label className="v25-check">
-                      <input
-                        type="checkbox"
-                        required
-                        checked={!!reviewVerified[report.id]}
-                        onChange={(event) =>
-                          setReviewVerified((previous) => ({
-                            ...previous,
-                            [report.id]: event.target.checked,
-                          }))
-                        }
-                      />{' '}
-                      Tôi đã đối soát giao dịch phát sinh sau khi kiểm kê
-                    </label>
-                  )}
-                  <div className="stock-report-footer">
-                    <details>
-                      <summary>
-                        Xem chi tiết <span aria-hidden="true">→</span>
-                      </summary>
-                      <div className="stock-report-details">
-                        {lines.map((line) => (
-                          <div key={line.id}>
-                            <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>:{' '}
-                            {number.format(line.quantity)}{' '}
-                            {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ?? ''}
-                            {line.confirmedQuantity != null &&
-                              ` · Đã xác nhận ${number.format(line.confirmedQuantity)}`}
-                            {line.deltaQty != null && ` · Chênh lệch ${number.format(line.deltaQty)}`}
+                    const changed = pendingLines.some(
+                      (line) =>
+                        line.referenceVersion !== undefined &&
+                        data.ingredients.find((item) => item.id === line.ingredientId)?.version !==
+                          line.referenceVersion,
+                    )
+                    const sentAt = report.countedAt ?? report.createdAt
+                    const sentDate = sentAt ? new Date(sentAt) : null
+                    const sentLabel =
+                      sentDate && !Number.isNaN(sentDate.getTime())
+                        ? new Intl.DateTimeFormat('vi-VN', {
+                            timeZone: 'Asia/Ho_Chi_Minh',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            day: '2-digit',
+                            month: '2-digit',
+                          }).format(sentDate)
+                        : ''
+                    return (
+                      <form
+                        key={report.id}
+                        className="stock-report-card"
+                        onSubmit={(event) => {
+                          event.preventDefault()
+                          if (
+                            !canReview ||
+                            reviewBusy ||
+                            (edited && !reviewNotes[report.id]?.trim()) ||
+                            (changed && !reviewVerified[report.id])
+                          )
+                            return
+                          setReviewBusy(report.id)
+                          void save(`stock-report-reviews/${report.id}`, {
+                            action: 'APPROVE',
+                            version: report.version,
+                            note: reviewNotes[report.id] ?? '',
+                            confirmInterimTransactions: !!reviewVerified[report.id],
+                            lines: pendingLines.map((line) => ({
+                              id: line.id,
+                              quantity: Number(reviewQuantities[line.id] ?? line.quantity),
+                              itemVersion: data.ingredients.find((item) => item.id === line.ingredientId)
+                                ?.version,
+                            })),
+                          }).finally(() => setReviewBusy(undefined))
+                        }}
+                      >
+                        <div className="stock-report-header">
+                          <span className="stock-report-avatar" aria-hidden="true">
+                            {employee
+                              .trim()
+                              .split(/\s+/)
+                              .slice(-2)
+                              .map((part) => part[0])
+                              .join('')
+                              .toLocaleUpperCase('vi')}
+                          </span>
+                          <div className="stock-report-person">
+                            <strong>{employee}</strong> ·{' '}
+                            {data.shifts.find((item) => item.id === report.shiftId)?.name ?? report.date}
+                            {report.templateName && <> · {report.templateName}</>}
+                            {sentLabel && <small>Gửi lúc {sentLabel}</small>}
                           </div>
-                        ))}
-                      </div>
-                    </details>
-                    {canReview && (
-                      <Button type="submit" size="sm" disabled={reviewBusy === report.id}>
-                        <Check size={18} /> {reviewBusy === report.id ? 'Đang duyệt...' : 'Duyệt báo cáo'}
-                      </Button>
-                    )}
-                  </div>
-                  {canReview && (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setReview(report)}>
-                      Yêu cầu kiểm kê lại
-                    </Button>
-                  )}
-                </form>
-              )
-                })}
+                          <span
+                            className={
+                              pending.has(report.id) ? 'stock-report-status pending' : 'stock-report-status'
+                            }
+                          >
+                            {pending.has(report.id)
+                              ? '● Chờ duyệt'
+                              : recountRequested
+                                ? '↻ Chờ kiểm lại'
+                                : '✓ Đã duyệt'}
+                          </span>
+                        </div>
+                        <table className="stock-report-table" aria-label={`Báo cáo của ${employee}`}>
+                          <thead>
+                            <tr className="stock-report-row stock-report-labels">
+                              <th scope="col">Mặt hàng</th>
+                              <th scope="col">Tồn khi đếm</th>
+                              <th scope="col">Nhân viên báo</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {lines.map((line) => (
+                              <tr className="stock-report-row" key={line.id}>
+                                <td>
+                                  <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>
+                                </td>
+                                <td>
+                                  {line.referenceQty == null
+                                    ? 'Chưa xác định'
+                                    : number.format(line.referenceQty)}
+                                </td>
+                                <td>
+                                  <b>
+                                    {number.format(line.quantity)}{' '}
+                                    {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ??
+                                      ''}
+                                  </b>
+                                  {canReview && line.reconcileStatus === 'PENDING_REVIEW' && (
+                                    <label className="stock-report-edit">
+                                      Quản lý xác nhận{' '}
+                                      <input
+                                        aria-label={`Số lượng xác nhận ${names.get(line.ingredientId) ?? line.ingredientId}`}
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        required
+                                        value={reviewQuantities[line.id] ?? line.quantity}
+                                        onChange={(event) =>
+                                          setReviewQuantities((previous) => ({
+                                            ...previous,
+                                            [line.id]: event.target.value,
+                                          }))
+                                        }
+                                      />{' '}
+                                      <span>
+                                        {data.ingredients.find((item) => item.id === line.ingredientId)
+                                          ?.unit ?? ''}
+                                      </span>
+                                    </label>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {canReview && edited && (
+                          <Field label="Lý do điều chỉnh (bắt buộc)">
+                            <textarea
+                              required
+                              maxLength={1000}
+                              value={reviewNotes[report.id] ?? ''}
+                              onChange={(event) =>
+                                setReviewNotes((previous) => ({
+                                  ...previous,
+                                  [report.id]: event.target.value,
+                                }))
+                              }
+                            />
+                          </Field>
+                        )}
+                        {canReview && changed && (
+                          <label className="v25-check">
+                            <input
+                              type="checkbox"
+                              required
+                              checked={!!reviewVerified[report.id]}
+                              onChange={(event) =>
+                                setReviewVerified((previous) => ({
+                                  ...previous,
+                                  [report.id]: event.target.checked,
+                                }))
+                              }
+                            />{' '}
+                            Tôi đã đối soát giao dịch phát sinh sau khi kiểm kê
+                          </label>
+                        )}
+                        <div className="stock-report-footer">
+                          <details>
+                            <summary>
+                              Xem chi tiết <span aria-hidden="true">→</span>
+                            </summary>
+                            <div className="stock-report-details">
+                              {lines.map((line) => (
+                                <div key={line.id}>
+                                  <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>:{' '}
+                                  {number.format(line.quantity)}{' '}
+                                  {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ?? ''}
+                                  {line.confirmedQuantity != null &&
+                                    ` · Đã xác nhận ${number.format(line.confirmedQuantity)}`}
+                                  {line.deltaQty != null && ` · Chênh lệch ${number.format(line.deltaQty)}`}
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                          {canReview && (
+                            <Button type="submit" size="sm" disabled={reviewBusy === report.id}>
+                              <Check size={18} />{' '}
+                              {reviewBusy === report.id ? 'Đang duyệt...' : 'Duyệt báo cáo'}
+                            </Button>
+                          )}
+                        </div>
+                        {canReview && (
+                          <Button type="button" size="sm" variant="ghost" onClick={() => setReview(report)}>
+                            Yêu cầu kiểm kê lại
+                          </Button>
+                        )}
+                      </form>
+                    )
+                  })}
                 </details>
               </section>
             ))}
