@@ -93,10 +93,16 @@ function ItemDialog({
   const [stockQty, setStockQty] = useState(initialStockQty)
   const [unitPrice, setUnitPrice] = useState(initialUnitPrice)
   const [yieldQty, setYieldQty] = useState(recipe?.standardOutputQty ?? 1)
-  const [lines, setLines] = useState<{ id: string; qty: number }[]>(
-    () => recipe?.ingredients.map((line) => ({ id: line.ingredientId, qty: line.qty })) ?? [],
+  const [otherCost, setOtherCost] = useState(recipe?.defaultOtherCost ?? 0)
+  const [lines, setLines] = useState<{ id: string; qty: number; unit: string }[]>(
+    () => recipe?.ingredients.map((line) => ({ id: line.ingredientId, qty: line.qty, unit: line.unit })) ?? [],
   )
   const options = items.filter((entry) => entry.active && entry.id !== item?.id)
+  const estimatedCost = lines.reduce<number | null>((total, line) => {
+    const ingredient = items.find((entry) => entry.id === line.id)
+    if (total == null || ingredient?.averageUnitCost == null) return null
+    return total + ingredient.averageUnitCost * line.qty * (line.unit !== ingredient.unit ? (ingredient.conversionFactor ?? 1) : 1)
+  }, otherCost)
   const packFactor = packUnit && packUnit !== baseUnit && factor > 0 ? factor : 1
   return (
     <Dialog
@@ -216,12 +222,16 @@ function ItemDialog({
                 const nextIngredients = lines.map((line) => ({
                   ingredientId: line.id,
                   qty: line.qty,
-                  unit: items.find((entry) => entry.id === line.id)?.unit ?? '',
+                  unit: line.unit,
                 }))
                 const recipeChanged =
                   !recipe ||
                   recipe.standardOutputQty !== yieldQty ||
                   recipe.outputUnit !== payload.unit ||
+                  recipe.defaultOtherCost !== otherCost ||
+                  recipe.shelfLifeHours !== (value('shelf') ? Number(value('shelf')) : null) ||
+                  recipe.instructions !== value('instructions') ||
+                  recipe.storageGuide !== value('storage') ||
                   JSON.stringify(recipe.ingredients) !== JSON.stringify(nextIngredients)
                 if (recipeChanged) {
                   const recipeOk = await save(
@@ -230,10 +240,10 @@ function ItemDialog({
                       outputItemId: item.id,
                       standardOutputQty: yieldQty,
                       outputUnit: payload.unit,
-                      defaultOtherCost: recipe?.defaultOtherCost ?? 0,
-                      shelfLifeHours: recipe?.shelfLifeHours ?? null,
-                      instructions: recipe?.instructions ?? '',
-                      storageGuide: recipe?.storageGuide ?? '',
+                      defaultOtherCost: otherCost,
+                      shelfLifeHours: value('shelf') ? Number(value('shelf')) : null,
+                      instructions: value('instructions'),
+                      storageGuide: value('storage'),
                       ingredients: nextIngredients,
                       version: recipe?.version,
                     },
@@ -249,14 +259,14 @@ function ItemDialog({
                 recipe: prepared
                   ? {
                       standardOutputQty: yieldQty,
-                      defaultOtherCost: 0,
+                      defaultOtherCost: otherCost,
                       shelfLifeHours: value('shelf') ? Number(value('shelf')) : null,
                       instructions: value('instructions'),
                       storageGuide: value('storage'),
                       ingredients: lines.map((line) => ({
                         ingredientId: line.id,
                         qty: line.qty,
-                        unit: items.find((entry) => entry.id === line.id)?.unit ?? '',
+                        unit: line.unit,
                       })),
                     }
                   : undefined,
@@ -405,6 +415,12 @@ function ItemDialog({
                   onChange={(e) => setYieldQty(Number(e.target.value))}
                 />
               </Field>
+              <Field label="Chi phí khác mỗi mẻ (₫)">
+                <input type="number" min="0" step="any" value={otherCost} onChange={(e) => setOtherCost(Number(e.target.value))} required />
+              </Field>
+              <Field label="Hạn dùng (giờ)">
+                <input name="shelf" type="number" min="1" step="1" defaultValue={recipe?.shelfLifeHours ?? ''} />
+              </Field>
             </div>
             <small>
               Ví dụ: 1 nồi tạo ra 5 can thì nhập 5, đơn vị can. Định lượng nguyên liệu bên dưới áp dụng cho cả
@@ -493,7 +509,7 @@ function ItemDialog({
                     <select
                       value={line.id}
                       onChange={(e) =>
-                        setLines(lines.map((x, i) => (i === index ? { ...x, id: e.target.value } : x)))
+                        setLines(lines.map((x, i) => (i === index ? { ...x, id: e.target.value, unit: items.find((entry) => entry.id === e.target.value)?.unit ?? '' } : x)))
                       }
                     >
                       {options
@@ -521,10 +537,16 @@ function ItemDialog({
                       }
                     />
                   </Field>
+                  <Field label={`Đơn vị nguyên liệu ${index + 1}`}>
+                    <select value={line.unit} onChange={(e) => setLines(lines.map((x, i) => i === index ? { ...x, unit: e.target.value } : x))}>
+                      <option value={selected?.unit}>{selected?.unit}</option>
+                      {selected?.displayUnit && selected.displayUnit !== selected.unit && <option value={selected.displayUnit}>{selected.displayUnit}</option>}
+                    </select>
+                  </Field>
                   <small>
                     {selected?.averageUnitCost == null
                       ? 'Chưa xác định giá vốn'
-                      : money(selected.averageUnitCost * line.qty)}
+                      : money(selected.averageUnitCost * line.qty * (line.unit !== selected.unit ? (selected.conversionFactor ?? 1) : 1))}
                   </small>
                 </div>
               )
@@ -536,12 +558,21 @@ function ItemDialog({
                 variant="secondary"
                 onClick={() => {
                   const next = options.find((entry) => !lines.some((line) => line.id === entry.id))
-                  if (next) setLines([...lines, { id: next.id, qty: 1 }])
+                  if (next) setLines([...lines, { id: next.id, qty: 1, unit: next.unit }])
                 }}
               >
                 <Plus size={18} /> Thêm nguyên liệu
               </Button>
             )}
+            <p aria-live="polite">
+              Giá vốn dự kiến {estimatedCost == null || lines.length === 0 ? 'chưa đủ dữ liệu' : `${money(estimatedCost)}/mẻ${yieldQty > 0 ? ` · ${number.format(estimatedCost / yieldQty)} ₫/${baseUnit}` : ''}`}
+            </p>
+            <Field label="Hướng dẫn nấu">
+              <textarea name="instructions" defaultValue={recipe?.instructions ?? ''} maxLength={1000} />
+            </Field>
+            <Field label="Bảo quản">
+              <textarea name="storage" defaultValue={recipe?.storageGuide ?? ''} maxLength={1000} />
+            </Field>
           </>
         )}
         <h3 className="stock-item-heading">

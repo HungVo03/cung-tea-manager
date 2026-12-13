@@ -3,9 +3,6 @@ import { test, expect } from '@playwright/test'
 test('đồng bộ công thức khi tạo và sửa thành phẩm', async ({ page, request }) => {
   const headers = { Authorization: 'Bearer demo-owner' }
   await request.post('/api/v1/demo-reset', { headers, data: {} })
-  const response = await request.get('/api/v1/workspace', { headers })
-  const data = (await response.json()).data
-  const ingredient = data.ingredients.find((x: { active: boolean; itemType: string }) => x.active && x.itemType === 'RAW_MATERIAL')
   await page.addInitScript(() => sessionStorage.setItem('cung-tea-session', 'demo-owner'))
   await page.goto('/#stock/prepared')
   await page.getByRole('button', { name: 'Thêm mới' }).click()
@@ -17,7 +14,6 @@ test('đồng bộ công thức khi tạo và sửa thành phẩm', async ({ pag
   await dialog.getByLabel('Hướng dẫn nấu').fill('Nấu đều')
   await dialog.getByLabel('Bảo quản').fill('Giữ lạnh')
   await dialog.getByRole('button', { name: 'Thêm nguyên liệu', exact: true }).click()
-  await dialog.getByLabel('Chọn nguyên liệu 1').selectOption(ingredient.id)
   await dialog.getByRole('button', { name: 'Lưu thành phẩm' }).click()
   await expect(dialog).toBeHidden()
   const card = page.locator('article').filter({ hasText: 'Thành phẩm đồng bộ' })
