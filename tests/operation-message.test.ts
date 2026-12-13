@@ -10,5 +10,8 @@ describe('nội dung thông báo thao tác', () => {
     ).toContain('ca sáng 11/12')
     expect(operationMessage('notifications', 'POST', { kind: 'stock-count' }).message).toContain('kiểm kê')
     expect(operationMessage('checklists/id', 'DELETE', {}).message).toBe('Đã xóa mẫu checklist.')
+    expect(operationMessage('checklists', 'POST', { daily: true }).message).toBe('Đã lưu việc riêng ngày.')
+    expect(operationMessage('checklists/daily-1', 'PATCH', {}).message).toBe('Đã cập nhật việc riêng ngày.')
+    expect(operationMessage('checklists/daily-1', 'DELETE', {}).message).toBe('Đã xóa việc riêng ngày.')
   })
 })

@@ -800,7 +800,6 @@
 - Đã kiểm tra các thay đổi Sheets và migration bằng 31 kiểm thử mục tiêu; bộ kiểm thử trước đó 249/249, typecheck và build đạt. Hai luồng trình duyệt được báo đạt; chưa xác minh thao tác thực tế có đăng nhập hoặc thông báo đẩy trên điện thoại.
 - Tiếp theo: xác minh các nghiệp vụ thật bằng tài khoản phù hợp, đặc biệt kiểm kê, duyệt, bảng lương và thông báo đẩy trên điện thoại; theo dõi vận hành sau triển khai.
 
-
 ## T125 — Xóa nhân viên và sửa kiểm kê mobile (12/12/2026)
 
 - Phụ trách Codex. Worktree `C:/Users/HUNG VO/.codex/worktrees/t124-employee-delete/cungteamanager`, nhánh `codex/t124-employee-delete`. Chưa triển khai production.
@@ -860,3 +859,22 @@
 - TypeScript, Vite build, Playwright login-role và stock-templates 4/4 đạt; ảnh 390px hai màn hình và đường dẫn báo cáo trực tiếp đã kiểm tra. Kiểm thử v25 mở rộng bị dừng vì chạy lâu, chưa hoàn tất.
 
 - T126 / Codex: Cho phép đổi giờ kết thúc ca đã chấm công trong kỳ lương chưa khóa; tính lại chấm công, giữ giờ vào/ra thực tế. Giữ chặn sửa thuộc tính khác và ca thuộc kỳ đã chốt. Kiểm thử business: 68/68. Nhánh codex/t126-stocktake-templates, thay đổi chưa commit/push; chưa triển khai production.
+
+## T127 — Việc checklist riêng theo ngày (không áp dụng toàn bộ mẫu), 13/12/2026
+
+- Phụ trách: Antigravity (`antigravity/t127-daily-checklist` tại `E:/cungteamanager/.worktrees/t127-daily-checklist`, gộp trên nền `codex/t126-stocktake-templates` `f1fc0e02`); trạng thái: **Hoàn thành cục bộ, chưa push, chưa deploy production**.
+- Phạm vi file:
+  - `packages/contracts/src/index.ts`: Bổ sung helper `isDailyChecklist` (`id.startsWith('daily-')`) và trường `daily?: boolean` trong `inputs.checklists` / `patchInputs.checklists` (giữ nguyên 100% cấu trúc bảng Google Sheets V2.5, không cần migration DB).
+  - `apps/api/src/services.ts`: Hỗ trợ `customId` trong `insert`; `POST /api/v1/checklists` khi `daily: true` bắt buộc `applyFrom === applyTo` (HTTP 400 nếu thiếu hoặc khác ngày), sinh `id = daily-<uuid>` và ghi audit `Tạo việc riêng ngày`; `PATCH` khi sửa `isDailyChecklist` tiếp tục khóa `applyFrom === applyTo`; `DELETE` ghi audit `Xóa việc riêng ngày`.
+  - `apps/web/src/features/admin.tsx`: Bổ sung nút `+ Thêm việc riêng ngày` và thanh điều hướng ngày (`Ngày trước`, `Ngày sau`, `Hôm nay`) tại `Công việc → Theo dõi ca`, nút `+ Thêm việc cho ca này` trong từng thẻ ca, nhãn `Riêng ngày`, nút `Sửa`/`Xóa` trực tiếp tại `Theo dõi ca`, khung `Việc riêng ngày ... (chờ tạo ca)` nếu ngày đó chưa sinh ca, và lọc `!isDailyChecklist` khỏi `Danh sách mẫu`.
+  - `apps/web/src/features/operations.tsx`: Lọc `!isDailyChecklist` ở danh sách checklist mặc định của `Mẫu ca`, và hiển thị nhãn `Việc riêng hôm nay` cho nhân viên trên `#today → Vệ sinh`.
+  - `apps/web/src/lib/operation-message.ts`, `apps/web/src/style.css`: Chuẩn hóa toast và CSS responsive mobile/desktop cho `việc riêng ngày`.
+  - `tests/{business.test.ts,operation-message.test.ts,daily-checklist.spec.ts}`: Bổ sung unit test backend/toast và Playwright E2E 390px tạo/sửa/xóa việc riêng ngày, xác minh không xuất hiện ở ngày khác hoặc `Danh sách mẫu`, và nhân viên hoàn thành trên `#today`.
+- Kiểm chứng sau chỉnh sửa cuối:
+  - `pnpm typecheck`: đạt (0 lỗi).
+  - `pnpm exec biome check` trên 9 tệp sửa/thêm: đạt (0 lỗi).
+  - `pnpm test`: **251/251** Vitest đạt trên **49/49** tệp.
+  - `pnpm build`: đạt.
+  - Playwright E2E (`PLAYWRIGHT_CHROMIUM_EXECUTABLE="C:/Program Files/Google/Chrome/Application/chrome.exe"`): `tests/daily-checklist.spec.ts` (**1/1**), `tests/admin-mobile-v5.spec.ts` (**2/2**), `apps/web/tests/layout-overflow.spec.ts` + `a11y-keyboard.spec.ts` (**11/11**).
+- Lưu ý: Có chạy thử `tests/work-navigation.spec.ts` (lỗi do spec cũ tìm nút `'Theo dõi'` thay vì `'Theo dõi ca'`), `tests/qa-plan-e2e.spec.ts` (8/15 đạt, 7 ca cũ kiểm tra chuỗi toast `'Đã lưu'` thay vì `'Đã cập nhật thành công!'`), `tests/staff-v3.spec.ts` & `today-mobile.spec.ts` (spec cũ V2.0). Không sửa các spec ngoài phạm vi T127.
+- Tiếp theo: Rà soát PR từ `antigravity/t127-daily-checklist` vào `main` và kiểm tra trực tiếp trên giao diện khi sẵn sàng.

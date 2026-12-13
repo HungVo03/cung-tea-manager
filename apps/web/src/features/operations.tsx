@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import {
   checklistApplies,
+  isDailyChecklist,
   stockTemplateOpensAt,
   isStockBatchShiftId,
   type ShiftView,
@@ -1450,8 +1451,8 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                       {t.start} – {t.end} · {t.capacity} người · {dayText}
                     </small>
                     <small>
-                      {data.checklists.find((c) => c.templateId === t.id && c.active)?.name ??
-                        'Chưa gắn checklist'}
+                      {data.checklists.find((c) => !isDailyChecklist(c) && c.templateId === t.id && c.active)
+                        ?.name ?? 'Chưa gắn checklist'}
                     </small>
                   </div>
                   <div className="actions">
@@ -3736,7 +3737,10 @@ export function Today({ data, save, token, flash }: PageProps) {
                 const expanded = selectedTemplate?.id === template.id
                 const locked = currentTime < Date.parse(stockTemplateOpensAt(template, shift))
                 const report = data.reports.find(
-                  (item) => item.shiftId === shift.id && item.employeeId === data.me.id && item.templateId === template.id,
+                  (item) =>
+                    item.shiftId === shift.id &&
+                    item.employeeId === data.me.id &&
+                    item.templateId === template.id,
                 )
                 return (
                   <button
@@ -3761,18 +3765,28 @@ export function Today({ data, save, token, flash }: PageProps) {
                   >
                     <span>
                       <strong>{template.name}</strong>
-                      <small>{locked ? `Mở lúc ${template.openTime}` : `Từ ${template.openTime} · ${template.ingredientIds.length} nguyên liệu`}</small>
+                      <small>
+                        {locked
+                          ? `Mở lúc ${template.openTime}`
+                          : `Từ ${template.openTime} · ${template.ingredientIds.length} nguyên liệu`}
+                      </small>
                     </span>
                     <span className="staff-stock-template-status">
                       {report?.reportStatus === 'SUBMITTED'
                         ? 'Chờ duyệt'
                         : report?.reportStatus === 'RECONCILED'
                           ? 'Đã duyệt'
-                          : report && data.stock.some((line) => line.reportId === report.id && line.reconcileStatus === 'RECOUNT_REQUIRED')
+                          : report &&
+                              data.stock.some(
+                                (line) =>
+                                  line.reportId === report.id && line.reconcileStatus === 'RECOUNT_REQUIRED',
+                              )
                             ? 'Cần kiểm lại'
                             : report?.reportStatus === 'DRAFT'
                               ? 'Đã lưu nháp'
-                              : locked ? 'Chưa đến giờ' : 'Kiểm kê'}
+                              : locked
+                                ? 'Chưa đến giờ'
+                                : 'Kiểm kê'}
                       <ChevronDown size={18} aria-hidden="true" className={expanded ? 'is-open' : ''} />
                     </span>
                   </button>
@@ -3782,160 +3796,162 @@ export function Today({ data, save, token, flash }: PageProps) {
           )}
           {showStockDetails && (
             <>
-          {templateLocked && (
-            <p role="status">
-              Mẫu {selectedTemplate?.name} mở lúc {selectedTemplate?.openTime}.
-            </p>
-          )}
-          {missingTemplateItems && (
-            <p role="status">Mẫu có mặt hàng không còn hoạt động. Vui lòng liên hệ chủ quán cập nhật mẫu.</p>
-          )}
-          {shift && !templateLocked && !missingTemplateItems && (
-            <div className="staff-stock-controls tab-motion">
-              <label className="staff-stock-search">
-                <Search size={18} aria-hidden="true" />
-                <input
-                  type="search"
-                  aria-label="Tìm nguyên liệu"
-                  placeholder="Tìm nguyên liệu"
-                  value={stockSearch}
-                  onChange={(e) => {
-                    setStockSearch(e.target.value)
-                    setCustomQuantity('')
-                  }}
-                />
-              </label>
-              <fieldset className="staff-pills" aria-label="Lọc nguyên liệu">
-                {['Tất cả', 'Chưa kiểm', 'Sắp hết'].map((filter) => (
-                  <button
-                    type="button"
-                    key={filter}
-                    aria-pressed={stockFilter === filter}
-                    onClick={() => {
-                      setStockFilter(filter)
-                      setOpenIngredient(undefined)
-                      setCustomQuantity('')
-                    }}
-                  >
-                    {filter}
-                  </button>
-                ))}
-              </fieldset>
-            </div>
-          )}
-          {!templateLocked && !missingTemplateItems && (
-            <div
-              className={`today-hint tab-motion ${outCount + lowCount ? 'warning' : stockDone === stockTotal && stockTotal ? 'success' : ''}`}
-            >
-              {outCount + lowCount
-                ? `${outCount} mục hết, ${lowCount} mục thấp — sẽ báo quản lý khi gửi.`
-                : stockDone === stockTotal && stockTotal
-                  ? 'Đã kiểm xong, không có mục thiếu.'
-                  : 'Nhập số lượng thực tế cho từng mặt hàng, sau đó gửi báo cáo để quản lý duyệt.'}
-            </div>
-          )}
-          {!shift ? (
-            <Empty>Bạn chưa có ca làm hôm nay.</Empty>
-          ) : templateLocked || missingTemplateItems ? null : (
-            <div className="today-stock-list tab-motion">
-              {!visibleAmounts.length && <Empty>Không có nguyên liệu phù hợp</Empty>}
-              {visibleAmounts.map((x) => {
-                const expanded = !stock && visibleIngredient === x.id
-                return (
-                  <div className="today-stock-item" key={x.id}>
-                    <button
-                      type="button"
-                      className="today-stock-heading"
-                      aria-expanded={!stock ? expanded : undefined}
-                      disabled={stock || sendingStock}
-                      onClick={() => {
-                        if (!stock) {
-                          setOpenIngredient(expanded ? '' : x.id)
-                          setCustomQuantity('')
-                        }
+              {templateLocked && (
+                <p role="status">
+                  Mẫu {selectedTemplate?.name} mở lúc {selectedTemplate?.openTime}.
+                </p>
+              )}
+              {missingTemplateItems && (
+                <p role="status">
+                  Mẫu có mặt hàng không còn hoạt động. Vui lòng liên hệ chủ quán cập nhật mẫu.
+                </p>
+              )}
+              {shift && !templateLocked && !missingTemplateItems && (
+                <div className="staff-stock-controls tab-motion">
+                  <label className="staff-stock-search">
+                    <Search size={18} aria-hidden="true" />
+                    <input
+                      type="search"
+                      aria-label="Tìm nguyên liệu"
+                      placeholder="Tìm nguyên liệu"
+                      value={stockSearch}
+                      onChange={(e) => {
+                        setStockSearch(e.target.value)
+                        setCustomQuantity('')
                       }}
-                    >
-                      <span>
-                        <strong>{x.name}</strong>
-                        {(!x.checked || expanded) && (
-                          <small>
-                            Tối thiểu {x.minimum} {x.unit}
-                          </small>
-                        )}
-                      </span>
-                      <span className="staff-stock-result">
-                        {x.checked && (
-                          <span>
-                            {String(x.quantity).replace('.', ',')} {x.unit}
-                          </span>
-                        )}
-                        <span
-                          className={`today-stock-status ${x.checked ? x.status.toLowerCase() : 'unchecked'}`}
+                    />
+                  </label>
+                  <fieldset className="staff-pills" aria-label="Lọc nguyên liệu">
+                    {['Tất cả', 'Chưa kiểm', 'Sắp hết'].map((filter) => (
+                      <button
+                        type="button"
+                        key={filter}
+                        aria-pressed={stockFilter === filter}
+                        onClick={() => {
+                          setStockFilter(filter)
+                          setOpenIngredient(undefined)
+                          setCustomQuantity('')
+                        }}
+                      >
+                        {filter}
+                      </button>
+                    ))}
+                  </fieldset>
+                </div>
+              )}
+              {!templateLocked && !missingTemplateItems && (
+                <div
+                  className={`today-hint tab-motion ${outCount + lowCount ? 'warning' : stockDone === stockTotal && stockTotal ? 'success' : ''}`}
+                >
+                  {outCount + lowCount
+                    ? `${outCount} mục hết, ${lowCount} mục thấp — sẽ báo quản lý khi gửi.`
+                    : stockDone === stockTotal && stockTotal
+                      ? 'Đã kiểm xong, không có mục thiếu.'
+                      : 'Nhập số lượng thực tế cho từng mặt hàng, sau đó gửi báo cáo để quản lý duyệt.'}
+                </div>
+              )}
+              {!shift ? (
+                <Empty>Bạn chưa có ca làm hôm nay.</Empty>
+              ) : templateLocked || missingTemplateItems ? null : (
+                <div className="today-stock-list tab-motion">
+                  {!visibleAmounts.length && <Empty>Không có nguyên liệu phù hợp</Empty>}
+                  {visibleAmounts.map((x) => {
+                    const expanded = !stock && visibleIngredient === x.id
+                    return (
+                      <div className="today-stock-item" key={x.id}>
+                        <button
+                          type="button"
+                          className="today-stock-heading"
+                          aria-expanded={!stock ? expanded : undefined}
+                          disabled={stock || sendingStock}
+                          onClick={() => {
+                            if (!stock) {
+                              setOpenIngredient(expanded ? '' : x.id)
+                              setCustomQuantity('')
+                            }
+                          }}
                         >
-                          {!x.checked ? (
-                            'Chưa kiểm'
-                          ) : x.status === 'OUT' ? (
-                            'Hết'
-                          ) : x.status === 'LOW' ? (
-                            'Sắp hết'
-                          ) : (
-                            <>
-                              <Check size={14} aria-hidden="true" /> Đã kiểm
-                            </>
-                          )}
-                        </span>
-                        {!stock && x.checked && <Pencil size={14} aria-hidden="true" />}
-                      </span>
-                    </button>
-                    <div
-                      className="staff-stock-collapse"
-                      data-expanded={expanded}
-                      inert={!expanded || sendingStock}
-                    >
-                      <div>
-                        <div className="today-stock-editor">
-                          <strong>Số lượng thực tế ({x.unit})</strong>
-                          <div className="today-quick-grid">
-                            {[0, 0.5, 1, 2, 3, 5].map((quantity) => (
-                              <button
-                                type="button"
-                                key={quantity}
-                                aria-label={`${x.name}: ${quantity} ${x.unit}`}
-                                onClick={() => selectQuantity(x.id, quantity, true)}
+                          <span>
+                            <strong>{x.name}</strong>
+                            {(!x.checked || expanded) && (
+                              <small>
+                                Tối thiểu {x.minimum} {x.unit}
+                              </small>
+                            )}
+                          </span>
+                          <span className="staff-stock-result">
+                            {x.checked && (
+                              <span>
+                                {String(x.quantity).replace('.', ',')} {x.unit}
+                              </span>
+                            )}
+                            <span
+                              className={`today-stock-status ${x.checked ? x.status.toLowerCase() : 'unchecked'}`}
+                            >
+                              {!x.checked ? (
+                                'Chưa kiểm'
+                              ) : x.status === 'OUT' ? (
+                                'Hết'
+                              ) : x.status === 'LOW' ? (
+                                'Sắp hết'
+                              ) : (
+                                <>
+                                  <Check size={14} aria-hidden="true" /> Đã kiểm
+                                </>
+                              )}
+                            </span>
+                            {!stock && x.checked && <Pencil size={14} aria-hidden="true" />}
+                          </span>
+                        </button>
+                        <div
+                          className="staff-stock-collapse"
+                          data-expanded={expanded}
+                          inert={!expanded || sendingStock}
+                        >
+                          <div>
+                            <div className="today-stock-editor">
+                              <strong>Số lượng thực tế ({x.unit})</strong>
+                              <div className="today-quick-grid">
+                                {[0, 0.5, 1, 2, 3, 5].map((quantity) => (
+                                  <button
+                                    type="button"
+                                    key={quantity}
+                                    aria-label={`${x.name}: ${quantity} ${x.unit}`}
+                                    onClick={() => selectQuantity(x.id, quantity, true)}
+                                  >
+                                    {String(quantity).replace('.', ',')}
+                                  </button>
+                                ))}
+                              </div>
+                              <form
+                                className="today-custom-quantity"
+                                onSubmit={(e) => {
+                                  e.preventDefault()
+                                  if (customQuantity !== '') selectQuantity(x.id, Number(customQuantity))
+                                }}
                               >
-                                {String(quantity).replace('.', ',')}
-                              </button>
-                            ))}
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min="0"
+                                  step="any"
+                                  required
+                                  placeholder="Số khác..."
+                                  aria-label={`Số lượng ${x.name}`}
+                                  value={expanded ? customQuantity : ''}
+                                  onChange={(e) => setCustomQuantity(e.target.value)}
+                                />
+                                <span>{x.unit}</span>
+                                {expanded && customQuantity !== '' && <Button type="submit">Lưu</Button>}
+                              </form>
+                            </div>
                           </div>
-                          <form
-                            className="today-custom-quantity"
-                            onSubmit={(e) => {
-                              e.preventDefault()
-                              if (customQuantity !== '') selectQuantity(x.id, Number(customQuantity))
-                            }}
-                          >
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              min="0"
-                              step="any"
-                              required
-                              placeholder="Số khác..."
-                              aria-label={`Số lượng ${x.name}`}
-                              value={expanded ? customQuantity : ''}
-                              onChange={(e) => setCustomQuantity(e.target.value)}
-                            />
-                            <span>{x.unit}</span>
-                            {expanded && customQuantity !== '' && <Button type="submit">Lưu</Button>}
-                          </form>
                         </div>
                       </div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
+                    )
+                  })}
+                </div>
+              )}
             </>
           )}
         </>
@@ -3967,6 +3983,9 @@ export function Today({ data, save, token, flash }: PageProps) {
                 >
                   <span>
                     {task.name}
+                    {tpl && isDailyChecklist(tpl) && (
+                      <small className="daily-task-note">Việc riêng hôm nay</small>
+                    )}
                     {task.instructions && <small>{task.instructions}</small>}
                     {result?.status === 'REWORK' && (
                       <small className="rework-note">
@@ -4421,7 +4440,14 @@ export function History({ data, save, ...props }: PageProps) {
                 {report.templateName ?? 'Kiểm kê nguyên liệu'} · {shortDate(report.date)}
               </h2>
               <p>
-                {report.reportStatus === 'SUBMITTED' ? 'Chờ duyệt' : report.reportStatus === 'RECONCILED' ? 'Đã duyệt' : stock.some((line) => line.reconcileStatus === 'RECOUNT_REQUIRED') ? 'Cần kiểm lại' : 'Bản nháp'} · {stock.length} đã kiểm{low > 0 ? ` · ${low} sắp hết` : ''}
+                {report.reportStatus === 'SUBMITTED'
+                  ? 'Chờ duyệt'
+                  : report.reportStatus === 'RECONCILED'
+                    ? 'Đã duyệt'
+                    : stock.some((line) => line.reconcileStatus === 'RECOUNT_REQUIRED')
+                      ? 'Cần kiểm lại'
+                      : 'Bản nháp'}{' '}
+                · {stock.length} đã kiểm{low > 0 ? ` · ${low} sắp hết` : ''}
               </p>
             </div>
             <span className="staff-history-badge">{stock.length} đã kiểm</span>
@@ -4439,7 +4465,9 @@ export function History({ data, save, ...props }: PageProps) {
                   <strong>
                     {detail.quantity} {ingredient?.unit}
                     {detail.confirmedQuantity != null && detail.confirmedQuantity !== detail.quantity && (
-                      <small>Quản lý xác nhận: {detail.confirmedQuantity} {ingredient?.unit}</small>
+                      <small>
+                        Quản lý xác nhận: {detail.confirmedQuantity} {ingredient?.unit}
+                      </small>
                     )}
                   </strong>
                 </li>

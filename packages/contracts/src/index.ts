@@ -52,6 +52,9 @@ export function checklistApplies(
     (!employeeId || !template.assignedEmployeeId || template.assignedEmployeeId === employeeId)
   )
 }
+export function isDailyChecklist(template: { id: string }) {
+  return template.id.startsWith('daily-')
+}
 export const stockBatchShiftId = (date: string) => `batch:${date}`
 export const isStockBatchShiftId = (shiftId: string) => shiftId.startsWith('batch:')
 const count = z.number().int().nonnegative()
@@ -902,6 +905,7 @@ export const inputs = {
     ...checklistScope,
     templateId: id,
     name,
+    daily: z.boolean().optional(),
     items: z.array(name).min(1).max(30),
     requiresReview: z.boolean().optional(),
     requiresPhoto: z.boolean().optional(),

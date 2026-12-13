@@ -6,6 +6,7 @@ import {
   employeeInput,
   attendanceApprovalInput,
   checklistDue,
+  isDailyChecklist,
   stockCountConfigInput,
   stockCountTemplatesInput,
   catalogCreateInput,
@@ -617,8 +618,8 @@ export function mutate(db: Tables, input: Mutation): unknown {
     requireThat(row, 'Không tìm thấy bản ghi.', 404)
     return row
   }
-  const insert = <T>(rows: T[], item: Omit<T, keyof ReturnType<typeof metadata>>) => {
-    const row = { ...item, ...metadata(undefined, now) } as T
+  const insert = <T>(rows: T[], item: Omit<T, keyof ReturnType<typeof metadata>>, customId?: string) => {
+    const row = { ...item, ...metadata(customId, now) } as T
     rows.push(row)
     return row
   }
@@ -1809,7 +1810,17 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'checklists') {
     right('work.edit')
-    const scope = (input: { applyFrom?: string; applyTo?: string; assignedEmployeeId?: string }) => {
+    const scope = (
+      input: { applyFrom?: string; applyTo?: string; assignedEmployeeId?: string },
+      daily = false,
+    ) => {
+      if (daily) {
+        requireThat(
+          Boolean(input.applyFrom && input.applyTo && input.applyFrom === input.applyTo),
+          'Việc riêng ngày phải chỉ định đúng một ngày áp dụng.',
+          400,
+        )
+      }
       requireThat(
         !input.applyFrom || !input.applyTo || input.applyFrom <= input.applyTo,
         'Khoảng ngày giao việc không hợp lệ.',
@@ -1825,30 +1836,35 @@ export function mutate(db: Tables, input: Mutation): unknown {
     }
     if (method === 'DELETE') {
       const existing = byId(db.ChecklistTemplates, id)
+      const daily = isDailyChecklist(existing)
       const hasVersion =
         body !== null &&
         typeof body === 'object' &&
         'version' in body &&
         (body as { version?: unknown }).version !== undefined
       const deleted = update(existing, { active: false }, hasVersion)
-      audit(deleted.id, `Xóa mẫu checklist: ${deleted.name}`)
+      audit(deleted.id, `${daily ? 'Xóa việc riêng ngày' : 'Xóa mẫu checklist'}: ${deleted.name}`)
       return deleted
     }
     if (method === 'PATCH') {
+      const existing = byId(db.ChecklistTemplates, id)
+      const daily = isDailyChecklist(existing)
       const req = patchInputs.checklists.parse(body)
       if (!('items' in req)) {
-        const updated = update(byId(db.ChecklistTemplates, id), { active: req.active })
+        const updated = update(existing, { active: req.active })
         audit(
           updated.id,
-          req.active ? `Khôi phục mẫu checklist: ${updated.name}` : `Ẩn mẫu checklist: ${updated.name}`,
+          req.active
+            ? `${daily ? 'Khôi phục việc riêng ngày' : 'Khôi phục mẫu checklist'}: ${updated.name}`
+            : `${daily ? 'Ẩn việc riêng ngày' : 'Ẩn mẫu checklist'}: ${updated.name}`,
         )
         return updated
       }
       byId(db.ShiftTemplates, req.templateId)
-      const checklist = update(byId(db.ChecklistTemplates, id), {
+      const checklist = update(existing, {
         name: req.name,
         templateId: req.templateId,
-        ...scope(req),
+        ...scope(req, daily),
         requiresReview: req.requiresReview ?? false,
         requiresPhoto: req.requiresPhoto ?? false,
         ...(req.active !== undefined ? { active: req.active } : {}),
@@ -1909,19 +1925,27 @@ export function mutate(db: Tables, input: Mutation): unknown {
             instructions: cfg.instructions,
           })
       })
-      audit(checklist.id, `Cập nhật mẫu checklist: ${checklist.name}`)
+      audit(
+        checklist.id,
+        `${daily ? 'Cập nhật việc riêng ngày' : 'Cập nhật mẫu checklist'}: ${checklist.name}`,
+      )
       return checklist
     }
     const req = inputs[resource].parse(body)
+    const daily = Boolean(req.daily)
     byId(db.ShiftTemplates, req.templateId)
-    const checklist = insert(db.ChecklistTemplates, {
-      name: req.name,
-      templateId: req.templateId,
-      ...scope(req),
-      active: true,
-      requiresReview: req.requiresReview ?? false,
-      requiresPhoto: req.requiresPhoto ?? false,
-    })
+    const checklist = insert(
+      db.ChecklistTemplates,
+      {
+        name: req.name,
+        templateId: req.templateId,
+        ...scope(req, daily),
+        active: true,
+        requiresReview: req.requiresReview ?? false,
+        requiresPhoto: req.requiresPhoto ?? false,
+      },
+      daily ? `daily-${crypto.randomUUID()}` : undefined,
+    )
     const configs = req.itemConfigs
       ? req.itemConfigs
       : req.items.map((itemName) => ({
@@ -1944,7 +1968,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         instructions: cfg.instructions,
       })
     })
-    audit(checklist.id, `Tạo mẫu checklist: ${checklist.name}`)
+    audit(checklist.id, `${daily ? 'Tạo việc riêng ngày' : 'Tạo mẫu checklist'}: ${checklist.name}`)
     return checklist
   }
   if (resource === 'checklist-results') {

@@ -3557,6 +3557,17 @@ th {
   margin-top: 2px;
   font-weight: 500;
 }
+.today-clean-list small.daily-task-note {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #edf5ef;
+  color: #174c34;
+  font-size: 0.72rem;
+  font-weight: 600;
+  width: fit-content;
+}
 .today-sticky-footer {
   position: fixed;
   z-index: 29;
@@ -5963,7 +5974,81 @@ summary.staff-history-row {
 .work-shift-card .list-row {
   padding: 12px 0;
 }
+.work-progress-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.work-day-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.work-task-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.daily-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #edf5ef;
+  border: 1px solid #c3decb;
+  color: #174c34;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+.work-task-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.work-task-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.work-shift-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.checklist-daily-dialog .dialog-body form {
+  display: grid;
+  gap: 14px;
+}
+.checklist-daily-dialog .form-actions {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding: 12px 0;
+  z-index: 1;
+}
+.checklist-daily-dialog .form-actions .btn {
+  flex: 1;
+}
 @media (max-width: 480px) {
+  .work-progress .section-title {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .work-progress-controls {
+    justify-content: flex-start;
+  }
+  .work-task-status {
+    align-items: flex-start;
+  }
+  .checklist-template-grid {
+    grid-template-columns: 1fr;
+  }
   .work-progress-metrics {
     gap: 5px;
     font-size: 0.75rem;

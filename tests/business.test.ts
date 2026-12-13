@@ -4,6 +4,7 @@ import {
   apiGroups,
   databaseSchema,
   inputs,
+  isDailyChecklist,
   tableNames,
   type Tables,
   type Workspace,
@@ -1583,6 +1584,137 @@ describe('REST API và xung đột ghi', () => {
       db().AuditLogs.some(
         (log) => log.subject === created.id && log.detail.includes('Khôi phục mẫu checklist'),
       ),
+    ).toBe(true)
+  })
+
+  it('cho phép tạo, sửa, xóa việc riêng theo một ngày cụ thể mà không áp dụng sang ngày khác', async () => {
+    const { call, db } = fixture()
+    const todayShift = db().Shifts.find((s) => s.date === today && s.templateId === 'template-0')
+    const tomorrow = addDays(today, 1)
+    const tomorrowShift = db().Shifts.find((s) => s.date === tomorrow && s.templateId === 'template-0')
+    if (!todayShift || !tomorrowShift) throw new Error('Missing seeded shifts')
+
+    // Việc riêng ngày bắt buộc phải có đúng một ngày áp dụng (applyFrom === applyTo)
+    expect(
+      (
+        await call(
+          'checklists',
+          {
+            name: 'Việc thiếu ngày',
+            templateId: 'template-0',
+            daily: true,
+            items: ['Việc thiếu ngày'],
+          },
+          'owner',
+        )
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await call(
+          'checklists',
+          {
+            name: 'Việc nhiều ngày',
+            templateId: 'template-0',
+            daily: true,
+            applyFrom: today,
+            applyTo: tomorrow,
+            items: ['Việc nhiều ngày'],
+          },
+          'owner',
+        )
+      ).status,
+    ).toBe(400)
+
+    const createRes = await call(
+      'checklists',
+      {
+        name: 'Lau tủ bánh riêng hôm nay',
+        templateId: 'template-0',
+        daily: true,
+        applyFrom: today,
+        applyTo: today,
+        assignedEmployeeId: 'employee-1',
+        requiresReview: true,
+        items: ['Lau tủ bánh riêng hôm nay'],
+        itemConfigs: [
+          {
+            name: 'Lau tủ bánh riêng hôm nay',
+            dueTime: '10:30',
+            instructions: 'Dùng khăn sạch lau kỹ 2 tầng kính',
+            requiresReview: true,
+          },
+        ],
+      },
+      'owner',
+    )
+    expect(createRes.status).toBe(200)
+    const daily = ((await createRes.json()) as { data: Tables['ChecklistTemplates'][number] }).data
+    expect(isDailyChecklist(daily)).toBe(true)
+    expect(daily.applyFrom).toBe(today)
+    expect(daily.applyTo).toBe(today)
+    expect(
+      db().AuditLogs.some((log) => log.subject === daily.id && log.detail.includes('Tạo việc riêng ngày')),
+    ).toBe(true)
+
+    // Chỉ áp dụng cho đúng ngày hôm đó và đúng nhân viên được giao, không áp dụng sang ngày khác
+    expect(tasksFor(db(), todayShift, 'employee-1').some((i) => i.checklistId === daily.id)).toBe(true)
+    expect(tasksFor(db(), todayShift, 'employee-2').some((i) => i.checklistId === daily.id)).toBe(false)
+    expect(tasksFor(db(), tomorrowShift, 'employee-1').some((i) => i.checklistId === daily.id)).toBe(false)
+    // Mẫu checklist chung vẫn hoạt động bình thường ở cả hai ngày
+    expect(tasksFor(db(), tomorrowShift).some((i) => i.checklistId === 'check-0')).toBe(true)
+
+    const dailyItem = db().ChecklistItems.find((i) => i.checklistId === daily.id && i.active)
+    if (!dailyItem) throw new Error('Missing daily checklist item')
+
+    // Nhân viên được giao có thể hoàn thành việc riêng ngày
+    const doneRes = await call(
+      'checklist-results',
+      { shiftId: todayShift.id, itemId: dailyItem.id, status: 'DONE', note: 'Đã lau sạch' },
+      'employee-1',
+    )
+    expect(doneRes.status).toBe(200)
+
+    // Sửa việc riêng ngày vẫn bị chặn nếu mở rộng sang nhiều ngày
+    expect(
+      (
+        await call(
+          `checklists/${daily.id}`,
+          {
+            name: 'Lau tủ bánh',
+            templateId: 'template-0',
+            applyFrom: today,
+            applyTo: tomorrow,
+            items: ['Lau tủ bánh'],
+            version: daily.version,
+          },
+          'owner',
+          'PATCH',
+        )
+      ).status,
+    ).toBe(400)
+
+    const patchRes = await call(
+      `checklists/${daily.id}`,
+      {
+        name: 'Lau tủ bánh & quầy lạnh',
+        templateId: 'template-0',
+        applyFrom: today,
+        applyTo: today,
+        items: ['Lau tủ bánh & quầy lạnh'],
+        version: daily.version,
+      },
+      'owner',
+      'PATCH',
+    )
+    expect(patchRes.status).toBe(200)
+    const patched = ((await patchRes.json()) as { data: Tables['ChecklistTemplates'][number] }).data
+
+    const delRes = await call(`checklists/${daily.id}`, { version: patched.version }, 'owner', 'DELETE')
+    expect(delRes.status).toBe(200)
+    expect(tasksFor(db(), todayShift).some((i) => i.checklistId === daily.id)).toBe(false)
+    expect(
+      db().AuditLogs.some((log) => log.subject === daily.id && log.detail.includes('Xóa việc riêng ngày')),
     ).toBe(true)
   })
 
