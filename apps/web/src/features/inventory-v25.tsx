@@ -10,7 +10,7 @@ export type KhoFilter = 'all' | 'prepared' | 'raw' | 'restock' | 'expiring'
 
 export function formatStockQty(qty: number | null | undefined, unit: string): string {
   if (qty === null || qty === undefined) return 'Chưa xác định tồn'
-  return `${qty} ${unit}`
+  return `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(qty)} ${unit}`
 }
 
 export function KhoV25Section({
