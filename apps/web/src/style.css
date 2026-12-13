@@ -6990,3 +6990,26 @@ summary.staff-history-row {
 .admin-push-switch.is-on > span { transform: translateX(18px); }
 @media (prefers-reduced-motion: reduce) { .admin-push-switch, .admin-push-switch > span { transition: none; } }
 .admin-push-switch > span { display: block; flex: 0 0 18px; min-width: 18px; }
+
+/* Stocktake actions: keep the active shift close to the reminder action. */
+.stock-count-actions { display: flex; flex-wrap: nowrap; align-items: stretch; }
+.stock-count-actions .btn { flex: 1 1 0; min-width: 0; min-height: 56px; justify-content: center; }
+.stock-count-actions .stock-count-remind-button { gap: 8px; text-align: left; }
+.stock-count-remind-icon { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: #a85c00; background: #ffedbd; }
+.stock-count-remind-copy { display: grid; min-width: 0; gap: 2px; line-height: 1.25; }
+.stock-count-remind-copy small { overflow: hidden; color: inherit; font-size: 11px; font-weight: 400; opacity: .8; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 480px) { .stock-count-actions .btn { padding-inline: 8px; font-size: 12px; } }
+
+/* Native iOS date controls need an unconstrained grid item to avoid overlap. */
+.stock-count-fields .field { min-width: 0; }
+.stock-count-fields :is(input, select) { box-sizing: border-box; max-width: 100%; }
+@media (max-width: 420px) {
+  .stock-count-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Keep receipt details within their grid tracks, including native iOS date inputs. */
+.v25-receipt-details .field { min-width: 0; }
+.v25-receipt-details input { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; }
+@media (max-width: 420px) {
+  .v25-receipt-details { grid-template-columns: minmax(0, 1fr); }
+}

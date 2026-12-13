@@ -972,12 +972,6 @@ export function StockPage({
                 </select>
               </Field>
             </div>
-            {(edit || can(data, 'work.review')) && (
-              <div className="stock-reminder">
-                <strong><Bell size={18} aria-hidden="true" /> {targetShift ? `${targetShift.name}${!shift ? ' đang diễn ra' : ''}` : 'Chọn ca làm'}</strong>
-                <span>{targetShift ? 'Nhắc nhân viên kiểm kê ngay' : 'Chọn ca làm để gửi nhắc nhân viên.'}</span>
-              </div>
-            )}
             <div className="stock-count-actions">
               {data.me.role === 'OWNER' && (
                 <Button type="button" variant="secondary" onClick={() => setTemplateDialog(true)}>
@@ -986,8 +980,7 @@ export function StockPage({
               )}
               {(edit || can(data, 'work.review')) && (
                 <Button
-                  size="sm"
-                  variant="secondary"
+                  className="stock-count-remind-button"
                   disabled={!targetShift || reminding}
                   onClick={() => {
                     if (!targetShift) return
@@ -997,7 +990,11 @@ export function StockPage({
                     )
                   }}
                 >
-                  {reminding ? 'Đang gửi...' : 'Gửi nhắc nhở'}
+                  <span className="stock-count-remind-icon"><Bell size={18} aria-hidden="true" /></span>
+                  <span className="stock-count-remind-copy">
+                    <strong>{reminding ? 'Đang gửi...' : 'Gửi nhắc nhở'}</strong>
+                    <small>{targetShift ? `${targetShift.name}${!shift ? ' đang diễn ra' : ''}` : 'Chọn ca làm'}</small>
+                  </span>
                 </Button>
               )}
             </div>

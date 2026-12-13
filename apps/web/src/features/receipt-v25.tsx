@@ -87,7 +87,7 @@ export function ReceiptDialog({
     <Dialog title="Phiếu nhập kho" onClose={() => !busy && onClose()}>
       <form className="stack-sm" onSubmit={submit}>
         <fieldset className="v25-form-fields" disabled={busy}>
-          <div className="v25-field-grid">
+          <div className="v25-field-grid v25-receipt-details">
             <Field label="Ngày nhập">
               <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
             </Field>
