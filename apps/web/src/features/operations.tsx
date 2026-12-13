@@ -1,3 +1,4 @@
+import { displayStockQty, stockToBaseQty, stockUnit } from './stock-unit'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -3521,7 +3522,12 @@ export function Today({ data, save, token, flash }: PageProps) {
     )
       return
     setUndo(quick ? { id, previous: stockDraft[id], until: Date.now() + undoDuration } : undefined)
-    const next = { ...stockDraft, [id]: { ...getDraft(id), quantity, checked: true } }
+    const item = activeIngredients.find((entry) => entry.id === id)
+    if (!item) return
+    const next = {
+      ...stockDraft,
+      [id]: { ...getDraft(id), quantity: stockToBaseQty(quantity, item), checked: true },
+    }
     setStockDraft(next)
     setOpenIngredient(
       activeIngredients.find((x) => x.id !== id && !next[x.id]?.checked && !getDraft(x.id).checked)?.id ?? '',
@@ -3875,14 +3881,14 @@ export function Today({ data, save, token, flash }: PageProps) {
                             <strong>{x.name}</strong>
                             {(!x.checked || expanded) && (
                               <small>
-                                Tối thiểu {x.minimum} {x.unit}
+                                Tối thiểu {displayStockQty(x.minimum, x)} {stockUnit(x)}
                               </small>
                             )}
                           </span>
                           <span className="staff-stock-result">
                             {x.checked && (
                               <span>
-                                {String(x.quantity).replace('.', ',')} {x.unit}
+                                {String(displayStockQty(x.quantity, x)).replace('.', ',')} {stockUnit(x)}
                               </span>
                             )}
                             <span
@@ -3910,13 +3916,13 @@ export function Today({ data, save, token, flash }: PageProps) {
                         >
                           <div>
                             <div className="today-stock-editor">
-                              <strong>Số lượng thực tế ({x.unit})</strong>
+                              <strong>Số lượng thực tế ({stockUnit(x)})</strong>
                               <div className="today-quick-grid">
                                 {[0, 0.5, 1, 2, 3, 5].map((quantity) => (
                                   <button
                                     type="button"
                                     key={quantity}
-                                    aria-label={`${x.name}: ${quantity} ${x.unit}`}
+                                    aria-label={`${x.name}: ${quantity} ${stockUnit(x)}`}
                                     onClick={() => selectQuantity(x.id, quantity, true)}
                                   >
                                     {String(quantity).replace('.', ',')}
@@ -3941,7 +3947,7 @@ export function Today({ data, save, token, flash }: PageProps) {
                                   value={expanded ? customQuantity : ''}
                                   onChange={(e) => setCustomQuantity(e.target.value)}
                                 />
-                                <span>{x.unit}</span>
+                                <span>{stockUnit(x)}</span>
                                 {expanded && customQuantity !== '' && <Button type="submit">Lưu</Button>}
                               </form>
                             </div>

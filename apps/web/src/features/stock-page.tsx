@@ -33,6 +33,8 @@ import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, Tabs } from '
 import { addDays, can, money } from '../lib/client'
 import { reminderShift } from '../lib/current-shift'
 import { formatStockQty } from './inventory-v25'
+import { latestPurchasePrices } from './stock-prices'
+import { displayStockQty, normalizeBaseUnit, stockToBaseQty, stockUnit, stockUnitPrice } from './stock-unit'
 import { FormActions, type PageProps, useForm } from './operations'
 import { ReceiptDialog } from './receipt-v25'
 import { StockCountConfig } from './stock-count-config'
@@ -53,27 +55,6 @@ const movementLabels: Record<Tables['InventoryMovements'][number]['movementType'
   ADJUSTMENT: 'Điều chỉnh',
   WASTE_OUT: 'Hao hụt',
   REVERSAL: 'Đảo giao dịch',
-}
-
-function latestPurchasePrices(data: PageProps['data']) {
-  const receipts = new Map(
-    (data.inventoryDocuments ?? [])
-      .filter((doc) => doc.docType === 'STOCK_IN' && doc.status === 'CONFIRMED')
-      .map((doc) => [doc.id, `${doc.docDate}:${doc.updatedAt}:${doc.id}`]),
-  )
-  const prices = new Map<string, { receipt: string; qty: number; total: number; complete: boolean }>()
-  for (const movement of data.inventoryMovements ?? []) {
-    const receipt = receipts.get(movement.documentId ?? '')
-    if (!receipt || movement.movementType !== 'STOCK_IN' || movement.qtyDelta <= 0) continue
-    const previous = prices.get(movement.itemId)
-    if (previous && previous.receipt > receipt) continue
-    const price = previous?.receipt === receipt ? previous : { receipt, qty: 0, total: 0, complete: true }
-    price.qty += movement.qtyDelta
-    price.total += movement.totalCost ?? 0
-    price.complete &&= movement.totalCost != null
-    prices.set(movement.itemId, price)
-  }
-  return prices
 }
 
 function ItemDialog({
@@ -120,9 +101,22 @@ function ItemDialog({
             conversionFactor: value('displayUnit') ? Number(value('conversionFactor')) : 1,
             itemType: prepared ? 'PREPARED_PRODUCT' : 'RAW_MATERIAL',
             replenishMethod: prepared ? 'PRODUCE' : 'PURCHASE',
-            minimum: prepared && !item ? 0 : Number(value('minimum')),
+            minimum:
+              prepared && !item
+                ? 0
+                : stockToBaseQty(Number(value('minimum')), {
+                    unit: baseUnit,
+                    displayUnit: packUnit,
+                    conversionFactor: factor,
+                  }),
             defaultSupplier: prepared ? undefined : value('defaultSupplier'),
-            targetQty: value('targetQty') ? Number(value('targetQty')) : null,
+            targetQty: value('targetQty')
+              ? stockToBaseQty(Number(value('targetQty')), {
+                  unit: baseUnit,
+                  displayUnit: packUnit,
+                  conversionFactor: factor,
+                })
+              : null,
             active: prepared && !item ? true : fields.has('active'),
             trackBatch: prepared || fields.has('trackBatch'),
             staffCountEnabled: prepared && !item ? true : fields.has('staffCount'),
@@ -180,6 +174,15 @@ function ItemDialog({
                   placeholder="Chọn đơn vị"
                   value={baseUnit}
                   onChange={(e) => setBaseUnit(e.target.value)}
+                  onBlur={() => {
+                    if (item?.onHandQty != null) return
+                    const normalized = normalizeBaseUnit(baseUnit, factor)
+                    if (normalized.unit !== baseUnit) {
+                      if (!packUnit) setPackUnit(baseUnit)
+                      setBaseUnit(normalized.unit)
+                      setFactor(normalized.factor)
+                    }
+                  }}
                   readOnly={item?.onHandQty != null}
                   required
                 />
@@ -207,24 +210,24 @@ function ItemDialog({
                   <span>{baseUnit || 'đơn vị'}</span>
                 </div>
               </Field>
-              <Field label="Tồn tối thiểu">
+              <Field label={`Tồn tối thiểu (${packUnit || baseUnit || 'đơn vị'})`}>
                 <input
                   name="minimum"
                   type="number"
                   min="0"
                   step="any"
-                  defaultValue={item?.minimum ?? 0}
+                  defaultValue={item ? displayStockQty(item.minimum, item) : 0}
                   required
                 />
               </Field>
-              <Field label="Tồn mục tiêu">
+              <Field label={`Tồn mục tiêu (${packUnit || baseUnit || 'đơn vị'})`}>
                 <input
                   name="targetQty"
                   placeholder="Nhập số lượng"
                   type="number"
                   min="0"
                   step="any"
-                  defaultValue={item?.targetQty ?? ''}
+                  defaultValue={item?.targetQty != null ? displayStockQty(item.targetQty, item) : ''}
                 />
               </Field>
               <Field label="Thứ tự kiểm kê">
@@ -468,7 +471,7 @@ function AdjustmentDialog({ item, save, close }: { item: Item; save: PageProps['
   const [direction, setDirection] = useState('1')
   const [qty, setQty] = useState('')
   const opening = item.onHandQty == null
-  const delta = Number(direction) * Number(qty)
+  const delta = stockToBaseQty(Number(direction) * Number(qty), item)
   const after = (item.onHandQty ?? 0) + delta
   return (
     <Dialog title={opening ? 'Xác nhận tồn đầu' : 'Điều chỉnh tồn kho'} onClose={() => !busy && close()}>
@@ -496,7 +499,7 @@ function AdjustmentDialog({ item, save, close }: { item: Item; save: PageProps['
             </select>
           </Field>
         )}
-        <Field label={`Số lượng (${item.unit})`}>
+        <Field label={`Số lượng (${stockUnit(item)})`}>
           <input
             type="number"
             required
@@ -518,7 +521,11 @@ function AdjustmentDialog({ item, save, close }: { item: Item; save: PageProps['
           <textarea name="note" maxLength={900} />
         </Field>
         <p aria-live="polite">
-          Trước {formatStockQty(item.onHandQty, item.unit)} → Sau {formatStockQty(after, item.unit)}
+          Trước{' '}
+          {item.onHandQty == null
+            ? 'Chưa xác định tồn'
+            : formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}{' '}
+          → Sau {formatStockQty(displayStockQty(after, item), stockUnit(item))}
         </p>
         <FormActions busy={busy} disabled={after < 0} close={close} label="Xác nhận điều chỉnh" />
       </form>
@@ -757,15 +764,19 @@ export function StockPage({
                   <div>
                     <span>Khả dụng / Vật lý</span>
                     <strong>
-                      {qty == null ? '—' : formatStockQty(qty, item.unit)} /{' '}
-                      {item.onHandQty == null ? '—' : formatStockQty(item.onHandQty, item.unit)}
+                      {qty == null ? '—' : formatStockQty(displayStockQty(qty, item), stockUnit(item))} /{' '}
+                      {item.onHandQty == null
+                        ? '—'
+                        : formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}
                     </strong>
                   </div>
                   <div>
                     <span>Tối thiểu / Mục tiêu</span>
                     <strong>
-                      {formatStockQty(item.minimum, item.unit)} /{' '}
-                      {item.targetQty == null ? '—' : formatStockQty(item.targetQty, item.unit)}
+                      {formatStockQty(displayStockQty(item.minimum, item), stockUnit(item))} /{' '}
+                      {item.targetQty == null
+                        ? '—'
+                        : formatStockQty(displayStockQty(item.targetQty, item), stockUnit(item))}
                     </strong>
                   </div>
                   <div>
@@ -882,22 +893,28 @@ export function StockPage({
                   <div>
                     <span>Khả dụng / Vật lý</span>
                     <strong>
-                      {qty == null ? '—' : formatStockQty(qty, item.unit)} /{' '}
-                      {item.onHandQty == null ? '—' : formatStockQty(item.onHandQty, item.unit)}
+                      {qty == null ? '—' : formatStockQty(displayStockQty(qty, item), stockUnit(item))} /{' '}
+                      {item.onHandQty == null
+                        ? '—'
+                        : formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}
                     </strong>
                   </div>
                   <div>
                     <span>Tối thiểu / Mục tiêu</span>
                     <strong>
-                      {formatStockQty(item.minimum, item.unit)} /{' '}
-                      {item.targetQty == null ? '—' : formatStockQty(item.targetQty, item.unit)}
+                      {formatStockQty(displayStockQty(item.minimum, item), stockUnit(item))} /{' '}
+                      {item.targetQty == null
+                        ? '—'
+                        : formatStockQty(displayStockQty(item.targetQty, item), stockUnit(item))}
                     </strong>
                   </div>
                   <div>
-                    <span>Giá nhập / NCC</span>
+                    <span>{price?.origin === 'opening' ? 'Đơn giá tồn đầu / NCC' : 'Giá nhập / NCC'}</span>
                     <strong>
-                      {price?.complete ? `${number.format(price.total / price.qty)} ₫/${item.unit}` : '—'} /{' '}
-                      {item.defaultSupplier || 'Chưa thiết lập'}
+                      {price?.complete
+                        ? `${number.format(stockUnitPrice(price.total / price.qty, item))} ₫/${stockUnit(item)}`
+                        : '—'}{' '}
+                      / {item.defaultSupplier || 'Chưa thiết lập'}
                     </strong>
                   </div>
                   <div>
@@ -1147,7 +1164,10 @@ export function StockPage({
                     const edited = pendingLines.some(
                       (line) =>
                         reviewQuantities[line.id] !== undefined &&
-                        Number(reviewQuantities[line.id]) !== line.quantity,
+                        stockToBaseQty(
+                          Number(reviewQuantities[line.id]),
+                          data.ingredients.find((item) => item.id === line.ingredientId) ?? { unit: '' },
+                        ) !== line.quantity,
                     )
                     const changed = pendingLines.some(
                       (line) =>
@@ -1188,7 +1208,15 @@ export function StockPage({
                             confirmInterimTransactions: !!reviewVerified[report.id],
                             lines: pendingLines.map((line) => ({
                               id: line.id,
-                              quantity: Number(reviewQuantities[line.id] ?? line.quantity),
+                              quantity:
+                                reviewQuantities[line.id] === undefined
+                                  ? line.quantity
+                                  : stockToBaseQty(
+                                      Number(reviewQuantities[line.id]),
+                                      data.ingredients.find((item) => item.id === line.ingredientId) ?? {
+                                        unit: '',
+                                      },
+                                    ),
                               itemVersion: data.ingredients.find((item) => item.id === line.ingredientId)
                                 ?.version,
                             })),
@@ -1232,48 +1260,52 @@ export function StockPage({
                             </tr>
                           </thead>
                           <tbody>
-                            {lines.map((line) => (
-                              <tr className="stock-report-row" key={line.id}>
-                                <td>
-                                  <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>
-                                </td>
-                                <td>
-                                  {line.referenceQty == null
-                                    ? 'Chưa xác định'
-                                    : number.format(line.referenceQty)}
-                                </td>
-                                <td>
-                                  <b>
-                                    {number.format(line.quantity)}{' '}
-                                    {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ??
-                                      ''}
-                                  </b>
-                                  {canReview && line.reconcileStatus === 'PENDING_REVIEW' && (
-                                    <label className="stock-report-edit">
-                                      Quản lý xác nhận{' '}
-                                      <input
-                                        aria-label={`Số lượng xác nhận ${names.get(line.ingredientId) ?? line.ingredientId}`}
-                                        type="number"
-                                        min="0"
-                                        step="any"
-                                        required
-                                        value={reviewQuantities[line.id] ?? line.quantity}
-                                        onChange={(event) =>
-                                          setReviewQuantities((previous) => ({
-                                            ...previous,
-                                            [line.id]: event.target.value,
-                                          }))
-                                        }
-                                      />{' '}
-                                      <span>
-                                        {data.ingredients.find((item) => item.id === line.ingredientId)
-                                          ?.unit ?? ''}
-                                      </span>
-                                    </label>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
+                            {lines.map((line) => {
+                              const unitItem = data.ingredients.find(
+                                (item) => item.id === line.ingredientId,
+                              ) ?? { unit: '' }
+                              return (
+                                <tr className="stock-report-row" key={line.id}>
+                                  <td>
+                                    <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>
+                                  </td>
+                                  <td>
+                                    {line.referenceQty == null
+                                      ? 'Chưa xác định'
+                                      : number.format(displayStockQty(line.referenceQty, unitItem))}
+                                  </td>
+                                  <td>
+                                    <b>
+                                      {number.format(displayStockQty(line.quantity, unitItem))}{' '}
+                                      {stockUnit(unitItem)}
+                                    </b>
+                                    {canReview && line.reconcileStatus === 'PENDING_REVIEW' && (
+                                      <label className="stock-report-edit">
+                                        Quản lý xác nhận{' '}
+                                        <input
+                                          aria-label={`Số lượng xác nhận ${names.get(line.ingredientId) ?? line.ingredientId}`}
+                                          type="number"
+                                          min="0"
+                                          step="any"
+                                          required
+                                          value={
+                                            reviewQuantities[line.id] ??
+                                            displayStockQty(line.quantity, unitItem)
+                                          }
+                                          onChange={(event) =>
+                                            setReviewQuantities((previous) => ({
+                                              ...previous,
+                                              [line.id]: event.target.value,
+                                            }))
+                                          }
+                                        />{' '}
+                                        <span>{stockUnit(unitItem)}</span>
+                                      </label>
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            })}
                           </tbody>
                         </table>
                         {canReview && edited && (
@@ -1353,8 +1385,11 @@ export function StockPage({
                 <span>
                   {item.itemType === 'PREPARED_PRODUCT' ? 'Nấu thêm' : 'Nhập thêm'}{' '}
                   {formatStockQty(
-                    Math.max(0, (item.targetQty ?? item.minimum) - (item.availableQty ?? 0)),
-                    item.unit,
+                    displayStockQty(
+                      Math.max(0, (item.targetQty ?? item.minimum) - (item.availableQty ?? 0)),
+                      item,
+                    ),
+                    stockUnit(item),
                   )}
                 </span>
               </div>
