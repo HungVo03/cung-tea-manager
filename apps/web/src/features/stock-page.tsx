@@ -35,7 +35,7 @@ import { addDays, can, money } from '../lib/client'
 import { reminderShift } from '../lib/current-shift'
 import { formatStockQty } from './inventory-v25'
 import { latestPurchasePrices } from './stock-prices'
-import { displayStockQty, normalizeBaseUnit, stockToBaseQty, stockUnit, stockUnitPrice } from './stock-unit'
+import { displayStockQty, normalizeBaseUnit, stockToBaseQty, stockUnit, stockUnitPrice, stockQuantityPair } from './stock-unit'
 import { FormActions, type PageProps, useForm } from './operations'
 import { ReceiptDialog } from './receipt-v25'
 import { StockCountConfig } from './stock-count-config'
@@ -837,6 +837,7 @@ export function StockPage({
           {visiblePrepared.map((item) => {
             const recipe = recipes.get(item.id)
             const qty = item.availableQty
+            const quantityPair = stockQuantityPair(qty, item)
             return (
               <article className="prepared-card" key={item.id}>
                 <div className="prepared-card-head">
@@ -873,13 +874,14 @@ export function StockPage({
                 )}
                 <div className="prepared-stats">
                   <div>
-                    <span>Khả dụng / Vật lý</span>
+                    <span>Đơn vị đóng gói / Đơn vị quy đổi</span>
                     <strong>
-                      {qty == null ? '—' : formatStockQty(displayStockQty(qty, item), stockUnit(item))} /{' '}
-                      {item.onHandQty == null
-                        ? '—'
-                        : formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}
+                      {quantityPair.pack == null ? '—' : formatStockQty(quantityPair.pack, stockUnit(item))} /{' '}
+                      {quantityPair.base == null ? '—' : formatStockQty(quantityPair.base, item.unit)}
                     </strong>
+                    {item.onHandQty != null && qty != null && item.onHandQty !== qty && (
+                      <small>Tồn vật lý: {formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}</small>
+                    )}
                   </div>
                   <div>
                     <span>Tối thiểu / Mục tiêu</span>
@@ -987,6 +989,7 @@ export function StockPage({
           {visibleRaw.length === 0 && <Empty>Chưa tìm thấy nguyên liệu.</Empty>}
           {visibleRaw.map((item) => {
             const qty = item.availableQty
+            const quantityPair = stockQuantityPair(qty, item)
             const price = purchasePrices.get(item.id)
             return (
               <article className="prepared-card" key={item.id}>
@@ -1010,13 +1013,14 @@ export function StockPage({
                 )}
                 <div className="prepared-stats raw-stats">
                   <div>
-                    <span>Khả dụng / Vật lý</span>
+                    <span>Đơn vị đóng gói / Đơn vị quy đổi</span>
                     <strong>
-                      {qty == null ? '—' : formatStockQty(displayStockQty(qty, item), stockUnit(item))} /{' '}
-                      {item.onHandQty == null
-                        ? '—'
-                        : formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}
+                      {quantityPair.pack == null ? '—' : formatStockQty(quantityPair.pack, stockUnit(item))} /{' '}
+                      {quantityPair.base == null ? '—' : formatStockQty(quantityPair.base, item.unit)}
                     </strong>
+                    {item.onHandQty != null && qty != null && item.onHandQty !== qty && (
+                      <small>Tồn vật lý: {formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}</small>
+                    )}
                   </div>
                   <div>
                     <span>Tối thiểu / Mục tiêu</span>

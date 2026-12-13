@@ -14,6 +14,9 @@ export function stockUnit(item: StockUnit): string {
 export function displayStockQty(qty: number, item: StockUnit): number {
   return qty / stockFactor(item)
 }
+export function stockQuantityPair(qty: number | null | undefined, item: StockUnit) {
+  return qty == null ? { pack: null, base: null } : { pack: displayStockQty(qty, item), base: qty }
+}
 export function stockToBaseQty(qty: number, item: StockUnit): number {
   return qty * stockFactor(item)
 }
