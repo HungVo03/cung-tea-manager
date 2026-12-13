@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import {
   checklistApplies,
+  stockTemplateOpensAt,
   isStockBatchShiftId,
   type ShiftView,
   type Tables,
@@ -2759,8 +2760,12 @@ export function Payroll({ data, save, token, flash }: PageProps) {
     r.effectiveAt ? Date.parse(r.effectiveAt) <= Date.now() : r.effective <= data.today,
   )
   const myRate = [data.me.id, undefined]
-    .map((employeeId) => effectiveRates.filter((r) => r.employeeId === employeeId)
-      .sort((a, b) => (b.effectiveAt ?? b.effective).localeCompare(a.effectiveAt ?? a.effective))[0])
+    .map(
+      (employeeId) =>
+        effectiveRates
+          .filter((r) => r.employeeId === employeeId)
+          .sort((a, b) => (b.effectiveAt ?? b.effective).localeCompare(a.effectiveAt ?? a.effective))[0],
+    )
     .find(Boolean)
   return (
     <Panel className={staff ? 'staff-payroll' : undefined}>
@@ -3330,6 +3335,15 @@ export function Today({ data, save, token, flash }: PageProps) {
   const [photoBusy, setPhotoBusy] = useState(false)
   const [outReason, setOutReason] = useState('')
   const [todayTab, setTodayTab] = useState<'stock' | 'clean'>('stock')
+  const [selectedTemplateId, setSelectedTemplateId] = useState('')
+  const [currentTime, setCurrentTime] = useState(() => Date.parse(data.now))
+  useEffect(() => {
+    const serverTime = Date.parse(data.now)
+    const started = Date.now()
+    setCurrentTime(serverTime)
+    const timer = window.setInterval(() => setCurrentTime(serverTime + Date.now() - started), 1000)
+    return () => window.clearInterval(timer)
+  }, [data.now])
   const [stockFilter, setStockFilter] = useState('Tất cả')
   const [stockSearch, setStockSearch] = useState('')
   const [openIngredient, setOpenIngredient] = useState<string>()
@@ -3429,15 +3443,37 @@ export function Today({ data, save, token, flash }: PageProps) {
     return r?.status !== 'DONE' && r?.status !== 'REVIEW'
   }).length
   const isLastInShift = shift ? (data.shiftTeammatesWorking?.[shift.id] ?? 0) === 0 : false
-  const stockReport = data.reports.find((r) => r.shiftId === shift?.id && r.employeeId === data.me.id)
+  const stockTemplates = data.stockCountTemplates ?? []
+  const selectedTemplate = stockTemplates.find((item) => item.id === selectedTemplateId) ?? stockTemplates[0]
+  const templateLocked = Boolean(
+    shift && selectedTemplate && currentTime < Date.parse(stockTemplateOpensAt(selectedTemplate, shift)),
+  )
+  const stockReport = data.reports.find(
+    (r) => r.shiftId === shift?.id && r.employeeId === data.me.id && r.templateId === selectedTemplate?.id,
+  )
+  const missingTemplateItems = Boolean(
+    selectedTemplate &&
+      !stockReport?.assignedIngredientIds?.length &&
+      selectedTemplate.ingredientIds.some(
+        (id) => !data.ingredients.some((item) => item.id === id && item.active),
+      ),
+  )
   const submittedStock = stockReport ? data.stock.filter((x) => x.reportId === stockReport.id) : []
   const assignedIds = stockReport?.assignedIngredientIds
   const activeIngredients = data.ingredients
-    .filter((x) => (assignedIds ? assignedIds.includes(x.id) : x.active && x.staffCountEnabled !== false))
+    .filter((x) =>
+      assignedIds
+        ? assignedIds.includes(x.id)
+        : selectedTemplate
+          ? x.active && selectedTemplate.ingredientIds.includes(x.id)
+          : x.active && x.staffCountEnabled !== false,
+    )
     .sort((a, b) =>
       assignedIds
         ? assignedIds.indexOf(a.id) - assignedIds.indexOf(b.id)
-        : (a.order ?? 99999) - (b.order ?? 99999),
+        : selectedTemplate
+          ? selectedTemplate.ingredientIds.indexOf(a.id) - selectedTemplate.ingredientIds.indexOf(b.id)
+          : (a.order ?? 99999) - (b.order ?? 99999),
     )
   const stock = Boolean(stockReport && stockReport.reportStatus !== 'DRAFT')
   const savedDraft = new Map(
@@ -3465,7 +3501,7 @@ export function Today({ data, save, token, flash }: PageProps) {
     setOpenIngredient(undefined)
     setCustomQuantity('')
     setUndo(undefined)
-  }, [shift?.id])
+  }, [shift?.id, selectedTemplate?.id])
   useEffect(() => {
     if (!undo) return
     const timeout = window.setTimeout(() => setUndo(undefined), Math.max(0, undo.until - Date.now()))
@@ -3473,7 +3509,15 @@ export function Today({ data, save, token, flash }: PageProps) {
   }, [undo])
   const selectedIngredient = openIngredient ?? activeIngredients.find((x) => !getDraft(x.id).checked)?.id
   const selectQuantity = (id: string, quantity: number, quick = false) => {
-    if (sendingStock || stock || !Number.isFinite(quantity) || quantity < 0) return
+    if (
+      sendingStock ||
+      stock ||
+      templateLocked ||
+      missingTemplateItems ||
+      !Number.isFinite(quantity) ||
+      quantity < 0
+    )
+      return
     setUndo(quick ? { id, previous: stockDraft[id], until: Date.now() + undoDuration } : undefined)
     const next = { ...stockDraft, [id]: { ...getDraft(id), quantity, checked: true } }
     setStockDraft(next)
@@ -3523,11 +3567,21 @@ export function Today({ data, save, token, flash }: PageProps) {
   const lowCount = amounts.filter((x) => x.checked && x.status === 'LOW').length
   const stockRemaining = stockTotal - stockDone
   const sendStock = async (draft = false) => {
-    if (!shift || stock || (!draft && stockRemaining > 0) || !stockTotal || sendingStock) return
+    if (
+      !shift ||
+      stock ||
+      templateLocked ||
+      missingTemplateItems ||
+      (!draft && stockRemaining > 0) ||
+      !stockTotal ||
+      sendingStock
+    )
+      return
     setSendingStock(true)
     try {
       const saved = await save('stock-reports', {
         shiftId: shift.id,
+        ...(selectedTemplate ? { templateId: selectedTemplate.id } : {}),
         reportStatus: draft ? 'DRAFT' : 'SUBMITTED',
         items: activeIngredients
           .filter((item) => getDraft(item.id).checked)
@@ -3536,7 +3590,10 @@ export function Today({ data, save, token, flash }: PageProps) {
             return { ingredientId: item.id, quantity: value.quantity, good: value.good, note: value.note }
           }),
       })
-      if (saved) setUndo(undefined)
+      if (saved) {
+        setUndo(undefined)
+        setStockDraft({})
+      }
     } finally {
       setSendingStock(false)
     }
@@ -3672,7 +3729,40 @@ export function Today({ data, save, token, flash }: PageProps) {
       </div>
       {todayTab === 'stock' ? (
         <>
-          {shift && (
+          {shift && stockTemplates.length > 0 && (
+            <Field label="Mẫu kiểm kê">
+              <select
+                value={selectedTemplate?.id ?? ''}
+                onChange={(event) => {
+                  if (
+                    !stock &&
+                    Object.keys(stockDraft).length &&
+                    !window.confirm('Dữ liệu chưa lưu sẽ mất. Đổi mẫu kiểm kê?')
+                  )
+                    return
+                  setSelectedTemplateId(event.target.value)
+                  setStockDraft({})
+                  setOpenIngredient(undefined)
+                  setUndo(undefined)
+                }}
+              >
+                {stockTemplates.map((template) => (
+                  <option key={template.id} value={template.id}>
+                    {template.name} · từ {template.openTime}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {templateLocked && (
+            <p role="status">
+              Mẫu {selectedTemplate?.name} mở lúc {selectedTemplate?.openTime}.
+            </p>
+          )}
+          {missingTemplateItems && (
+            <p role="status">Mẫu có mặt hàng không còn hoạt động. Vui lòng liên hệ chủ quán cập nhật mẫu.</p>
+          )}
+          {shift && !templateLocked && !missingTemplateItems && (
             <div className="staff-stock-controls tab-motion">
               <label className="staff-stock-search">
                 <Search size={18} aria-hidden="true" />
@@ -3705,18 +3795,20 @@ export function Today({ data, save, token, flash }: PageProps) {
               </fieldset>
             </div>
           )}
-          <div
-            className={`today-hint tab-motion ${outCount + lowCount ? 'warning' : stockDone === stockTotal && stockTotal ? 'success' : ''}`}
-          >
-            {outCount + lowCount
-              ? `${outCount} mục hết, ${lowCount} mục thấp — sẽ báo quản lý khi gửi.`
-              : stockDone === stockTotal && stockTotal
-                ? 'Đã kiểm xong, không có mục thiếu.'
-                : 'Nhập số lượng thực tế cho từng mặt hàng, sau đó gửi báo cáo để quản lý duyệt.'}
-          </div>
+          {!templateLocked && !missingTemplateItems && (
+            <div
+              className={`today-hint tab-motion ${outCount + lowCount ? 'warning' : stockDone === stockTotal && stockTotal ? 'success' : ''}`}
+            >
+              {outCount + lowCount
+                ? `${outCount} mục hết, ${lowCount} mục thấp — sẽ báo quản lý khi gửi.`
+                : stockDone === stockTotal && stockTotal
+                  ? 'Đã kiểm xong, không có mục thiếu.'
+                  : 'Nhập số lượng thực tế cho từng mặt hàng, sau đó gửi báo cáo để quản lý duyệt.'}
+            </div>
+          )}
           {!shift ? (
             <Empty>Bạn chưa có ca làm hôm nay.</Empty>
-          ) : (
+          ) : templateLocked || missingTemplateItems ? null : (
             <div className="today-stock-list tab-motion">
               {!visibleAmounts.length && <Empty>Không có nguyên liệu phù hợp</Empty>}
               {visibleAmounts.map((x) => {
@@ -3872,7 +3964,7 @@ export function Today({ data, save, token, flash }: PageProps) {
           onUndo={undoQuantity}
         />
       )}
-      {shift && (
+      {shift && !templateLocked && !missingTemplateItems && (
         <div className="today-sticky-footer">
           <button
             type="button"
@@ -4295,7 +4387,9 @@ export function History({ data, save, ...props }: PageProps) {
               <Package size={17} />
             </span>
             <div>
-              <h2>Kiểm kê nguyên liệu · {shortDate(report.date)}</h2>
+              <h2>
+                {report.templateName ?? 'Kiểm kê nguyên liệu'} · {shortDate(report.date)}
+              </h2>
               <p>
                 {stock.length} đã kiểm{low > 0 ? ` · ${low} sắp hết` : ''}
               </p>
@@ -4583,6 +4677,7 @@ export function StockReports({ data }: { data: Workspace }) {
                   {isStockBatchShiftId(r.shiftId)
                     ? 'Nhập mẻ mới (Chủ quán)'
                     : (data.shifts.find((s) => s.id === r.shiftId)?.name ?? 'Ca làm')}
+                  {r.templateName && ` · ${r.templateName}`}
                 </option>
               ))}
             </select>

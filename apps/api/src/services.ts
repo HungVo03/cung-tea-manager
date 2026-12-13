@@ -7,6 +7,7 @@ import {
   attendanceApprovalInput,
   checklistDue,
   stockCountConfigInput,
+  stockCountTemplatesInput,
   catalogCreateInput,
   inputs,
   permissions,
@@ -126,6 +127,7 @@ export const writeRoutes = {
   'stock-reports': ['POST'],
   'stock-report-reviews': ['POST'],
   'stock-count-config': ['PATCH'],
+  'stock-count-templates': ['PATCH'],
   'stock-batches': ['POST'],
   notifications: ['POST', 'PATCH'],
   devices: ['POST', 'PATCH'],
@@ -481,6 +483,7 @@ export function assertWriteAuthorized(
   }
   if (resource === 'restore' || resource === 'account-deactivate' || resource === 'account-delete')
     return owner()
+  if (resource === 'stock-count-templates') return owner()
   if (resource === 'jobs' || resource === 'settings') return right('settings')
   if (resource === 'notifications') {
     if (method === 'POST') {
@@ -2085,6 +2088,44 @@ export function mutate(db: Tables, input: Mutation): unknown {
       ...req,
     })
   }
+  if (resource === 'stock-count-templates') {
+    owner()
+    const req = stockCountTemplatesInput.parse(body)
+    requireThat(
+      new Set(req.templates.map((t) => t.id)).size === req.templates.length,
+      'Mã mẫu kiểm kê bị trùng.',
+      400,
+    )
+    for (const template of req.templates) {
+      requireThat(
+        new Set(template.ingredientIds).size === template.ingredientIds.length,
+        'Mặt hàng trong mẫu bị trùng.',
+        400,
+      )
+      requireThat(
+        template.ingredientIds.every((itemId) =>
+          db.Ingredients.some((item) => item.id === itemId && item.active),
+        ),
+        'Mẫu có mặt hàng không còn hoạt động.',
+        400,
+      )
+    }
+    const settings = byId(db.Settings, 'store')
+    const existingIds = new Set(req.templates.map((t) => t.id))
+    requireThat(
+      !db.StockReports.some(
+        (r) =>
+          (r.reportStatus === 'DRAFT' || r.reportStatus === 'SUBMITTED') &&
+          r.templateId &&
+          !existingIds.has(r.templateId),
+      ),
+      'Không thể xóa mẫu khi còn báo cáo nháp hoặc chờ duyệt.',
+      409,
+    )
+    update(settings, { stockCountTemplates: req.templates })
+    audit('stock-count-templates', 'Cập nhật mẫu kiểm kê')
+    return { templates: settings.stockCountTemplates }
+  }
   if (resource === 'stock-count-config') {
     right('ingredients.edit')
     const req = stockCountConfigInput.parse(body)
@@ -2376,6 +2417,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
     const existing = byId(db.Settings, 'store')
     return update(existing, {
       ...parsed,
+      stockCountTemplates: existing.stockCountTemplates,
       ...(parsed.registrationNotifyEnabled === undefined && existing.registrationNotifyEnabled !== undefined
         ? { registrationNotifyEnabled: existing.registrationNotifyEnabled }
         : {}),

@@ -33,6 +33,7 @@ const labels: Record<string, string> = {
   'stock-reports': 'báo cáo kiểm kê',
   'stock-report-reviews': 'báo cáo kiểm kê',
   'stock-count-config': 'danh sách kiểm kê',
+  'stock-count-templates': 'mẫu kiểm kê',
   'stock-batches': 'nguyên liệu',
   notifications: 'thông báo',
   devices: 'thiết bị',

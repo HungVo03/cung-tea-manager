@@ -322,18 +322,26 @@ export function workspace(
   )
   const canSeeAllIngredients = allowed(db, me, 'work') || allowed(db, me, 'ingredients.edit')
   const staffWasteEnabled = Boolean(db.Settings[0]?.staffWasteEnabled)
-  const assignedDraftItems = new Set(
-    reports
-      .filter((report) => report.reportStatus === 'DRAFT')
-      .flatMap((report) => report.assignedIngredientIds ?? []),
+  const stockCountTemplates = db.Settings[0]?.stockCountTemplates ?? []
+  const templateItems = new Set(stockCountTemplates.flatMap((template) => template.ingredientIds))
+  const visibleHistoryReports = reports.filter(
+    (report) => report.templateId || report.reportStatus === 'DRAFT',
   )
+  const reportIds = new Set(visibleHistoryReports.map((report) => report.id))
+  const assignedReportItems = new Set([
+    ...visibleHistoryReports.flatMap((report) => report.assignedIngredientIds ?? []),
+    ...db.StockReportDetails.filter((detail) => reportIds.has(detail.reportId)).map(
+      (detail) => detail.ingredientId,
+    ),
+  ])
   const sortedIngredients = [...db.Ingredients].sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
   const visibleIngredients = canSeeAllIngredients
     ? sortedIngredients
     : sortedIngredients
         .filter(
           (item) =>
-            assignedDraftItems.has(item.id) ||
+            assignedReportItems.has(item.id) ||
+            (item.active && templateItems.has(item.id)) ||
             (item.active &&
               (item.staffCountEnabled !== false ||
                 (staffWasteEnabled &&
@@ -390,6 +398,7 @@ export function workspace(
     results,
     ingredients: visibleIngredients,
     reports,
+    stockCountTemplates,
     stock: db.StockReportDetails.filter((x) => reports.some((r) => r.id === x.reportId)),
     inventoryMovements: canSeeAllIngredients ? db.InventoryMovements : [],
     inventoryDocuments: canSeeAllIngredients

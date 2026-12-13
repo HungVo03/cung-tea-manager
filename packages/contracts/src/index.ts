@@ -288,6 +288,30 @@ export function defaultAutomationRules(settings?: {
     },
   ]
 }
+export const stockCountTemplateSchema = z.object({
+  id,
+  name,
+  openTime: clock,
+  ingredientIds: z.array(id).min(1).max(200),
+})
+export function stockTemplateOpensAt(
+  template: { openTime: string },
+  shift: { date: string; startsAt: string; endsAt: string },
+) {
+  const start = new Date(Date.parse(shift.startsAt) + 7 * 3600000).toISOString()
+  const end = new Date(Date.parse(shift.endsAt) + 7 * 3600000).toISOString()
+  const day =
+    end.slice(0, 10) > shift.date &&
+    template.openTime < start.slice(11, 16) &&
+    template.openTime <= end.slice(11, 16)
+      ? end.slice(0, 10)
+      : shift.date
+  return new Date(`${day}T${template.openTime}:00+07:00`).toISOString()
+}
+export const stockCountTemplatesInput = z.object({
+  version: positive,
+  templates: z.array(stockCountTemplateSchema).max(30),
+})
 export const settingsInput = z.object({
   name,
   address: note,
@@ -313,6 +337,7 @@ export const settingsInput = z.object({
   closeTime: clock.optional(),
   registrationNotifyEnabled: z.boolean().optional(),
   automationRules: z.array(automationRuleSchema).max(30).optional(),
+  stockCountTemplates: z.array(stockCountTemplateSchema).max(30).optional(),
   staffWasteEnabled: z.boolean().optional(),
   abnormalDropPercent: z.number().min(1).max(100).optional(),
   aiAssistantEnabled: z.boolean().optional(),
@@ -490,6 +515,8 @@ export const entities = {
     date: day,
     reportStatus: z.enum(['DRAFT', 'SUBMITTED', 'RECONCILED']).optional(),
     assignedIngredientIds: z.array(id).optional(),
+    templateId: id.optional(),
+    templateName: name.optional(),
     reviewMode: z.literal('REPORT').optional(),
     countedAt: instant.optional(),
     reviewedBy: id.optional(),
@@ -748,6 +775,7 @@ export const workspaceSchema = z.object({
   results: z.array(entities.ChecklistResults),
   ingredients: z.array(entities.Ingredients),
   reports: z.array(entities.StockReports),
+  stockCountTemplates: z.array(stockCountTemplateSchema).optional(),
   stock: z.array(entities.StockReportDetails),
   notifications: z.array(entities.Notifications),
   settings: entities.Settings.optional(),
@@ -907,6 +935,7 @@ export const inputs = {
   ingredients: ingredientInput,
   'stock-reports': z.object({
     shiftId: id,
+    templateId: id.optional(),
     reportStatus: z.enum(['DRAFT', 'SUBMITTED']).optional(),
     countedAt: instant.optional(),
     items: z.array(detailInput).max(200),

@@ -17,6 +17,8 @@ import {
   patchInputs,
   workspaceSchema,
   versionInput,
+  stockCountTemplatesInput,
+  stockCountTemplateSchema,
 } from '../../../packages/contracts/src/index.ts'
 
 export const prefix = '/api/v1'
@@ -202,6 +204,9 @@ export function openapi() {
       patch: write(patchInputs.me, entities.Employees),
     },
     [`${prefix}/workspace`]: { get: read(workspaceSchema) },
+    [`${prefix}/stock-count-templates`]: {
+      patch: write(stockCountTemplatesInput, z.object({ templates: z.array(stockCountTemplateSchema) })),
+    },
     [`${prefix}/config`]: { get: read(configSchema, [], []) },
     [`${prefix}/account-registration`]: {
       post: {

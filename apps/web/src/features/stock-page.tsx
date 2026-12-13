@@ -30,6 +30,7 @@ import { formatStockQty } from './inventory-v25'
 import { FormActions, type PageProps, useForm } from './operations'
 import { ReceiptDialog } from './receipt-v25'
 import { StockCountConfig } from './stock-count-config'
+import { StockTemplateDialog } from './stock-template-dialog'
 import { StockReviewDialog } from './stock-review-v25'
 import { CookDialog, ProductionPage, RecipeDialog } from './production-page'
 import { SwitchControl } from '../components/lucian'
@@ -543,6 +544,7 @@ export function StockPage({
   const [preparedFilter, setPreparedFilter] = useState<'all' | 'unknown' | 'no-recipe'>('all')
   const [showProductionHistory, setShowProductionHistory] = useState(false)
   const [countConfig, setCountConfig] = useState<Item[]>()
+  const [templateDialog, setTemplateDialog] = useState(false)
   const [review, setReview] = useState<Tables['StockReports'][number]>()
   const [reviewQuantities, setReviewQuantities] = useState<Record<string, string>>({})
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
@@ -927,7 +929,8 @@ export function StockPage({
           <Panel className="stack-sm stock-overview-panel stock-count-panel">
             <header className="stock-count-title">
               <h2>
-                <ClipboardList size={22} /> Kiểm kê đầu ca
+                <ClipboardList size={22} />{' '}
+                {data.stockCountTemplates?.length ? 'Kiểm kê theo mẫu' : 'Kiểm kê đầu ca'}
               </h2>
               <Badge status={visiblePending > 0 ? 'PENDING' : 'ENOUGH'}>{visiblePending} chờ duyệt</Badge>
             </header>
@@ -978,7 +981,12 @@ export function StockPage({
                   : 'Không xác định được một ca đang diễn ra. Vui lòng chọn ca làm để gửi nhắc.'}
               </small>
             )}
-            {edit && active.length > 0 && (
+            {data.me.role === 'OWNER' && (
+              <Button type="button" variant="secondary" onClick={() => setTemplateDialog(true)}>
+                <Plus size={18} /> Tạo mẫu kiểm kê
+              </Button>
+            )}
+            {edit && active.length > 0 && !data.stockCountTemplates?.length && (
               <Button
                 className="stock-config-button"
                 size="sm"
@@ -1069,6 +1077,7 @@ export function StockPage({
                     <div className="stock-report-person">
                       <strong>{employee}</strong> ·{' '}
                       {data.shifts.find((item) => item.id === report.shiftId)?.name ?? report.date}
+                      {report.templateName && <> · {report.templateName}</>}
                       {sentLabel && <small>Gửi lúc {sentLabel}</small>}
                     </div>
                     <span
@@ -1249,6 +1258,9 @@ export function StockPage({
           save={save}
           close={close}
         />
+      )}
+      {templateDialog && data.settings && (
+        <StockTemplateDialog data={data} save={save} close={() => setTemplateDialog(false)} />
       )}
       {countConfig && (
         <StockCountConfig items={countConfig} save={save} close={() => setCountConfig(undefined)} />
