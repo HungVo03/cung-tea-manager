@@ -1,5 +1,14 @@
 # Bàn giao Cưng Tea Manager
 
+## T126 — Mẫu kiểm kê theo giờ (13/12/2026)
+
+- Phụ trách: Codex. Trạng thái: đã hoàn thiện và kiểm thử demo local; chưa push, chưa triển khai production theo yêu cầu. Nhánh `codex/t126-stocktake-templates`, worktree `C:/Users/HUNG VO/.codex/worktrees/t126-stocktake-templates/cungteamanager`; commit test RED `da8b04a7`, mã `dd87670b`, cơ sở `308c85b4` (PR #9 chưa gộp vào main).
+- Phạm vi: `packages/contracts/src/index.ts`, API `services`, `inventory-v25`, `views`, `openapi`, adapter Google Sheets; giao diện kho và Hôm nay, `stock-template-dialog.tsx`, thông báo thao tác; `tests/stock-templates.test.ts`, `tests/stock-templates.spec.ts`, `playwright.t126.config.ts`.
+- Chủ quán tạo/sửa/xóa mẫu, chọn nguyên liệu và giờ mở Việt Nam; nhân viên chọn mẫu, không thể lưu nháp hoặc gửi trước giờ (kiểm tra tại API). Mỗi nhân viên có báo cáo riêng theo ca và mẫu; tồn chỉ thay đổi sau duyệt. Giữ snapshot tên/danh sách; không xóa mẫu có báo cáo nháp hoặc đang chờ duyệt. Ca qua đêm: giờ sau 00:00 nằm trong ca tính sang ngày tiếp theo. Mẫu bị thiếu nguyên liệu hoạt động cần chủ quán cập nhật.
+- Đã kiểm thử: 261 Vitest đạt trước các bổ sung cuối; sau thay đổi cuối 10 kiểm thử mục tiêu đạt, TypeScript và build đạt, Playwright Chrome 390px 1/1 đạt (tạo hai mẫu, gửi mẫu đầu, khóa mẫu cuối), kiểm tra Biome các file thay đổi đạt với một cảnh báo có sẵn. Biome toàn repo còn hai lỗi định dạng có sẵn ở `docs/HANDOFF.md` và `tests/payroll-rate-display.test.ts`.
+- Demo local: `http://127.0.0.1:3226`, dữ liệu giả riêng `.data/t126-demo.json`; xác minh `/api/v1/config` trả `mode: demo`. Không dùng dữ liệu production. Vẫn cần người dùng thử nghiệp vụ trên thiết bị thực tế.
+- Nếu về sau được yêu cầu tích hợp/triển khai: đối chiếu nhánh production/PR #9, sao lưu và thử migration trên bản sao; schema Sheets V2.5 cần bổ sung hai cột `StockReports.templateId`, `templateName` (có `upgradeHeaders`), cấu hình mẫu lưu trong Settings dạng JSON. Không nâng cấp hoặc ghi production trong tác vụ này.
+
 ## T101 — Lịch sử vận hành nhân viên, 12/12/2026
 
 - Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; chưa commit, chưa push, chưa deploy; bảng theo dõi chưa cập nhật.
