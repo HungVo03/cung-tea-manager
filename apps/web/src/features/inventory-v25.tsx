@@ -1,3 +1,4 @@
+import { displayStockQty, stockUnit } from './stock-unit'
 import { useState } from 'react'
 import type { Tables, Workspace } from '../../../../packages/contracts/src/index'
 import { Badge, Button, Panel } from '../components/ui'
@@ -166,7 +167,7 @@ export function KhoV25Section({
                   <th>Loại</th>
                   <th>Tồn vật lý</th>
                   <th>Khả dụng</th>
-                  <th>Tối thiểu / Mục tiêu</th>
+                  <th>Tối thiểu</th>
                   <th>Kiểm kê đầu ca</th>
                   <th>Giá vốn BQ</th>
                   {canEdit && <th>Thao tác</th>}
@@ -177,8 +178,6 @@ export function KhoV25Section({
                   const isPrepared = item.itemType === 'PREPARED_PRODUCT'
                   const onHand = formatStockQty(item.onHandQty, item.unit)
                   const avail = formatStockQty(item.availableQty, item.unit)
-                  const targetText =
-                    item.targetQty !== null && item.targetQty !== undefined ? ` / ${item.targetQty}` : ''
                   return (
                     <tr key={item.id}>
                       <td data-label="Mặt hàng">
@@ -202,9 +201,8 @@ export function KhoV25Section({
                       <td data-label="Khả dụng" className="tabular">
                         {avail}
                       </td>
-                      <td data-label="Tối thiểu / Mục tiêu" className="tabular">
-                        {item.minimum}
-                        {targetText} {item.unit}
+                      <td data-label="Tối thiểu" className="tabular">
+                        {formatStockQty(displayStockQty(item.minimum, item), stockUnit(item))}
                       </td>
                       <td data-label="Kiểm kê đầu ca">
                         {item.staffCountEnabled === false ? 'Quản lý kiểm' : 'NV kiểm đầu ca'}

@@ -5748,6 +5748,9 @@ summary.staff-history-row {
 .prepared-stats div {
   min-width: 0;
   display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+  align-items: start;
   gap: 4px;
 }
 .prepared-stats span {

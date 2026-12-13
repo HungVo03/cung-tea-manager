@@ -128,8 +128,8 @@ function ItemDialog({
             name: value('name'),
             group: value('group'),
             unit: value('unit'),
-            displayUnit: value('displayUnit') || value('unit'),
-            conversionFactor: value('displayUnit') ? Number(value('conversionFactor')) : 1,
+            displayUnit: prepared ? (item?.displayUnit || value('unit')) : value('displayUnit') || value('unit'),
+            conversionFactor: prepared ? (item?.conversionFactor ?? 1) : value('displayUnit') ? Number(value('conversionFactor')) : 1,
             itemType: prepared ? 'PREPARED_PRODUCT' : 'RAW_MATERIAL',
             replenishMethod: prepared ? 'PRODUCE' : 'PURCHASE',
             minimum: stockToBaseQty(Number(value('minimum')), {
@@ -138,18 +138,12 @@ function ItemDialog({
                     conversionFactor: factor,
                   }),
             defaultSupplier: prepared ? undefined : value('defaultSupplier'),
-            targetQty: value('targetQty')
-              ? stockToBaseQty(Number(value('targetQty')), {
-                  unit: baseUnit,
-                  displayUnit: packUnit,
-                  conversionFactor: factor,
-                })
-              : null,
+            targetQty: item?.targetQty ?? null,
             active: fields.has('active'),
             trackBatch: prepared || fields.has('trackBatch'),
             staffCountEnabled: fields.has('staffCount'),
             staffWasteAllowed: fields.has('staffWaste'),
-            order: Number(value('order')),
+            order: item?.order ?? 99999,
             version: item?.version,
           }
           setBusy(true)
@@ -318,6 +312,7 @@ function ItemDialog({
               required
             />
           </Field>
+          {!prepared && <>
           <Field label="Đơn vị đóng gói">
             <input
               name="displayUnit"
@@ -341,6 +336,7 @@ function ItemDialog({
               <span>{baseUnit || 'đơn vị'}</span>
             </div>
           </Field>
+          </>}
           <Field label={`Tồn tối thiểu (${packUnit || baseUnit || 'đơn vị'})`}>
             <div className="stock-quantity-unit">
               <input
@@ -355,26 +351,6 @@ function ItemDialog({
               />
               <span>{packUnit || baseUnit || 'đơn vị'}</span>
             </div>
-          </Field>
-          <Field label={`Tồn mục tiêu (${packUnit || baseUnit || 'đơn vị'})`}>
-            <input
-              name="targetQty"
-              placeholder="Nhập số lượng"
-              type="number"
-              min="0"
-              step="any"
-              defaultValue={item?.targetQty != null ? displayStockQty(item.targetQty, item) : ''}
-            />
-          </Field>
-          <Field label="Thứ tự kiểm kê">
-            <input
-              name="order"
-              type="number"
-              min="0"
-              max="99999"
-              defaultValue={item?.order ?? 99999}
-              required
-            />
           </Field>
         </div>
         <datalist id="stock-base-units">
@@ -905,7 +881,7 @@ export function StockPage({
                 )}
                 <div className="prepared-stats">
                   <div>
-                    <span>Đơn vị đóng gói / Đơn vị quy đổi</span>
+                    <span>Tồn kho / Quy đổi</span>
                     <strong>
                       {quantityPair.pack == null ? '—' : formatStockQty(quantityPair.pack, stockUnit(item))} /{' '}
                       {quantityPair.base == null ? '—' : formatStockQty(quantityPair.base, item.unit)}
@@ -915,13 +891,8 @@ export function StockPage({
                     )}
                   </div>
                   <div>
-                    <span>Tối thiểu / Mục tiêu</span>
-                    <strong>
-                      {formatStockQty(displayStockQty(item.minimum, item), stockUnit(item))} /{' '}
-                      {item.targetQty == null
-                        ? '—'
-                        : formatStockQty(displayStockQty(item.targetQty, item), stockUnit(item))}
-                    </strong>
+                    <span>Tối thiểu</span>
+                    <strong>{formatStockQty(displayStockQty(item.minimum, item), stockUnit(item))}</strong>
                   </div>
                   <div>
                     <span>Giá vốn BQ</span>
@@ -1044,7 +1015,7 @@ export function StockPage({
                 )}
                 <div className="prepared-stats raw-stats">
                   <div>
-                    <span>Đơn vị đóng gói / Đơn vị quy đổi</span>
+                    <span>Tồn kho / Quy đổi</span>
                     <strong>
                       {quantityPair.pack == null ? '—' : formatStockQty(quantityPair.pack, stockUnit(item))} /{' '}
                       {quantityPair.base == null ? '—' : formatStockQty(quantityPair.base, item.unit)}
@@ -1054,21 +1025,15 @@ export function StockPage({
                     )}
                   </div>
                   <div>
-                    <span>Tối thiểu / Mục tiêu</span>
-                    <strong>
-                      {formatStockQty(displayStockQty(item.minimum, item), stockUnit(item))} /{' '}
-                      {item.targetQty == null
-                        ? '—'
-                        : formatStockQty(displayStockQty(item.targetQty, item), stockUnit(item))}
-                    </strong>
+                    <span>Tối thiểu</span>
+                    <strong>{formatStockQty(displayStockQty(item.minimum, item), stockUnit(item))}</strong>
                   </div>
                   <div>
-                    <span>{price?.origin === 'opening' ? 'Đơn giá tồn đầu / NCC' : 'Giá nhập / NCC'}</span>
+                    <span>Giá nhập / gói</span>
                     <strong>
                       {price?.complete
                         ? `${number.format(stockUnitPrice(price.total / price.qty, item))} ₫/${stockUnit(item)}`
                         : '—'}{' '}
-                      / {item.defaultSupplier || 'Chưa thiết lập'}
                     </strong>
                   </div>
                   <div>

@@ -1,5 +1,38 @@
 # Bàn giao Cưng Tea Manager
 
+## Cập nhật quy tắc dự án, đồng bộ Production & Dọn dẹp Worktree (14/12/2026)
+
+- Phụ trách: Antigravity. Trạng thái: đã hoàn tất tại `E:\cungteamanager` (nhánh `main`, **chưa push `origin/main`**).
+- Quy tắc mới (`AGENTS.md`): `E:\cungteamanager` là thư mục làm việc chính duy nhất; không tạo thêm bản sao repository, checkout hoặc Git worktree nếu không có yêu cầu rõ ràng; giữ quy tắc kiểm tra Git trước khi sửa và không tự ý push trực tiếp lên `main`.
+- Đồng bộ Production:
+  - Production live (`https://cung-tea-manager.cung-tea.workers.dev`, Version ID `39e78555-f1de-47a9-90ca-a077c377e0bf`, deploy `14/12/2026 02:49:08 +07:00`) được build từ `codex/prepared-recipe-sync-1214` (`011c6c1b`) kèm 3 file sửa chưa commit (`apps/web/src/features/inventory-v25.tsx`, `apps/web/src/features/stock-page.tsx`, `apps/web/src/style.css`).
+  - Đã fast-forward `main` lên `011c6c1b` và commit đồng bộ 3 file production nói trên cùng `AGENTS.md`, `docs/HANDOFF.md`.
+  - Xác minh `pnpm typecheck` đạt và `pnpm build` tạo bundle `dist/assets/index-CdxgVtVH.js` (`454.23 kB`) + `dist/assets/index-DxAhgNMk.css` (`165.55 kB`) khớp hoàn toàn với production.
+- Dọn dẹp & Bảo toàn:
+  - Đã dừng Vite demo cổng `3226` (PID `19204`), xóa toàn bộ 54 worktree phụ (`.codex/worktrees/*` trừ `rewards-release`, `E:\cungteamanager\.worktrees\*`, `E:\cungteamanager-t*`) và các nhánh local tương ứng. Chỉ còn duy nhất `E:\cungteamanager` (`main`). Không xóa nhánh `origin/*` hay dữ liệu production/database.
+  - Các thay đổi chưa tích hợp vào production (`inventory-history-separation`, `delete-confirm-1213`, `v25-ui`, `t87`, `t88-payslip`, `t61-admin-set-password`, `storage-and-business`, `t26-spec-completion`, `t59-account-recovery`, `t60-maintenance`, và diff trước đó của `main`) đã được xuất `.patch`/sao lưu file untracked tại:
+    `C:\Users\HUNG VO\.gemini\antigravity\brain\ce42f47b-1fb2-4984-8a5c-d72502034ece\scratch\worktree-backups\`
+- Tồn đọng / Tiếp theo:
+  - `main` cục bộ đang ahead `origin/main` (cần người dùng quyết định khi nào push lên GitHub hoặc mở PR).
+  - `CUNG_TEA_MANAGER_BUSINESS_SPEC_V2.0.md` vẫn giữ nguyên chỉnh sửa có sẵn ngoài phạm vi; `.pnpm-store/` giữ nguyên làm store pnpm local.
+  - Xem xét tích hợp lần lượt các `.patch` đã bảo toàn (`inventory-history-separation`, `delete-confirm-1213`, `v25-ui`, `t87`, `t88-payslip`, `t61`) khi cần.
+
+## Tối ưu giao diện Kho, Sửa/Xóa mặt hàng (14/12/2026)
+
+- Phụ trách: Antigravity. Trạng thái: đã hoàn thiện và kiểm thử bản local (`http://localhost:3000`); chưa commit, chưa push; chưa triển khai lại production (production đang ở bản rollback `91e3ad94-fabd-4986-b73c-f71a123ba1f6` — `STOCK-UNIT-1213`). Nhánh `main`, commit cơ sở `0842f122`.
+- Phạm vi:
+  - `apps/api/src/services.ts`, `apps/api/src/openapi.ts`: thêm endpoint `DELETE /api/v1/ingredients/:id` kiểm tra ràng buộc tham chiếu (`409 CONFLICT` nếu đã có giao dịch/phiếu/công thức/mẫu kiểm kê) và dọn công thức sở hữu.
+  - `apps/web/src/features/stock-page.tsx`: thêm nút `Xóa` và hộp thoại xác nhận (xóa hẳn hoặc chuyển ngừng sử dụng khi đã có lịch sử); đồng bộ hộp thoại `Sửa` theo mẫu `Tạo mới` (hiện đầy đủ quy đổi, tồn kho/giá nhập và công thức); giữ `Chi phí khác mỗi mẻ (đ)` cho Thành phẩm; bỏ `Đơn vị đóng gói` & `Định lượng mỗi gói` ở Thành phẩm, bỏ `Tồn mục tiêu` và `Thứ tự kiểm kê` khỏi form; hiển thị/nhập `Tồn tối thiểu` theo đơn vị đóng gói; đổi nhãn Nguyên liệu sang `Giá tồn kho` và `Giá nhập / gói`; đổi mục `Khả dụng / Vật lý` trên thẻ Thành phẩm và Nguyên liệu sang `Tồn kho / Quy đổi` (hiển thị `đơn vị đóng gói / đơn vị cơ sở`), bỏ `/ Mục tiêu`.
+  - `apps/web/src/features/inventory-v25.tsx`: đổi cột bảng `Tối thiểu / Mục tiêu` thành `Tối thiểu`.
+  - `apps/web/src/style.css`: dùng `grid-template-rows: subgrid` cho `.prepared-stats div` để căn thẳng hàng nhãn và số liệu giữa các cột.
+  - `tests/inventory-catalog.test.ts`: bổ sung test cho `DELETE /api/v1/ingredients/:id`.
+  - Ghi chú: `CUNG_TEA_MANAGER_BUSINESS_SPEC_V2.0.md` có thay đổi từ trước, ngoài phạm vi tác vụ này.
+- Đã kiểm thử sau lần sửa cuối: `pnpm exec tsc --noEmit` đạt; `pnpm vitest run tests/inventory-catalog.test.ts` đạt (4/4); `pnpm build` đạt; `pnpm exec biome format --write` trên các file đã sửa đạt. Chưa chạy lại toàn bộ suite Vitest/Playwright E2E.
+- Nhiệm vụ kế tiếp để deploy:
+  1. Kiểm tra trực tiếp trên local (`http://localhost:3000`), rà soát lại dữ liệu `minimum` của các nguyên liệu hiện có trên production (tránh trường hợp `minimum` bị lưu theo giá trị đã chia hệ số quy đổi như `1/454`).
+  2. Tách nhánh/commit các file trong phạm vi (không commit `.pnpm-store/`, `.worktrees/` hay thay đổi ngoài phạm vi).
+  3. Chạy `pnpm exec wrangler deploy --env production --keep-vars` khi sẵn sàng phát hành.
+
 ## T126 — Mẫu kiểm kê theo giờ (13/12/2026)
 
 - Phụ trách: Codex. Trạng thái: đã hoàn thiện và kiểm thử demo local; chưa push, chưa triển khai production theo yêu cầu. Nhánh `codex/t126-stocktake-templates`, worktree `C:/Users/HUNG VO/.codex/worktrees/t126-stocktake-templates/cungteamanager`; commit test RED `da8b04a7`, mã `dd87670b`, cơ sở `308c85b4` (PR #9 chưa gộp vào main).
