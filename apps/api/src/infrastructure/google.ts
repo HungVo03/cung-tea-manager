@@ -992,6 +992,10 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet
         row[column] = ''
       }
     }
+    if (table === 'Recipes') {
+      row.instructions ??= ''
+      row.storageGuide ??= ''
+    }
     if (table === 'StockReportDetails') {
       const qtyStatus = (row.quantityStatus ?? 'ENOUGH') as 'ENOUGH' | 'LOW' | 'OUT'
       row.quantityStatus = qtyStatus
