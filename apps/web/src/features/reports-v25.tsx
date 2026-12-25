@@ -82,9 +82,7 @@ export function ReportsV25({ data, token, flash, go }: PageProps & { go: (route:
   })
   const nameById = new Map(data.employees.map((employee) => [employee.id, employee.name]))
   const itemById = new Map(data.ingredients.map((item) => [item.id, item.name]))
-  const groups = [
-    ...new Set(data.ingredients.filter((item) => item.active).map((item) => item.group.trim()).filter(Boolean)),
-  ].sort()
+  const groups = [...new Set(data.ingredients.map((item) => item.group))].sort()
   function format(key: string, row: Record<string, unknown>) {
     const value = row[key]
     if (key === 'itemName') return String(value ?? itemById.get(String(row.itemId)) ?? '—')
