@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Coffee,
   ExternalLink,
+  Info,
   LayoutGrid,
   LogOut,
   RefreshCw,
@@ -50,83 +51,179 @@ export function AppSelectorPage({
 
   return (
     <div className="app-switch-shell">
-      <header className="app-switch-topbar">
-        <div className="app-switch-brand">
-          <span className="brand-icon" aria-hidden="true">
-            {data.settings?.logoUrl ? (
-              <img src={data.settings.logoUrl} alt="" className="store-logo" decoding="async" />
-            ) : (
-              <Coffee size={20} strokeWidth={1.75} />
-            )}
-          </span>
-          <div className="app-switch-brand-text">
-            <strong>{data.settings?.name ?? 'Cưng Tea'}</strong>
-            <small>
-              {data.me.name} · {roleName}
-            </small>
+      <header className="app-switch-hero">
+        <svg
+          className="app-switch-hero-watermark"
+          viewBox="0 0 260 220"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M235 12C185 38 148 82 128 142M248 76C204 86 168 112 142 152M210 24C198 50 180 68 158 78M172 48C178 24 196 10 218 6M152 88C136 68 134 42 144 22M146 118C122 110 100 116 84 134M166 124C160 150 174 174 196 184M202 108C214 130 232 144 256 148M188 76C208 62 232 60 254 68"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M208 26C190 22 175 31 171 49C189 53 204 44 208 26ZM145 25C130 39 131 61 146 76C161 62 160 40 145 25ZM198 76C192 94 202 111 220 117C226 99 216 82 198 76ZM127 113C108 111 92 124 89 143C108 145 124 132 127 113ZM168 128C152 142 153 165 168 180C184 166 183 143 168 128Z"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+        </svg>
+
+        <div className="app-switch-hero-inner">
+          <div className="app-switch-topbar">
+            <div className="app-switch-brand">
+              <span className="app-switch-brand-icon" aria-hidden="true">
+                {data.settings?.logoUrl ? (
+                  <img src={data.settings.logoUrl} alt="" className="store-logo" decoding="async" />
+                ) : (
+                  <Coffee size={21} strokeWidth={1.9} />
+                )}
+              </span>
+              <div className="app-switch-brand-text">
+                <strong>{data.settings?.name ?? 'Cưng Tea'}</strong>
+                <small>
+                  {data.me.name} · {roleName}
+                </small>
+              </div>
+            </div>
+            <div className="app-switch-actions">
+              <button type="button" className="app-switch-logout-btn" onClick={onLogout}>
+                <LogOut size={16} aria-hidden="true" />
+                <span>Đăng xuất</span>
+              </button>
+            </div>
           </div>
-        </div>
-        <div className="app-switch-actions">
-          <button type="button" className="app-switch-link-btn is-ghost" onClick={onLogout}>
-            <LogOut size={16} aria-hidden="true" />
-            <span>Đăng xuất</span>
-          </button>
+
+          <div className="app-switch-intro">
+            <p className="app-switch-eyebrow">
+              <Store size={14} aria-hidden="true" />
+              <span>Trang chủ ứng dụng</span>
+            </p>
+            <h1>Chọn không gian làm việc</h1>
+            <p className="app-switch-subtitle">
+              Chào {data.me.name}, chọn phân hệ bạn muốn sử dụng ngay bây giờ.
+            </p>
+          </div>
         </div>
       </header>
 
       <main className="app-switch-main">
-        <div className="app-switch-intro">
-          <p className="app-switch-eyebrow">
-            <Store size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
-            Trang chủ ứng dụng
-          </p>
-          <h1>Chọn không gian làm việc</h1>
-          <p>Chào {data.me.name}, chọn phân hệ bạn muốn sử dụng ngay bây giờ.</p>
-        </div>
-
         <section className="app-switch-grid" aria-label="Danh sách phân hệ">
-          <button type="button" className="app-switch-card" onClick={onSelectManager}>
+          <button
+            type="button"
+            className="app-switch-card is-manager"
+            onClick={onSelectManager}
+          >
+            <svg
+              className="app-switch-card-watermark"
+              viewBox="0 0 120 120"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M110 14C80 28 58 54 44 92M102 38C82 40 66 50 56 66M86 24C74 18 62 20 54 30M72 44C58 38 44 44 38 56M88 54C96 66 94 82 84 92"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M90 22C74 20 62 30 60 44C74 46 88 36 90 22ZM68 48C54 46 42 54 40 68C54 70 66 62 68 48ZM88 56C76 66 76 80 86 92C98 82 98 68 88 56Z"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinejoin="round"
+              />
+            </svg>
+
             <span className="app-switch-card-icon" aria-hidden="true">
-              <LayoutGrid size={24} strokeWidth={1.75} />
+              <LayoutGrid size={22} strokeWidth={1.85} />
             </span>
+
             <div className="app-switch-card-body">
               <strong>Quản lý tài nguyên</strong>
-              <span>Nhân sự, lịch ca, chấm công, checklist, kho nguyên liệu và báo cáo vận hành.</span>
+              <p>Nhân sự, lịch ca, chấm công, checklist, kho nguyên liệu và báo cáo vận hành.</p>
             </div>
-            <div className="app-switch-card-foot">
+
+            <div className="app-switch-chips" aria-hidden="true">
+              <span className="app-switch-chip">Nhân sự</span>
+              <span className="app-switch-chip">Lịch ca</span>
+              <span className="app-switch-chip">Kho nguyên liệu</span>
+              <span className="app-switch-chip">Vận hành</span>
+            </div>
+
+            <span className="app-switch-card-cta">
               <span>Mở phân hệ</span>
-              <ArrowRight size={16} aria-hidden="true" />
-            </div>
+              <ArrowRight size={17} aria-hidden="true" />
+            </span>
           </button>
 
           <button
             type="button"
-            className="app-switch-card"
+            className="app-switch-card is-pos"
             onClick={isOwner ? onSelectPosAdmin : undefined}
             disabled={!isOwner}
             aria-disabled={!isOwner}
           >
+            <svg
+              className="app-switch-card-watermark"
+              viewBox="0 0 120 120"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M28 44H92L86 100H34L28 44Z"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M44 44V34C44 25.1634 51.1634 18 60 18C68.8366 18 76 25.1634 76 34V44"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+              />
+              <path
+                d="M46 62C46 69.732 52.268 76 60 76C67.732 76 74 69.732 74 62"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+              />
+            </svg>
+
             <span className="app-switch-card-icon is-pos" aria-hidden="true">
-              <ShoppingBag size={24} strokeWidth={1.75} />
+              <ShoppingBag size={22} strokeWidth={1.85} />
             </span>
+
             <div className="app-switch-card-body">
               <strong>Quản lý bán hàng</strong>
-              <span>Đơn hàng, thực đơn, khuyến mãi, voucher, báo cáo doanh thu và quản trị POS.</span>
+              <p>Đơn hàng, thực đơn, khuyến mãi, voucher, báo cáo doanh thu và quản trị POS.</p>
             </div>
-            <div className="app-switch-card-foot">
-              {isOwner ? (
-                <>
-                  <span>Mở quản trị POS</span>
-                  <ArrowRight size={16} aria-hidden="true" />
-                </>
-              ) : (
-                <span className="app-switch-badge">Chỉ dành cho Chủ quán</span>
-              )}
+
+            <div className="app-switch-chips is-pos" aria-hidden="true">
+              <span className="app-switch-chip">Đơn hàng</span>
+              <span className="app-switch-chip">Thực đơn</span>
+              <span className="app-switch-chip">Voucher</span>
+              <span className="app-switch-chip">POS</span>
             </div>
+
+            {isOwner ? (
+              <span className="app-switch-card-cta is-pos">
+                <span>Mở quản trị POS</span>
+                <ArrowRight size={17} aria-hidden="true" />
+              </span>
+            ) : (
+              <span className="app-switch-card-cta is-disabled">
+                <span>Chỉ dành cho Chủ quán</span>
+              </span>
+            )}
           </button>
         </section>
 
         <div className="app-switch-footer-note">
+          <Info size={16} aria-hidden="true" />
           <span>Bạn có thể quay lại trang chọn này bất cứ lúc nào từ cả hai phân hệ.</span>
         </div>
       </main>
