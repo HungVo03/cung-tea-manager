@@ -309,31 +309,6 @@ export function PosAdminEmbedPage({
 
   return (
     <div className="pos-embed-shell">
-      <header className="pos-embed-bar">
-        <div className="pos-embed-bar-left">
-          <button type="button" className="app-switch-link-btn" onClick={handleBack}>
-            <ArrowLeft size={16} aria-hidden="true" />
-            <span>Quay lại</span>
-          </button>
-          <span className="pos-embed-title">Quản lý bán hàng</span>
-        </div>
-        <div className="app-switch-actions">
-          <button
-            type="button"
-            className="app-switch-link-btn is-ghost"
-            onClick={handleRetry}
-            aria-label="Tải lại Quản lý bán hàng"
-            title="Tải lại"
-          >
-            <RefreshCw size={15} aria-hidden="true" />
-          </button>
-          <button type="button" className="app-switch-link-btn is-ghost" onClick={handleLogout}>
-            <LogOut size={15} aria-hidden="true" />
-            <span>Đăng xuất</span>
-          </button>
-        </div>
-      </header>
-
       <div className="pos-embed-stage">
         {canSendTokenToPosAdmin(data.me.role, token) && (
           <iframe
@@ -356,6 +331,12 @@ export function PosAdminEmbedPage({
               <div className="pos-embed-spinner" aria-hidden="true" />
               <h2>Đang mở Quản lý bán hàng…</h2>
               <p>Đang xác thực phiên Chủ quán an toàn.</p>
+              <div className="pos-embed-card-actions">
+                <button type="button" className="app-switch-link-btn is-ghost" onClick={handleBack}>
+                  <ArrowLeft size={15} aria-hidden="true" />
+                  <span>Quay lại</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
