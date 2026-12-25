@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Coffee,
+  ExternalLink,
   LayoutGrid,
   LogOut,
   RefreshCw,
@@ -369,6 +370,15 @@ export function PosAdminEmbedPage({
                   <RefreshCw size={15} aria-hidden="true" />
                   <span>Thử lại</span>
                 </button>
+                <a
+                  className="app-switch-link-btn is-ghost"
+                  href={posAdminOrigin}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <ExternalLink size={15} aria-hidden="true" />
+                  <span>Mở POS Admin riêng</span>
+                </a>
                 <button type="button" className="app-switch-link-btn is-ghost" onClick={handleBack}>
                   <ArrowLeft size={15} aria-hidden="true" />
                   <span>Về trang chọn</span>
