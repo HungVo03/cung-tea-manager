@@ -1,3 +1,4 @@
+import { displayStockQty, stockToBaseQty, stockUnit } from './stock-unit'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -24,6 +25,8 @@ import {
 } from 'lucide-react'
 import {
   checklistApplies,
+  isDailyChecklist,
+  stockTemplateOpensAt,
   isStockBatchShiftId,
   type ShiftView,
   type Tables,
@@ -156,7 +159,8 @@ export function Employees({
   const [avatarUrl, setAvatarUrl] = useState('')
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [detail, setDetail] = useState<Tables['Employees'][number]>()
-  const [accountAction, setAccountAction] = useState<'reset' | 'deactivate'>()
+  const [accountAction, setAccountAction] = useState<'reset' | 'deactivate' | 'delete'>()
+  const [deleteConfirmation, setDeleteConfirmation] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
   const close = () => {
     setEditing(undefined)
@@ -534,7 +538,7 @@ export function Employees({
               </Button>
             </div>
           )}
-          {data.me.role === 'OWNER' && detail.role !== 'OWNER' && detail.employmentStatus !== 'PENDING' && (
+          {data.me.role === 'OWNER' && detail.role !== 'OWNER' && (
             <div className="actions">
               {production && identity && detail.active && (
                 <Button variant="secondary" onClick={() => setAccountAction('reset')}>
@@ -543,29 +547,55 @@ export function Employees({
               )}
               {detail.employmentStatus !== 'LEFT' && (
                 <Button variant="secondary" onClick={() => setAccountAction('deactivate')}>
-                  Xóa tài khoản
+                  Xóa mềm
                 </Button>
               )}
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setDeleteConfirmation('')
+                  setAccountAction('delete')
+                }}
+              >
+                Xóa vĩnh viễn
+              </Button>
             </div>
           )}
         </EmployeeDetail>
       )}
       {detail && accountAction && (
         <Dialog
-          title={accountAction === 'reset' ? 'Cấp lại mật khẩu' : 'Xóa tài khoản'}
+          title={
+            accountAction === 'reset'
+              ? 'Cấp lại mật khẩu'
+              : accountAction === 'delete'
+                ? 'Xóa vĩnh viễn nhân viên'
+                : 'Xóa mềm nhân viên'
+          }
           onClose={() => setAccountAction(undefined)}
         >
           <p>
             {accountAction === 'reset'
               ? `Gửi liên kết đặt lại mật khẩu đến ${detail.email}?`
-              : `Ngừng đăng nhập của ${detail.name}? Lịch sử ca làm, chấm công và lương vẫn được giữ lại.`}
+              : accountAction === 'delete'
+                ? `Xóa vĩnh viễn ${detail.name}, tài khoản đăng nhập và lịch sử cá nhân. Giao dịch kho chung được giữ lại và ẩn danh người thực hiện. Bản sao lưu và lịch sử phiên bản cũ vẫn có thể chứa dữ liệu này. Thao tác không thể hoàn tác. Nhập XÓA để xác nhận.`
+                : `Ngừng đăng nhập của ${detail.name}? Lịch sử ca làm, chấm công và lương vẫn được giữ lại.`}
           </p>
+          {accountAction === 'delete' && (
+            <Field label="Nhập XÓA để xác nhận">
+              <input
+                value={deleteConfirmation}
+                onChange={(event) => setDeleteConfirmation(event.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+          )}
           <div className="actions">
             <Button variant="secondary" onClick={() => setAccountAction(undefined)} disabled={accountBusy}>
               Hủy
             </Button>
             <Button
-              disabled={accountBusy}
+              disabled={accountBusy || (accountAction === 'delete' && deleteConfirmation !== 'XÓA')}
               onClick={() => {
                 setAccountBusy(true)
                 const action =
@@ -579,7 +609,10 @@ export function Employees({
                           flash(error.message, true)
                           return false
                         })
-                    : save(`account-deactivate/${detail.id}`, { version: detail.version })
+                    : save(
+                        `${accountAction === 'delete' ? 'account-delete' : 'account-deactivate'}/${detail.id}`,
+                        { version: detail.version },
+                      )
                 void action
                   .then((success) => {
                     if (success) {
@@ -1419,8 +1452,8 @@ export function Shifts(props: PageProps & { initialTab?: string }) {
                       {t.start} – {t.end} · {t.capacity} người · {dayText}
                     </small>
                     <small>
-                      {data.checklists.find((c) => c.templateId === t.id && c.active)?.name ??
-                        'Chưa gắn checklist'}
+                      {data.checklists.find((c) => !isDailyChecklist(c) && c.templateId === t.id && c.active)
+                        ?.name ?? 'Chưa gắn checklist'}
                     </small>
                   </div>
                   <div className="actions">
@@ -2725,9 +2758,17 @@ export function Payroll({ data, save, token, flash }: PageProps) {
   const totalBonus = rows.reduce((sum, row) => sum + row.bonus, 0)
   const totalAdjustment = rows.reduce((sum, row) => sum + row.adjustment, 0)
   const totalIncome = rows.reduce((sum, row) => sum + row.total, 0)
-  const myRate = data.rates
-    .filter((r) => r.employeeId === data.me.id && r.effective <= data.today)
-    .sort((a, b) => b.effective.localeCompare(a.effective))[0]
+  const effectiveRates = data.rates.filter((r) =>
+    r.effectiveAt ? Date.parse(r.effectiveAt) <= Date.now() : r.effective <= data.today,
+  )
+  const myRate = [data.me.id, undefined]
+    .map(
+      (employeeId) =>
+        effectiveRates
+          .filter((r) => r.employeeId === employeeId)
+          .sort((a, b) => (b.effectiveAt ?? b.effective).localeCompare(a.effectiveAt ?? a.effective))[0],
+    )
+    .find(Boolean)
   return (
     <Panel className={staff ? 'staff-payroll' : undefined}>
       <SectionTitle
@@ -3296,6 +3337,15 @@ export function Today({ data, save, token, flash }: PageProps) {
   const [photoBusy, setPhotoBusy] = useState(false)
   const [outReason, setOutReason] = useState('')
   const [todayTab, setTodayTab] = useState<'stock' | 'clean'>('stock')
+  const [selectedTemplateId, setSelectedTemplateId] = useState('')
+  const [currentTime, setCurrentTime] = useState(() => Date.parse(data.now))
+  useEffect(() => {
+    const serverTime = Date.parse(data.now)
+    const started = Date.now()
+    setCurrentTime(serverTime)
+    const timer = window.setInterval(() => setCurrentTime(serverTime + Date.now() - started), 1000)
+    return () => window.clearInterval(timer)
+  }, [data.now])
   const [stockFilter, setStockFilter] = useState('Tất cả')
   const [stockSearch, setStockSearch] = useState('')
   const [openIngredient, setOpenIngredient] = useState<string>()
@@ -3395,15 +3445,38 @@ export function Today({ data, save, token, flash }: PageProps) {
     return r?.status !== 'DONE' && r?.status !== 'REVIEW'
   }).length
   const isLastInShift = shift ? (data.shiftTeammatesWorking?.[shift.id] ?? 0) === 0 : false
-  const stockReport = data.reports.find((r) => r.shiftId === shift?.id && r.employeeId === data.me.id)
+  const stockTemplates = data.stockCountTemplates ?? []
+  const selectedTemplate = stockTemplates.find((item) => item.id === selectedTemplateId)
+  const showStockDetails = stockTemplates.length === 0 || Boolean(selectedTemplate)
+  const templateLocked = Boolean(
+    shift && selectedTemplate && currentTime < Date.parse(stockTemplateOpensAt(selectedTemplate, shift)),
+  )
+  const stockReport = data.reports.find(
+    (r) => r.shiftId === shift?.id && r.employeeId === data.me.id && r.templateId === selectedTemplate?.id,
+  )
+  const missingTemplateItems = Boolean(
+    selectedTemplate &&
+      !stockReport?.assignedIngredientIds?.length &&
+      selectedTemplate.ingredientIds.some(
+        (id) => !data.ingredients.some((item) => item.id === id && item.active),
+      ),
+  )
   const submittedStock = stockReport ? data.stock.filter((x) => x.reportId === stockReport.id) : []
   const assignedIds = stockReport?.assignedIngredientIds
   const activeIngredients = data.ingredients
-    .filter((x) => (assignedIds ? assignedIds.includes(x.id) : x.active && x.staffCountEnabled !== false))
+    .filter((x) =>
+      assignedIds
+        ? assignedIds.includes(x.id)
+        : selectedTemplate
+          ? x.active && selectedTemplate.ingredientIds.includes(x.id)
+          : x.active && x.staffCountEnabled !== false,
+    )
     .sort((a, b) =>
       assignedIds
         ? assignedIds.indexOf(a.id) - assignedIds.indexOf(b.id)
-        : (a.order ?? 99999) - (b.order ?? 99999),
+        : selectedTemplate
+          ? selectedTemplate.ingredientIds.indexOf(a.id) - selectedTemplate.ingredientIds.indexOf(b.id)
+          : (a.order ?? 99999) - (b.order ?? 99999),
     )
   const stock = Boolean(stockReport && stockReport.reportStatus !== 'DRAFT')
   const savedDraft = new Map(
@@ -3431,7 +3504,7 @@ export function Today({ data, save, token, flash }: PageProps) {
     setOpenIngredient(undefined)
     setCustomQuantity('')
     setUndo(undefined)
-  }, [shift?.id])
+  }, [shift?.id, selectedTemplate?.id])
   useEffect(() => {
     if (!undo) return
     const timeout = window.setTimeout(() => setUndo(undefined), Math.max(0, undo.until - Date.now()))
@@ -3439,9 +3512,22 @@ export function Today({ data, save, token, flash }: PageProps) {
   }, [undo])
   const selectedIngredient = openIngredient ?? activeIngredients.find((x) => !getDraft(x.id).checked)?.id
   const selectQuantity = (id: string, quantity: number, quick = false) => {
-    if (sendingStock || stock || !Number.isFinite(quantity) || quantity < 0) return
+    if (
+      sendingStock ||
+      stock ||
+      templateLocked ||
+      missingTemplateItems ||
+      !Number.isFinite(quantity) ||
+      quantity < 0
+    )
+      return
     setUndo(quick ? { id, previous: stockDraft[id], until: Date.now() + undoDuration } : undefined)
-    const next = { ...stockDraft, [id]: { ...getDraft(id), quantity, checked: true } }
+    const item = activeIngredients.find((entry) => entry.id === id)
+    if (!item) return
+    const next = {
+      ...stockDraft,
+      [id]: { ...getDraft(id), quantity: stockToBaseQty(quantity, item), checked: true },
+    }
     setStockDraft(next)
     setOpenIngredient(
       activeIngredients.find((x) => x.id !== id && !next[x.id]?.checked && !getDraft(x.id).checked)?.id ?? '',
@@ -3489,11 +3575,21 @@ export function Today({ data, save, token, flash }: PageProps) {
   const lowCount = amounts.filter((x) => x.checked && x.status === 'LOW').length
   const stockRemaining = stockTotal - stockDone
   const sendStock = async (draft = false) => {
-    if (!shift || stock || (!draft && stockRemaining > 0) || !stockTotal || sendingStock) return
+    if (
+      !shift ||
+      stock ||
+      templateLocked ||
+      missingTemplateItems ||
+      (!draft && stockRemaining > 0) ||
+      !stockTotal ||
+      sendingStock
+    )
+      return
     setSendingStock(true)
     try {
       const saved = await save('stock-reports', {
         shiftId: shift.id,
+        ...(selectedTemplate ? { templateId: selectedTemplate.id } : {}),
         reportStatus: draft ? 'DRAFT' : 'SUBMITTED',
         items: activeIngredients
           .filter((item) => getDraft(item.id).checked)
@@ -3502,7 +3598,10 @@ export function Today({ data, save, token, flash }: PageProps) {
             return { ingredientId: item.id, quantity: value.quantity, good: value.good, note: value.note }
           }),
       })
-      if (saved) setUndo(undefined)
+      if (saved) {
+        setUndo(undefined)
+        setStockDraft({})
+      }
     } finally {
       setSendingStock(false)
     }
@@ -3638,149 +3737,228 @@ export function Today({ data, save, token, flash }: PageProps) {
       </div>
       {todayTab === 'stock' ? (
         <>
-          {shift && (
-            <div className="staff-stock-controls tab-motion">
-              <label className="staff-stock-search">
-                <Search size={18} aria-hidden="true" />
-                <input
-                  type="search"
-                  aria-label="Tìm nguyên liệu"
-                  placeholder="Tìm nguyên liệu"
-                  value={stockSearch}
-                  onChange={(e) => {
-                    setStockSearch(e.target.value)
-                    setCustomQuantity('')
-                  }}
-                />
-              </label>
-              <fieldset className="staff-pills" aria-label="Lọc nguyên liệu">
-                {['Tất cả', 'Chưa kiểm', 'Sắp hết'].map((filter) => (
+          {shift && stockTemplates.length > 0 && (
+            <div className="staff-stock-templates" aria-label="Mẫu kiểm kê">
+              {stockTemplates.map((template) => {
+                const expanded = selectedTemplate?.id === template.id
+                const locked = currentTime < Date.parse(stockTemplateOpensAt(template, shift))
+                const report = data.reports.find(
+                  (item) =>
+                    item.shiftId === shift.id &&
+                    item.employeeId === data.me.id &&
+                    item.templateId === template.id,
+                )
+                return (
                   <button
                     type="button"
-                    key={filter}
-                    aria-pressed={stockFilter === filter}
+                    key={template.id}
+                    className="staff-stock-template"
+                    aria-expanded={expanded}
                     onClick={() => {
-                      setStockFilter(filter)
+                      if (
+                        !stock &&
+                        Object.keys(stockDraft).length &&
+                        !window.confirm('Dữ liệu chưa lưu sẽ mất. Đổi mẫu kiểm kê?')
+                      )
+                        return
+                      setSelectedTemplateId(expanded ? '' : template.id)
+                      setStockDraft({})
                       setOpenIngredient(undefined)
-                      setCustomQuantity('')
+                      setUndo(undefined)
+                      setStockFilter('Tất cả')
+                      setStockSearch('')
                     }}
                   >
-                    {filter}
+                    <span>
+                      <strong>{template.name}</strong>
+                      <small>
+                        {locked
+                          ? `Mở lúc ${template.openTime}`
+                          : `Từ ${template.openTime} · ${template.ingredientIds.length} nguyên liệu`}
+                      </small>
+                    </span>
+                    <span className="staff-stock-template-status">
+                      {report?.reportStatus === 'SUBMITTED'
+                        ? 'Chờ duyệt'
+                        : report?.reportStatus === 'RECONCILED'
+                          ? 'Đã duyệt'
+                          : report &&
+                              data.stock.some(
+                                (line) =>
+                                  line.reportId === report.id && line.reconcileStatus === 'RECOUNT_REQUIRED',
+                              )
+                            ? 'Cần kiểm lại'
+                            : report?.reportStatus === 'DRAFT'
+                              ? 'Đã lưu nháp'
+                              : locked
+                                ? 'Chưa đến giờ'
+                                : 'Kiểm kê'}
+                      <ChevronDown size={18} aria-hidden="true" className={expanded ? 'is-open' : ''} />
+                    </span>
                   </button>
-                ))}
-              </fieldset>
-            </div>
-          )}
-          <div
-            className={`today-hint tab-motion ${outCount + lowCount ? 'warning' : stockDone === stockTotal && stockTotal ? 'success' : ''}`}
-          >
-            {outCount + lowCount
-              ? `${outCount} mục hết, ${lowCount} mục thấp — sẽ báo quản lý khi gửi.`
-              : stockDone === stockTotal && stockTotal
-                ? 'Đã kiểm xong, không có mục thiếu.'
-                : 'Nhập số lượng thực tế cho từng mặt hàng, sau đó gửi báo cáo để quản lý duyệt.'}
-          </div>
-          {!shift ? (
-            <Empty>Bạn chưa có ca làm hôm nay.</Empty>
-          ) : (
-            <div className="today-stock-list tab-motion">
-              {!visibleAmounts.length && <Empty>Không có nguyên liệu phù hợp</Empty>}
-              {visibleAmounts.map((x) => {
-                const expanded = !stock && visibleIngredient === x.id
-                return (
-                  <div className="today-stock-item" key={x.id}>
-                    <button
-                      type="button"
-                      className="today-stock-heading"
-                      aria-expanded={!stock ? expanded : undefined}
-                      disabled={stock || sendingStock}
-                      onClick={() => {
-                        if (!stock) {
-                          setOpenIngredient(expanded ? '' : x.id)
-                          setCustomQuantity('')
-                        }
-                      }}
-                    >
-                      <span>
-                        <strong>{x.name}</strong>
-                        {(!x.checked || expanded) && (
-                          <small>
-                            Tối thiểu {x.minimum} {x.unit}
-                          </small>
-                        )}
-                      </span>
-                      <span className="staff-stock-result">
-                        {x.checked && (
-                          <span>
-                            {String(x.quantity).replace('.', ',')} {x.unit}
-                          </span>
-                        )}
-                        <span
-                          className={`today-stock-status ${x.checked ? x.status.toLowerCase() : 'unchecked'}`}
-                        >
-                          {!x.checked ? (
-                            'Chưa kiểm'
-                          ) : x.status === 'OUT' ? (
-                            'Hết'
-                          ) : x.status === 'LOW' ? (
-                            'Sắp hết'
-                          ) : (
-                            <>
-                              <Check size={14} aria-hidden="true" /> Đã kiểm
-                            </>
-                          )}
-                        </span>
-                        {!stock && x.checked && <Pencil size={14} aria-hidden="true" />}
-                      </span>
-                    </button>
-                    <div
-                      className="staff-stock-collapse"
-                      data-expanded={expanded}
-                      inert={!expanded || sendingStock}
-                    >
-                      <div>
-                        <div className="today-stock-editor">
-                          <strong>Số lượng thực tế ({x.unit})</strong>
-                          <div className="today-quick-grid">
-                            {[0, 0.5, 1, 2, 3, 5].map((quantity) => (
-                              <button
-                                type="button"
-                                key={quantity}
-                                aria-label={`${x.name}: ${quantity} ${x.unit}`}
-                                onClick={() => selectQuantity(x.id, quantity, true)}
-                              >
-                                {String(quantity).replace('.', ',')}
-                              </button>
-                            ))}
-                          </div>
-                          <form
-                            className="today-custom-quantity"
-                            onSubmit={(e) => {
-                              e.preventDefault()
-                              if (customQuantity !== '') selectQuantity(x.id, Number(customQuantity))
-                            }}
-                          >
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              min="0"
-                              step="any"
-                              required
-                              placeholder="Số khác..."
-                              aria-label={`Số lượng ${x.name}`}
-                              value={expanded ? customQuantity : ''}
-                              onChange={(e) => setCustomQuantity(e.target.value)}
-                            />
-                            <span>{x.unit}</span>
-                            {expanded && customQuantity !== '' && <Button type="submit">Lưu</Button>}
-                          </form>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
                 )
               })}
             </div>
+          )}
+          {showStockDetails && (
+            <>
+              {templateLocked && (
+                <p role="status">
+                  Mẫu {selectedTemplate?.name} mở lúc {selectedTemplate?.openTime}.
+                </p>
+              )}
+              {missingTemplateItems && (
+                <p role="status">
+                  Mẫu có mặt hàng không còn hoạt động. Vui lòng liên hệ chủ quán cập nhật mẫu.
+                </p>
+              )}
+              {shift && !templateLocked && !missingTemplateItems && (
+                <div className="staff-stock-controls tab-motion">
+                  <label className="staff-stock-search">
+                    <Search size={18} aria-hidden="true" />
+                    <input
+                      type="search"
+                      aria-label="Tìm nguyên liệu"
+                      placeholder="Tìm nguyên liệu"
+                      value={stockSearch}
+                      onChange={(e) => {
+                        setStockSearch(e.target.value)
+                        setCustomQuantity('')
+                      }}
+                    />
+                  </label>
+                  <fieldset className="staff-pills" aria-label="Lọc nguyên liệu">
+                    {['Tất cả', 'Chưa kiểm', 'Sắp hết'].map((filter) => (
+                      <button
+                        type="button"
+                        key={filter}
+                        aria-pressed={stockFilter === filter}
+                        onClick={() => {
+                          setStockFilter(filter)
+                          setOpenIngredient(undefined)
+                          setCustomQuantity('')
+                        }}
+                      >
+                        {filter}
+                      </button>
+                    ))}
+                  </fieldset>
+                </div>
+              )}
+              {!templateLocked && !missingTemplateItems && (
+                <div
+                  className={`today-hint tab-motion ${outCount + lowCount ? 'warning' : stockDone === stockTotal && stockTotal ? 'success' : ''}`}
+                >
+                  {outCount + lowCount
+                    ? `${outCount} mục hết, ${lowCount} mục thấp — sẽ báo quản lý khi gửi.`
+                    : stockDone === stockTotal && stockTotal
+                      ? 'Đã kiểm xong, không có mục thiếu.'
+                      : 'Nhập số lượng thực tế cho từng mặt hàng, sau đó gửi báo cáo để quản lý duyệt.'}
+                </div>
+              )}
+              {!shift ? (
+                <Empty>Bạn chưa có ca làm hôm nay.</Empty>
+              ) : templateLocked || missingTemplateItems ? null : (
+                <div className="today-stock-list tab-motion">
+                  {!visibleAmounts.length && <Empty>Không có nguyên liệu phù hợp</Empty>}
+                  {visibleAmounts.map((x) => {
+                    const expanded = !stock && visibleIngredient === x.id
+                    return (
+                      <div className="today-stock-item" key={x.id}>
+                        <button
+                          type="button"
+                          className="today-stock-heading"
+                          aria-expanded={!stock ? expanded : undefined}
+                          disabled={stock || sendingStock}
+                          onClick={() => {
+                            if (!stock) {
+                              setOpenIngredient(expanded ? '' : x.id)
+                              setCustomQuantity('')
+                            }
+                          }}
+                        >
+                          <span>
+                            <strong>{x.name}</strong>
+                            {(!x.checked || expanded) && (
+                              <small>
+                                Tối thiểu {displayStockQty(x.minimum, x)} {stockUnit(x)}
+                              </small>
+                            )}
+                          </span>
+                          <span className="staff-stock-result">
+                            {x.checked && (
+                              <span>
+                                {String(displayStockQty(x.quantity, x)).replace('.', ',')} {stockUnit(x)}
+                              </span>
+                            )}
+                            <span
+                              className={`today-stock-status ${x.checked ? x.status.toLowerCase() : 'unchecked'}`}
+                            >
+                              {!x.checked ? (
+                                'Chưa kiểm'
+                              ) : x.status === 'OUT' ? (
+                                'Hết'
+                              ) : x.status === 'LOW' ? (
+                                'Sắp hết'
+                              ) : (
+                                <>
+                                  <Check size={14} aria-hidden="true" /> Đã kiểm
+                                </>
+                              )}
+                            </span>
+                            {!stock && x.checked && <Pencil size={14} aria-hidden="true" />}
+                          </span>
+                        </button>
+                        <div
+                          className="staff-stock-collapse"
+                          data-expanded={expanded}
+                          inert={!expanded || sendingStock}
+                        >
+                          <div>
+                            <div className="today-stock-editor">
+                              <strong>Số lượng thực tế ({stockUnit(x)})</strong>
+                              <div className="today-quick-grid">
+                                {[0, 0.5, 1, 2, 3, 5].map((quantity) => (
+                                  <button
+                                    type="button"
+                                    key={quantity}
+                                    aria-label={`${x.name}: ${quantity} ${stockUnit(x)}`}
+                                    onClick={() => selectQuantity(x.id, quantity, true)}
+                                  >
+                                    {String(quantity).replace('.', ',')}
+                                  </button>
+                                ))}
+                              </div>
+                              <form
+                                className="today-custom-quantity"
+                                onSubmit={(e) => {
+                                  e.preventDefault()
+                                  if (customQuantity !== '') selectQuantity(x.id, Number(customQuantity))
+                                }}
+                              >
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min="0"
+                                  step="any"
+                                  required
+                                  placeholder="Số khác..."
+                                  aria-label={`Số lượng ${x.name}`}
+                                  value={expanded ? customQuantity : ''}
+                                  onChange={(e) => setCustomQuantity(e.target.value)}
+                                />
+                                <span>{stockUnit(x)}</span>
+                                {expanded && customQuantity !== '' && <Button type="submit">Lưu</Button>}
+                              </form>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </>
           )}
         </>
       ) : (
@@ -3811,6 +3989,9 @@ export function Today({ data, save, token, flash }: PageProps) {
                 >
                   <span>
                     {task.name}
+                    {tpl && isDailyChecklist(tpl) && (
+                      <small className="daily-task-note">Việc riêng hôm nay</small>
+                    )}
                     {task.instructions && <small>{task.instructions}</small>}
                     {result?.status === 'REWORK' && (
                       <small className="rework-note">
@@ -3838,7 +4019,7 @@ export function Today({ data, save, token, flash }: PageProps) {
           onUndo={undoQuantity}
         />
       )}
-      {shift && (
+      {shift && showStockDetails && !templateLocked && !missingTemplateItems && (
         <div className="today-sticky-footer">
           <button
             type="button"
@@ -4261,9 +4442,18 @@ export function History({ data, save, ...props }: PageProps) {
               <Package size={17} />
             </span>
             <div>
-              <h2>Kiểm kê nguyên liệu · {shortDate(report.date)}</h2>
+              <h2>
+                {report.templateName ?? 'Kiểm kê nguyên liệu'} · {shortDate(report.date)}
+              </h2>
               <p>
-                {stock.length} đã kiểm{low > 0 ? ` · ${low} sắp hết` : ''}
+                {report.reportStatus === 'SUBMITTED'
+                  ? 'Chờ duyệt'
+                  : report.reportStatus === 'RECONCILED'
+                    ? 'Đã duyệt'
+                    : stock.some((line) => line.reconcileStatus === 'RECOUNT_REQUIRED')
+                      ? 'Cần kiểm lại'
+                      : 'Bản nháp'}{' '}
+                · {stock.length} đã kiểm{low > 0 ? ` · ${low} sắp hết` : ''}
               </p>
             </div>
             <span className="staff-history-badge">{stock.length} đã kiểm</span>
@@ -4280,6 +4470,11 @@ export function History({ data, save, ...props }: PageProps) {
                   </span>
                   <strong>
                     {detail.quantity} {ingredient?.unit}
+                    {detail.confirmedQuantity != null && detail.confirmedQuantity !== detail.quantity && (
+                      <small>
+                        Quản lý xác nhận: {detail.confirmedQuantity} {ingredient?.unit}
+                      </small>
+                    )}
                   </strong>
                 </li>
               )
@@ -4549,6 +4744,7 @@ export function StockReports({ data }: { data: Workspace }) {
                   {isStockBatchShiftId(r.shiftId)
                     ? 'Nhập mẻ mới (Chủ quán)'
                     : (data.shifts.find((s) => s.id === r.shiftId)?.name ?? 'Ca làm')}
+                  {r.templateName && ` · ${r.templateName}`}
                 </option>
               ))}
             </select>

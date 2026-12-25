@@ -17,6 +17,8 @@ import {
   patchInputs,
   workspaceSchema,
   versionInput,
+  stockCountTemplatesInput,
+  stockCountTemplateSchema,
 } from '../../../packages/contracts/src/index.ts'
 
 export const prefix = '/api/v1'
@@ -190,7 +192,8 @@ export function openapi() {
           [pathId],
         )
     }
-    if (group === 'checklists' || group === 'shifts') item.delete = read(output, [pathId, idempotency])
+    if (group === 'checklists' || group === 'shifts' || group === 'ingredients')
+      item.delete = read(output, [pathId, idempotency])
     paths[path] = collection
     if (Object.keys(item).length) paths[`${path}/{id}`] = item
   }
@@ -202,6 +205,9 @@ export function openapi() {
       patch: write(patchInputs.me, entities.Employees),
     },
     [`${prefix}/workspace`]: { get: read(workspaceSchema) },
+    [`${prefix}/stock-count-templates`]: {
+      patch: write(stockCountTemplatesInput, z.object({ templates: z.array(stockCountTemplateSchema) })),
+    },
     [`${prefix}/config`]: { get: read(configSchema, [], []) },
     [`${prefix}/account-registration`]: {
       post: {
@@ -214,6 +220,9 @@ export function openapi() {
     [`${prefix}/account-login`]: { post: { ...login, parameters: [], security: [] } },
     [`${prefix}/account-deactivate/{id}`]: {
       post: write(versionInput, z.object({ deactivated: z.literal(true) }), [pathId]),
+    },
+    [`${prefix}/account-delete/{id}`]: {
+      post: write(versionInput, z.object({ deleted: z.literal(true) }), [pathId]),
     },
     [`${prefix}/openapi.json`]: {
       get: {

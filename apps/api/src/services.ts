@@ -6,7 +6,9 @@ import {
   employeeInput,
   attendanceApprovalInput,
   checklistDue,
+  isDailyChecklist,
   stockCountConfigInput,
+  stockCountTemplatesInput,
   catalogCreateInput,
   inputs,
   permissions,
@@ -95,6 +97,7 @@ const protectedFields = ['version', 'id', 'createdAt', 'updatedAt']
 export const writeRoutes = {
   me: ['PATCH'],
   'account-deactivate': ['POST'],
+  'account-delete': ['POST'],
   employees: ['POST', 'PATCH'],
   roles: ['POST', 'PATCH'],
   'shift-templates': ['POST', 'PATCH'],
@@ -112,7 +115,7 @@ export const writeRoutes = {
   'payslip-disputes': ['POST'],
   checklists: ['POST', 'PATCH', 'DELETE'],
   'checklist-results': ['POST', 'PATCH'],
-  ingredients: ['POST', 'PATCH'],
+  ingredients: ['POST', 'PATCH', 'DELETE'],
   'catalog-create': ['POST'],
   'inventory-adjustments': ['POST'],
   'inventory-reversals': ['POST'],
@@ -125,6 +128,7 @@ export const writeRoutes = {
   'stock-reports': ['POST'],
   'stock-report-reviews': ['POST'],
   'stock-count-config': ['PATCH'],
+  'stock-count-templates': ['PATCH'],
   'stock-batches': ['POST'],
   notifications: ['POST', 'PATCH'],
   devices: ['POST', 'PATCH'],
@@ -478,7 +482,9 @@ export function assertWriteAuthorized(
     requireThat(mode === 'demo', 'Chức năng chỉ khả dụng trong demo.', 404)
     return
   }
-  if (resource === 'restore' || resource === 'account-deactivate') return owner()
+  if (resource === 'restore' || resource === 'account-deactivate' || resource === 'account-delete')
+    return owner()
+  if (resource === 'stock-count-templates') return owner()
   if (resource === 'jobs' || resource === 'settings') return right('settings')
   if (resource === 'notifications') {
     if (method === 'POST') {
@@ -612,8 +618,8 @@ export function mutate(db: Tables, input: Mutation): unknown {
     requireThat(row, 'Không tìm thấy bản ghi.', 404)
     return row
   }
-  const insert = <T>(rows: T[], item: Omit<T, keyof ReturnType<typeof metadata>>) => {
-    const row = { ...item, ...metadata(undefined, now) } as T
+  const insert = <T>(rows: T[], item: Omit<T, keyof ReturnType<typeof metadata>>, customId?: string) => {
+    const row = { ...item, ...metadata(customId, now) } as T
     rows.push(row)
     return row
   }
@@ -756,16 +762,202 @@ export function mutate(db: Tables, input: Mutation): unknown {
     owner()
     const target = byId(db.Employees, id)
     requireThat(target.id !== me.id && target.role !== 'OWNER', 'Không thể xóa tài khoản chủ quán.', 400)
-    requireThat(
-      target.employmentStatus !== 'PENDING',
-      'Tài khoản chờ duyệt không thể xóa bằng thao tác này.',
-      409,
-    )
     update(target, { active: false, employmentStatus: 'LEFT', sessionRevokedAt: now })
     for (const device of db.Devices.filter((entry) => entry.employeeId === target.id && entry.active))
       update(device, { active: false }, false)
     audit(target.id, 'Ngừng tài khoản, giữ lịch sử')
     return { deactivated: true }
+  }
+  if (resource === 'account-delete') {
+    owner()
+    const target = byId(db.Employees, id)
+    requireThat(target.id !== me.id && target.role !== 'OWNER', 'Không thể xóa tài khoản chủ quán.', 400)
+    requireThat(
+      target.version === versionInput.parse(body).version,
+      'Dữ liệu đã thay đổi. Hãy tải lại và thử lại.',
+    )
+    const employeeId = target.id
+    const affectedShifts = new Set(
+      db.ShiftRegistrations.filter((row) => row.employeeId === employeeId && row.status === 'CONFIRMED').map(
+        (row) => row.shiftId,
+      ),
+    )
+    const attendanceIds = new Set(
+      db.Attendance.filter((row) => row.employeeId === employeeId).map((row) => row.id),
+    )
+    const personalIds = new Set([employeeId, ...attendanceIds])
+    for (const table of [
+      db.Devices,
+      db.ShiftRegistrations,
+      db.AttendanceRequests,
+      db.SalaryRates,
+      db.PayrollDetails,
+      db.PayrollTransactions,
+      db.ChecklistResults,
+      db.Notifications,
+    ]) {
+      for (const row of table) if (row.employeeId === employeeId) personalIds.add(row.id)
+    }
+    const identityStrings = [target.name, target.email, target.phone, target.uid, target.code].filter(
+      (value): value is string => !!value && value.length >= 3,
+    )
+    const containsPersonalId = (value: unknown): boolean => {
+      if (typeof value === 'string') return personalIds.has(value) || identityStrings.includes(value)
+      if (Array.isArray(value)) return value.some(containsPersonalId)
+      if (value && typeof value === 'object') return Object.values(value).some(containsPersonalId)
+      return false
+    }
+    const redactText = (text: string) =>
+      identityStrings.reduce((value, identifier) => value.replaceAll(identifier, '[đã xóa]'), text)
+    db.Employees = db.Employees.filter((row) => row.id !== employeeId)
+    db.Devices = db.Devices.filter((row) => row.employeeId !== employeeId)
+    db.ShiftRegistrations = db.ShiftRegistrations.filter((row) => row.employeeId !== employeeId)
+    db.Attendance = db.Attendance.filter((row) => row.employeeId !== employeeId)
+    db.AttendanceRequests = db.AttendanceRequests.filter(
+      (row) => row.employeeId !== employeeId && (!row.attendanceId || !attendanceIds.has(row.attendanceId)),
+    )
+    db.SalaryRates = db.SalaryRates.filter((row) => row.employeeId !== employeeId)
+    db.PayrollDetails = db.PayrollDetails.filter(
+      (row) => row.employeeId !== employeeId && !attendanceIds.has(row.attendanceId),
+    )
+    db.PayrollTransactions = db.PayrollTransactions.filter((row) => row.employeeId !== employeeId)
+    db.ChecklistResults = db.ChecklistResults.filter((row) => row.employeeId !== employeeId)
+    db.Notifications = db.Notifications.filter((row) => row.employeeId !== employeeId)
+    db.Operations = db.Operations.filter(
+      (row) => row.employeeId !== employeeId && !containsPersonalId(row.result),
+    )
+    db.AuditLogs = db.AuditLogs.filter(
+      (row) => row.employeeId !== employeeId && !personalIds.has(row.subject),
+    )
+    const touched = (row: { version: number; updatedAt: string }) => {
+      row.version += 1
+      row.updatedAt = now
+    }
+    for (const row of db.StockReports) {
+      if (row.employeeId === employeeId || row.reviewedBy === employeeId) {
+        if (row.employeeId === employeeId) row.employeeId = 'system'
+        if (row.reviewedBy === employeeId) delete row.reviewedBy
+        touched(row)
+      }
+    }
+    for (const row of db.StockReportDetails) {
+      const note = redactText(row.note)
+      if (row.reviewedBy === employeeId || note !== row.note) {
+        if (row.reviewedBy === employeeId) delete row.reviewedBy
+        row.note = note
+        touched(row)
+      }
+    }
+    for (const row of db.InventoryMovements) {
+      const reason = redactText(row.reason)
+      if (row.actorId === employeeId || reason !== row.reason) {
+        if (row.actorId === employeeId) row.actorId = 'system'
+        row.reason = reason
+        touched(row)
+      }
+    }
+    for (const row of db.InventoryDocuments) {
+      let changed = false
+      if (row.actorId === employeeId) {
+        row.actorId = 'system'
+        changed = true
+      }
+      const note = redactText(row.note)
+      if (row.note !== note) {
+        row.note = note
+        changed = true
+      }
+      for (const line of row.lines) {
+        for (const key of ['reviewedBy', 'employeeId', 'actorId']) {
+          if (line[key] === employeeId) {
+            delete line[key]
+            changed = true
+          }
+        }
+        for (const [key, value] of Object.entries(line)) {
+          if (typeof value !== 'string') continue
+          const redacted = redactText(value)
+          if (redacted !== value) {
+            line[key] = redacted
+            changed = true
+          }
+        }
+      }
+      if (changed) touched(row)
+    }
+    for (const row of db.ShiftRegistrations) {
+      if (row.cancelReviewedBy === employeeId) {
+        delete row.cancelReviewedBy
+        touched(row)
+      }
+    }
+    for (const row of db.AttendanceRequests) {
+      if (row.reviewedBy === employeeId) {
+        delete row.reviewedBy
+        touched(row)
+      }
+    }
+    for (const row of db.Attendance) {
+      if (row.approval?.reviewedBy === employeeId) {
+        row.approval.reviewedBy = 'system'
+        touched(row)
+      }
+    }
+    for (const row of db.PayrollPeriods) {
+      if (row.confirmedBy === employeeId) {
+        delete row.confirmedBy
+        touched(row)
+      }
+    }
+    for (const row of db.PayrollTransactions) {
+      let changed = false
+      if (row.actorId === employeeId) {
+        row.actorId = 'system'
+        changed = true
+      }
+      if (row.reviewedBy === employeeId) {
+        delete row.reviewedBy
+        changed = true
+      }
+      if (changed) touched(row)
+    }
+    for (const row of db.ChecklistTemplates) {
+      if (row.assignedEmployeeId === employeeId) {
+        row.active = false
+        delete row.assignedEmployeeId
+        touched(row)
+      }
+    }
+    for (const row of db.PayrollDetails) {
+      let changed = false
+      for (const segment of row.rateSegments ?? []) {
+        if (segment.rateEmployeeId === employeeId) {
+          segment.rateEmployeeId = null
+          changed = true
+        }
+      }
+      if (changed) touched(row)
+    }
+    for (const row of db.Notifications) {
+      const title = redactText(row.title),
+        body = redactText(row.body)
+      if (title !== row.title || body !== row.body) {
+        row.title = title
+        row.body = body
+        touched(row)
+      }
+    }
+    for (const row of db.AuditLogs) {
+      const detail = redactText(row.detail)
+      if (detail !== row.detail) {
+        row.detail = detail
+        touched(row)
+      }
+    }
+    for (const shift of activeShifts(db).filter((row) => affectedShifts.has(row.id) && row.endsAt > now))
+      promoteWaitlist(shift)
+    audit('system', 'Xóa vĩnh viễn nhân viên và lịch sử cá nhân')
+    return { deleted: true }
   }
   if (resource === 'employees') {
     right(method === 'POST' ? 'employees.create' : 'employees.edit')
@@ -1004,7 +1196,15 @@ export function mutate(db: Tables, input: Mutation): unknown {
     if (method === 'POST') return insert(db.Shifts, payload)
     const row = byId(activeShifts(db), id),
       staff = activeRegistrations(db, row.id)
-    requireThat(!db.Attendance.some((a) => a.shiftId === row.id), 'Ca đã có dữ liệu chấm công.')
+    const attendance = db.Attendance.filter((a) => a.shiftId === row.id)
+    if (attendance.length) {
+      requireThat(!locked(row.date), 'Kỳ lương của ca này đã khóa.')
+      requireThat(
+        payload.templateId === row.templateId && payload.date === row.date && payload.name === row.name &&
+          payload.startsAt === row.startsAt && payload.capacity === row.capacity && payload.note === row.note,
+        'Ca đã có chấm công, chỉ được thay đổi giờ kết thúc.',
+      )
+    }
     requireThat(
       staff.length <= payload.capacity &&
         !staff.some((r) => overlapFor(r.employeeId, { ...row, ...payload })),
@@ -1019,6 +1219,8 @@ export function mutate(db: Tables, input: Mutation): unknown {
       notify(db, manager.id, 'Lịch làm đã thay đổi', `${payload.name} · ${payload.date}`, 'shifts', now)
     audit(row.id, `Cập nhật ca làm: ${payload.name} · ${payload.date}`)
     const saved = update(row, payload)
+    for (const event of attendance)
+      update(event, attendanceTotals(saved, event.inAt, event.outAt, event.breakMinutes, db.Settings[0]?.lateGrace ?? 0), false)
     promoteWaitlist(saved)
     return saved
   }
@@ -1608,7 +1810,17 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'checklists') {
     right('work.edit')
-    const scope = (input: { applyFrom?: string; applyTo?: string; assignedEmployeeId?: string }) => {
+    const scope = (
+      input: { applyFrom?: string; applyTo?: string; assignedEmployeeId?: string },
+      daily = false,
+    ) => {
+      if (daily) {
+        requireThat(
+          Boolean(input.applyFrom && input.applyTo && input.applyFrom === input.applyTo),
+          'Việc riêng ngày phải chỉ định đúng một ngày áp dụng.',
+          400,
+        )
+      }
       requireThat(
         !input.applyFrom || !input.applyTo || input.applyFrom <= input.applyTo,
         'Khoảng ngày giao việc không hợp lệ.',
@@ -1624,30 +1836,35 @@ export function mutate(db: Tables, input: Mutation): unknown {
     }
     if (method === 'DELETE') {
       const existing = byId(db.ChecklistTemplates, id)
+      const daily = isDailyChecklist(existing)
       const hasVersion =
         body !== null &&
         typeof body === 'object' &&
         'version' in body &&
         (body as { version?: unknown }).version !== undefined
       const deleted = update(existing, { active: false }, hasVersion)
-      audit(deleted.id, `Xóa mẫu checklist: ${deleted.name}`)
+      audit(deleted.id, `${daily ? 'Xóa việc riêng ngày' : 'Xóa mẫu checklist'}: ${deleted.name}`)
       return deleted
     }
     if (method === 'PATCH') {
+      const existing = byId(db.ChecklistTemplates, id)
+      const daily = isDailyChecklist(existing)
       const req = patchInputs.checklists.parse(body)
       if (!('items' in req)) {
-        const updated = update(byId(db.ChecklistTemplates, id), { active: req.active })
+        const updated = update(existing, { active: req.active })
         audit(
           updated.id,
-          req.active ? `Khôi phục mẫu checklist: ${updated.name}` : `Ẩn mẫu checklist: ${updated.name}`,
+          req.active
+            ? `${daily ? 'Khôi phục việc riêng ngày' : 'Khôi phục mẫu checklist'}: ${updated.name}`
+            : `${daily ? 'Ẩn việc riêng ngày' : 'Ẩn mẫu checklist'}: ${updated.name}`,
         )
         return updated
       }
       byId(db.ShiftTemplates, req.templateId)
-      const checklist = update(byId(db.ChecklistTemplates, id), {
+      const checklist = update(existing, {
         name: req.name,
         templateId: req.templateId,
-        ...scope(req),
+        ...scope(req, daily),
         requiresReview: req.requiresReview ?? false,
         requiresPhoto: req.requiresPhoto ?? false,
         ...(req.active !== undefined ? { active: req.active } : {}),
@@ -1708,19 +1925,27 @@ export function mutate(db: Tables, input: Mutation): unknown {
             instructions: cfg.instructions,
           })
       })
-      audit(checklist.id, `Cập nhật mẫu checklist: ${checklist.name}`)
+      audit(
+        checklist.id,
+        `${daily ? 'Cập nhật việc riêng ngày' : 'Cập nhật mẫu checklist'}: ${checklist.name}`,
+      )
       return checklist
     }
     const req = inputs[resource].parse(body)
+    const daily = Boolean(req.daily)
     byId(db.ShiftTemplates, req.templateId)
-    const checklist = insert(db.ChecklistTemplates, {
-      name: req.name,
-      templateId: req.templateId,
-      ...scope(req),
-      active: true,
-      requiresReview: req.requiresReview ?? false,
-      requiresPhoto: req.requiresPhoto ?? false,
-    })
+    const checklist = insert(
+      db.ChecklistTemplates,
+      {
+        name: req.name,
+        templateId: req.templateId,
+        ...scope(req, daily),
+        active: true,
+        requiresReview: req.requiresReview ?? false,
+        requiresPhoto: req.requiresPhoto ?? false,
+      },
+      daily ? `daily-${crypto.randomUUID()}` : undefined,
+    )
     const configs = req.itemConfigs
       ? req.itemConfigs
       : req.items.map((itemName) => ({
@@ -1743,7 +1968,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
         instructions: cfg.instructions,
       })
     })
-    audit(checklist.id, `Tạo mẫu checklist: ${checklist.name}`)
+    audit(checklist.id, `${daily ? 'Tạo việc riêng ngày' : 'Tạo mẫu checklist'}: ${checklist.name}`)
     return checklist
   }
   if (resource === 'checklist-results') {
@@ -1863,6 +2088,63 @@ export function mutate(db: Tables, input: Mutation): unknown {
   }
   if (resource === 'ingredients') {
     right('ingredients.edit')
+    if (method === 'DELETE') {
+      const existing = byId(db.Ingredients, id)
+      const hasVersion =
+        body !== null &&
+        typeof body === 'object' &&
+        'version' in body &&
+        (body as { version?: unknown }).version !== undefined
+      if (hasVersion)
+        requireThat(
+          existing.version === versionInput.parse(body).version,
+          'Dữ liệu đã thay đổi. Hãy tải lại và thử lại.',
+        )
+      db.Ingredients = db.Ingredients.filter((item) => item.id !== existing.id)
+      db.Recipes = db.Recipes.flatMap((r) => {
+        if (r.outputItemId === existing.id) return []
+        if (!r.ingredients.some((line) => line.ingredientId === existing.id)) return [r]
+        const ingredients = r.ingredients.filter((line) => line.ingredientId !== existing.id)
+        if (ingredients.length === 0) return []
+        return [{ ...r, ingredients, version: r.version + 1, updatedAt: now }]
+      })
+      db.InventoryMovements = db.InventoryMovements.filter((m) => m.itemId !== existing.id)
+      db.InventoryBatches = db.InventoryBatches.filter((b) => b.itemId !== existing.id)
+      db.InventoryDocuments = db.InventoryDocuments.flatMap((doc) => {
+        if (doc.outputItemId === existing.id) return []
+        const hasLine = doc.lines.some((line) => line.itemId === existing.id || line.ingredientId === existing.id)
+        if (!hasLine) return [doc]
+        const lines = doc.lines.filter((line) => line.itemId !== existing.id && line.ingredientId !== existing.id)
+        if (lines.length === 0) return []
+        return [{ ...doc, lines, version: doc.version + 1, updatedAt: now }]
+      })
+      db.StockReportDetails = db.StockReportDetails.filter((s) => s.ingredientId !== existing.id)
+      db.StockReports = db.StockReports.map((report) => {
+        if (!report.assignedIngredientIds?.includes(existing.id)) return report
+        return {
+          ...report,
+          assignedIngredientIds: report.assignedIngredientIds.filter((itemId) => itemId !== existing.id),
+          version: report.version + 1,
+          updatedAt: now,
+        }
+      })
+      db.Settings = db.Settings.map((setting) => {
+        if (!setting.stockCountTemplates?.some((t) => t.ingredientIds.includes(existing.id))) return setting
+        const stockCountTemplates = setting.stockCountTemplates
+          .map((t) =>
+            t.ingredientIds.includes(existing.id)
+              ? { ...t, ingredientIds: t.ingredientIds.filter((itemId) => itemId !== existing.id) }
+              : t,
+          )
+          .filter((t) => t.ingredientIds.length > 0)
+        return { ...setting, stockCountTemplates, version: setting.version + 1, updatedAt: now }
+      })
+      audit(
+        existing.id,
+        `Xóa vĩnh viễn ${existing.itemType === 'PREPARED_PRODUCT' ? 'thành phẩm' : 'nguyên liệu'}: ${existing.name}`,
+      )
+      return existing
+    }
     const req = inputs[resource].parse(body)
     if (
       req.onHandQty !== undefined &&
@@ -1896,6 +2178,44 @@ export function mutate(db: Tables, input: Mutation): unknown {
       costStatus: 'UNKNOWN',
       ...req,
     })
+  }
+  if (resource === 'stock-count-templates') {
+    owner()
+    const req = stockCountTemplatesInput.parse(body)
+    requireThat(
+      new Set(req.templates.map((t) => t.id)).size === req.templates.length,
+      'Mã mẫu kiểm kê bị trùng.',
+      400,
+    )
+    for (const template of req.templates) {
+      requireThat(
+        new Set(template.ingredientIds).size === template.ingredientIds.length,
+        'Mặt hàng trong mẫu bị trùng.',
+        400,
+      )
+      requireThat(
+        template.ingredientIds.every((itemId) =>
+          db.Ingredients.some((item) => item.id === itemId && item.active),
+        ),
+        'Mẫu có mặt hàng không còn hoạt động.',
+        400,
+      )
+    }
+    const settings = byId(db.Settings, 'store')
+    const existingIds = new Set(req.templates.map((t) => t.id))
+    requireThat(
+      !db.StockReports.some(
+        (r) =>
+          (r.reportStatus === 'DRAFT' || r.reportStatus === 'SUBMITTED') &&
+          r.templateId &&
+          !existingIds.has(r.templateId),
+      ),
+      'Không thể xóa mẫu khi còn báo cáo nháp hoặc chờ duyệt.',
+      409,
+    )
+    update(settings, { stockCountTemplates: req.templates })
+    audit('stock-count-templates', 'Cập nhật mẫu kiểm kê')
+    return { templates: settings.stockCountTemplates }
   }
   if (resource === 'stock-count-config') {
     right('ingredients.edit')
@@ -1982,7 +2302,8 @@ export function mutate(db: Tables, input: Mutation): unknown {
       const res = reviewWholeStockReport(db, me, id, body, now)
       const recount = res.report.reportStatus === 'DRAFT'
       const title = recount ? 'Yêu cầu kiểm kê lại' : 'Kiểm kê đã được duyệt'
-      notify(db, res.report.employeeId, title, res.reason || res.report.date, 'work', now)
+      if (res.report.employeeId !== 'system')
+        notify(db, res.report.employeeId, title, [res.report.templateName, res.report.date, res.reason].filter(Boolean).join(' · '), 'work', now)
       audit(res.report.id, res.reason ? `${title} · ${res.reason}` : title)
       return res
     }
@@ -2187,6 +2508,7 @@ export function mutate(db: Tables, input: Mutation): unknown {
     const existing = byId(db.Settings, 'store')
     return update(existing, {
       ...parsed,
+      stockCountTemplates: existing.stockCountTemplates,
       ...(parsed.registrationNotifyEnabled === undefined && existing.registrationNotifyEnabled !== undefined
         ? { registrationNotifyEnabled: existing.registrationNotifyEnabled }
         : {}),

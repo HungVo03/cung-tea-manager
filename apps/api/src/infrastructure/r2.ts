@@ -16,6 +16,9 @@ export function r2Uploads(bucket: R2Bucket) {
         contentType: object.httpMetadata?.contentType ?? 'application/octet-stream',
       }
     },
+    remove: async (id: string) => {
+      await bucket.delete(`uploads/${id}`)
+    },
   }
 }
 

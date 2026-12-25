@@ -322,18 +322,32 @@ export function workspace(
   )
   const canSeeAllIngredients = allowed(db, me, 'work') || allowed(db, me, 'ingredients.edit')
   const staffWasteEnabled = Boolean(db.Settings[0]?.staffWasteEnabled)
-  const assignedDraftItems = new Set(
-    reports
-      .filter((report) => report.reportStatus === 'DRAFT')
-      .flatMap((report) => report.assignedIngredientIds ?? []),
+  const activeIngredientIds = new Set(db.Ingredients.filter((item) => item.active).map((item) => item.id))
+  const stockCountTemplates = (db.Settings[0]?.stockCountTemplates ?? [])
+    .map((template) => ({
+      ...template,
+      ingredientIds: template.ingredientIds.filter((id) => activeIngredientIds.has(id)),
+    }))
+    .filter((template) => template.ingredientIds.length > 0)
+  const templateItems = new Set(stockCountTemplates.flatMap((template) => template.ingredientIds))
+  const visibleHistoryReports = reports.filter(
+    (report) => report.templateId || report.reportStatus === 'DRAFT',
   )
+  const reportIds = new Set(visibleHistoryReports.map((report) => report.id))
+  const assignedReportItems = new Set([
+    ...visibleHistoryReports.flatMap((report) => report.assignedIngredientIds ?? []),
+    ...db.StockReportDetails.filter((detail) => reportIds.has(detail.reportId)).map(
+      (detail) => detail.ingredientId,
+    ),
+  ])
   const sortedIngredients = [...db.Ingredients].sort((a, b) => (a.order ?? 99999) - (b.order ?? 99999))
   const visibleIngredients = canSeeAllIngredients
     ? sortedIngredients
     : sortedIngredients
         .filter(
           (item) =>
-            assignedDraftItems.has(item.id) ||
+            assignedReportItems.has(item.id) ||
+            (item.active && templateItems.has(item.id)) ||
             (item.active &&
               (item.staffCountEnabled !== false ||
                 (staffWasteEnabled &&
@@ -372,7 +386,7 @@ export function workspace(
     templates: db.ShiftTemplates,
     attendance,
     requests,
-    rates: db.SalaryRates.filter((x) => payAccess || x.employeeId === me.id),
+    rates: db.SalaryRates.filter((x) => payAccess || !x.employeeId || x.employeeId === me.id),
     periods: [...db.PayrollPeriods].sort((a, b) => b.from.localeCompare(a.from)),
     payroll,
     checklists: db.ChecklistTemplates.filter(
@@ -390,6 +404,7 @@ export function workspace(
     results,
     ingredients: visibleIngredients,
     reports,
+    stockCountTemplates,
     stock: db.StockReportDetails.filter((x) => reports.some((r) => r.id === x.reportId)),
     inventoryMovements: canSeeAllIngredients ? db.InventoryMovements : [],
     inventoryDocuments: canSeeAllIngredients

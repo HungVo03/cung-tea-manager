@@ -2,10 +2,14 @@ import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Bell,
+  BarChart3,
+  Database,
+  Settings2,
   UsersRound,
-  Factory,
   ReceiptText,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Download,
   HardDrive,
@@ -24,6 +28,7 @@ import {
   checklistApplies,
   checklistDue,
   defaultAutomationRules,
+  isDailyChecklist,
   type AutomationRule,
   type Dashboard,
   type Tables,
@@ -115,6 +120,17 @@ export function Work(props: PageProps & { initialTab?: string }) {
   const [templateError, setTemplateError] = useState('')
   const [reworkNotes, setReworkNotes] = useState<Record<string, string>>({})
   const [collapsedShifts, setCollapsedShifts] = useState<Record<string, boolean>>({})
+  const [dailyTask, setDailyTask] = useState<Tables['ChecklistTemplates'][number] | 'new'>()
+  const [dailyDate, setDailyDate] = useState(data.today)
+  const [dailyShiftTemplateId, setDailyShiftTemplateId] = useState('')
+  const [dailyName, setDailyName] = useState('')
+  const [dailyAssignedEmployeeId, setDailyAssignedEmployeeId] = useState('')
+  const [dailyDueTime, setDailyDueTime] = useState('')
+  const [dailyInstructions, setDailyInstructions] = useState('')
+  const [dailyRequiresReview, setDailyRequiresReview] = useState(false)
+  const [dailyRequiresPhoto, setDailyRequiresPhoto] = useState(false)
+  const [dailyError, setDailyError] = useState('')
+  const [dailyBusy, setDailyBusy] = useState(false)
   const ingredient = edit === 'new' ? undefined : edit
   const current = template === 'new' ? undefined : template
   const formTemplate = current ?? templateCopy
@@ -124,6 +140,46 @@ export function Work(props: PageProps & { initialTab?: string }) {
     setTemplate(undefined)
     setTemplateCopy(undefined)
     setTemplateError('')
+    setDailyTask(undefined)
+    setDailyError('')
+  }
+  const openDailyTask = (
+    value: Tables['ChecklistTemplates'][number] | 'new',
+    preferredTemplateId?: string,
+  ) => {
+    setDailyError('')
+    if (value === 'new') {
+      const targetDate = day
+      const dayShifts = data.shifts.filter((x) => x.date === targetDate)
+      const fallbackTemplateId =
+        preferredTemplateId ??
+        dayShifts[0]?.templateId ??
+        data.templates.find((t) => t.active)?.id ??
+        data.templates[0]?.id ??
+        ''
+      setDailyDate(targetDate)
+      setDailyShiftTemplateId(fallbackTemplateId)
+      setDailyName('')
+      setDailyAssignedEmployeeId('')
+      setDailyDueTime('')
+      setDailyInstructions('')
+      setDailyRequiresReview(false)
+      setDailyRequiresPhoto(false)
+      setDailyTask('new')
+      return
+    }
+    const existingItem =
+      data.items.find((x) => x.checklistId === value.id && x.active) ??
+      data.items.find((x) => x.checklistId === value.id)
+    setDailyDate(value.applyFrom ?? day)
+    setDailyShiftTemplateId(value.templateId)
+    setDailyName(existingItem?.name ?? value.name)
+    setDailyAssignedEmployeeId(value.assignedEmployeeId ?? '')
+    setDailyDueTime(existingItem?.dueTime ?? '')
+    setDailyInstructions(existingItem?.instructions ?? '')
+    setDailyRequiresReview(existingItem?.requiresReview ?? value.requiresReview ?? false)
+    setDailyRequiresPhoto(existingItem?.requiresPhoto ?? value.requiresPhoto ?? false)
+    setDailyTask(value)
   }
   const openTemplate = (value: Tables['ChecklistTemplates'][number] | 'new', copy = false) => {
     setTemplateError('')
@@ -237,8 +293,17 @@ export function Work(props: PageProps & { initialTab?: string }) {
       !['DONE', 'REVIEW'].includes(result?.status ?? ''),
   ).length
   const dayPercent = dayTasks.length ? Math.round((dayDone / dayTasks.length) * 100) : 0
-  const activeChecklists = data.checklists.filter((c) => c.active)
-  const archivedChecklists = data.checklists.filter((c) => !c.active)
+  const activeChecklists = data.checklists.filter((c) => c.active && !isDailyChecklist(c))
+  const archivedChecklists = data.checklists.filter((c) => !c.active && !isDailyChecklist(c))
+  const shiftTemplateIds = new Set(shifts.map((s) => s.templateId))
+  const unscheduledDaily = data.checklists.filter(
+    (c) =>
+      c.active &&
+      isDailyChecklist(c) &&
+      c.applyFrom === day &&
+      c.applyTo === day &&
+      !shiftTemplateIds.has(c.templateId),
+  )
   const totalActiveChecklistItems = activeChecklists.reduce(
     (sum, c) => sum + data.items.filter((i) => i.active && i.checklistId === c.id).length,
     0,
@@ -285,12 +350,42 @@ export function Work(props: PageProps & { initialTab?: string }) {
             <SectionTitle
               title="Tiến độ checklist hôm nay"
               action={
-                <input
-                  type="date"
-                  aria-label="Ngày checklist"
-                  value={day}
-                  onChange={(e) => setDay(e.target.value)}
-                />
+                <div className="work-progress-controls">
+                  <div className="work-day-nav">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Ngày trước"
+                      onClick={() => setDay(addDays(day, -1))}
+                    >
+                      <ChevronLeft size={16} />
+                    </Button>
+                    <input
+                      type="date"
+                      aria-label="Ngày checklist"
+                      value={day}
+                      onChange={(e) => setDay(e.target.value)}
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Ngày sau"
+                      onClick={() => setDay(addDays(day, 1))}
+                    >
+                      <ChevronRight size={16} />
+                    </Button>
+                    {day !== data.today && (
+                      <Button variant="secondary" size="sm" onClick={() => setDay(data.today)}>
+                        Hôm nay
+                      </Button>
+                    )}
+                  </div>
+                  {canEditWork && data.templates.length > 0 && (
+                    <Button size="sm" onClick={() => openDailyTask('new')}>
+                      <Plus size={15} /> Thêm việc riêng ngày
+                    </Button>
+                  )}
+                </div>
               }
             />
             <div className="work-progress-metrics">
@@ -385,6 +480,8 @@ export function Work(props: PageProps & { initialTab?: string }) {
                     <div className="list">
                       {shiftTasks.map((i) => {
                         const r = data.results.find((r) => r.shiftId === s.id && r.itemId === i.id)
+                        const tpl = data.checklists.find((c) => c.id === i.checklistId)
+                        const isDaily = tpl ? isDailyChecklist(tpl) : false
                         const displayStatus =
                           r?.status ??
                           (s.endsAt <= data.now
@@ -395,7 +492,13 @@ export function Work(props: PageProps & { initialTab?: string }) {
                         return (
                           <div className="list-row" key={i.id}>
                             <div>
-                              <strong>{i.name}</strong>
+                              <div className="work-task-title">
+                                <strong>{i.name}</strong>
+                                {isDaily && <span className="daily-tag">Riêng ngày</span>}
+                              </div>
+                              {tpl?.assignedEmployeeId && (
+                                <small>Giao: {staffName(data, tpl.assignedEmployeeId)}</small>
+                              )}
                               {i.instructions && <small>{i.instructions}</small>}
                               {i.dueTime && (
                                 <small>
@@ -422,9 +525,31 @@ export function Work(props: PageProps & { initialTab?: string }) {
                                 </a>
                               )}
                             </div>
-                            <Badge status={displayStatus}>
-                              {displayStatus === 'PENDING' ? 'Chưa thực hiện' : undefined}
-                            </Badge>
+                            <div className="work-task-status">
+                              <Badge status={displayStatus}>
+                                {displayStatus === 'PENDING' ? 'Chưa thực hiện' : undefined}
+                              </Badge>
+                              {canEditWork && isDaily && tpl && (
+                                <div className="work-task-actions">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-label={`Sửa ${i.name}`}
+                                    onClick={() => openDailyTask(tpl)}
+                                  >
+                                    <Pencil size={14} /> Sửa
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-label={`Xóa ${i.name}`}
+                                    onClick={() => setDeleteTemplate(tpl)}
+                                  >
+                                    <Trash2 size={14} /> Xóa
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
                             {r?.status === 'REVIEW' && canReviewWork && (
                               <div className="actions">
                                 <input
@@ -470,27 +595,95 @@ export function Work(props: PageProps & { initialTab?: string }) {
                         )
                       })}
                     </div>
-                    {(canReviewWork || canEditWork) && shiftTasks.length > 0 && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={!!remindingShift}
-                        onClick={() => {
-                          setRemindingShift(s.id)
-                          void save('notifications', { kind: 'checklist', shiftId: s.id }).finally(() =>
-                            setRemindingShift(''),
-                          )
-                        }}
-                      >
-                        <Bell size={16} />{' '}
-                        {remindingShift === s.id ? 'Đang gửi...' : 'Nhắc nhân viên làm checklist'}
-                      </Button>
+                    {(((canReviewWork || canEditWork) && shiftTasks.length > 0) || canEditWork) && (
+                      <div className="work-shift-actions">
+                        {(canReviewWork || canEditWork) && shiftTasks.length > 0 && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={!!remindingShift}
+                            onClick={() => {
+                              setRemindingShift(s.id)
+                              void save('notifications', { kind: 'checklist', shiftId: s.id }).finally(() =>
+                                setRemindingShift(''),
+                              )
+                            }}
+                          >
+                            <Bell size={16} />{' '}
+                            {remindingShift === s.id ? 'Đang gửi...' : 'Nhắc nhân viên làm checklist'}
+                          </Button>
+                        )}
+                        {canEditWork && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => openDailyTask('new', s.templateId)}
+                          >
+                            <Plus size={15} /> Thêm việc cho ca này
+                          </Button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
               </div>
             )
           })}
+          {unscheduledDaily.length > 0 && (
+            <Panel className="stack-sm">
+              <SectionTitle
+                title={`Việc riêng ngày ${date(day)} (chờ tạo ca)`}
+                sub="Sẽ tự hiển thị cho nhân viên khi ca làm tương ứng được tạo."
+              />
+              <div className="list">
+                {unscheduledDaily.map((tpl) => {
+                  const taskItem =
+                    data.items.find((x) => x.checklistId === tpl.id && x.active) ??
+                    data.items.find((x) => x.checklistId === tpl.id)
+                  const shiftTpl = data.templates.find((t) => t.id === tpl.templateId)
+                  const taskName = taskItem?.name ?? tpl.name
+                  return (
+                    <div className="list-row" key={tpl.id}>
+                      <div>
+                        <div className="work-task-title">
+                          <strong>{taskName}</strong>
+                          <span className="daily-tag">Riêng ngày</span>
+                        </div>
+                        <small>
+                          {shiftTpl?.name ?? 'Ca làm'}
+                          {tpl.assignedEmployeeId
+                            ? ` · Giao: ${staffName(data, tpl.assignedEmployeeId)}`
+                            : ''}
+                          {taskItem?.dueTime ? ` · Hạn ${taskItem.dueTime}` : ''}
+                        </small>
+                        {taskItem?.instructions && <small>{taskItem.instructions}</small>}
+                      </div>
+                      {canEditWork && (
+                        <div className="work-task-actions">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Sửa ${taskName}`}
+                            onClick={() => openDailyTask(tpl)}
+                          >
+                            <Pencil size={14} /> Sửa
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Xóa ${taskName}`}
+                            onClick={() => setDeleteTemplate(tpl)}
+                          >
+                            <Trash2 size={14} /> Xóa
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </Panel>
+          )}
         </div>
       )}
       {catalog === 'Mẫu checklist' && (
@@ -690,28 +883,38 @@ export function Work(props: PageProps & { initialTab?: string }) {
                             <Trash2 size={15} /> Xóa
                           </Button>
                         ) : (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() =>
-                              void save(
-                                `ingredients/${i.id}`,
-                                {
-                                  name: i.name,
-                                  group: i.group,
-                                  unit: i.unit,
-                                  minimum: i.minimum,
-                                  order: i.order,
-                                  active: true,
-                                  version: i.version,
-                                },
-                                'PATCH',
-                              )
-                            }
-                            aria-label={`Khôi phục ${i.name}`}
-                          >
-                            <RotateCcw size={15} /> Khôi phục
-                          </Button>
+                          <>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() =>
+                                void save(
+                                  `ingredients/${i.id}`,
+                                  {
+                                    name: i.name,
+                                    group: i.group,
+                                    unit: i.unit,
+                                    minimum: i.minimum,
+                                    order: i.order,
+                                    active: true,
+                                    version: i.version,
+                                  },
+                                  'PATCH',
+                                )
+                              }
+                              aria-label={`Khôi phục ${i.name}`}
+                            >
+                              <RotateCcw size={15} /> Khôi phục
+                            </Button>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              onClick={() => setDeleteIngredient(i)}
+                              aria-label={`Xóa ${i.name}`}
+                            >
+                              <Trash2 size={15} /> Xóa
+                            </Button>
+                          </>
                         )}
                       </td>
                     )}
@@ -1259,14 +1462,221 @@ export function Work(props: PageProps & { initialTab?: string }) {
           </form>
         </Dialog>
       )}
+      {dailyTask && (
+        <Dialog
+          title={dailyTask === 'new' ? 'Thêm việc riêng ngày' : 'Sửa việc riêng ngày'}
+          onClose={() => !dailyBusy && setDailyTask(undefined)}
+          className="checklist-daily-dialog"
+        >
+          {(() => {
+            const targetDayShifts = data.shifts.filter((x) => x.date === dailyDate)
+            const shiftOptions = targetDayShifts.length
+              ? targetDayShifts.map((s) => ({
+                  templateId: s.templateId,
+                  label: `${s.name} (${time(s.startsAt)} – ${time(s.endsAt)})`,
+                  team: s.team ?? [],
+                }))
+              : (data.templates.some((t) => t.active)
+                  ? data.templates.filter((t) => t.active)
+                  : data.templates
+                ).map((t) => ({
+                  templateId: t.id,
+                  label: `${t.name} (${t.start} – ${t.end})`,
+                  team: [] as string[],
+                }))
+            const selectedShiftOption = shiftOptions.find((opt) => opt.templateId === dailyShiftTemplateId)
+            const teamNames = new Set(selectedShiftOption?.team ?? [])
+            return (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  const trimmedName = dailyName.trim()
+                  if (!trimmedName) {
+                    setDailyError('Vui lòng nhập tên công việc.')
+                    return
+                  }
+                  if (!dailyDate) {
+                    setDailyError('Vui lòng chọn ngày áp dụng.')
+                    return
+                  }
+                  const targets =
+                    dailyTask === 'new' && dailyShiftTemplateId === 'ALL'
+                      ? Array.from(new Set(shiftOptions.map((opt) => opt.templateId)))
+                      : [dailyShiftTemplateId]
+                  if (!targets.length || !targets[0]) {
+                    setDailyError('Vui lòng chọn ca áp dụng.')
+                    return
+                  }
+                  setDailyError('')
+                  setDailyBusy(true)
+                  try {
+                    const editing = dailyTask !== 'new' ? dailyTask : undefined
+                    let allOk = true
+                    for (const tplId of targets) {
+                      const ok = await save(
+                        `checklists${editing ? `/${editing.id}` : ''}`,
+                        {
+                          name: trimmedName,
+                          templateId: tplId,
+                          daily: true,
+                          applyFrom: dailyDate,
+                          applyTo: dailyDate,
+                          assignedEmployeeId: dailyAssignedEmployeeId || undefined,
+                          requiresReview: dailyRequiresReview,
+                          requiresPhoto: dailyRequiresPhoto,
+                          items: [trimmedName],
+                          itemConfigs: [
+                            {
+                              name: trimmedName,
+                              dueTime: dailyDueTime || undefined,
+                              instructions: dailyInstructions.trim() || undefined,
+                              requiresReview: dailyRequiresReview,
+                              requiresPhoto: dailyRequiresPhoto,
+                            },
+                          ],
+                          version: editing?.version,
+                        },
+                        editing ? 'PATCH' : 'POST',
+                      )
+                      if (!ok) {
+                        allOk = false
+                        break
+                      }
+                    }
+                    if (allOk) {
+                      if (dailyDate !== day) setDay(dailyDate)
+                      setDailyTask(undefined)
+                    }
+                  } finally {
+                    setDailyBusy(false)
+                  }
+                }}
+              >
+                <p className="checklist-template-subtitle">
+                  Chỉ áp dụng cho ngày đã chọn, không thêm vào mẫu checklist chung.
+                </p>
+                {dailyError && <p className="field-error">{dailyError}</p>}
+                <Field label="Tên công việc">
+                  <input
+                    required
+                    maxLength={150}
+                    placeholder="VD: Vệ sinh máy xay đá, lau lại tủ bánh"
+                    value={dailyName}
+                    onChange={(e) => {
+                      setDailyError('')
+                      setDailyName(e.target.value)
+                    }}
+                  />
+                </Field>
+                <div className="checklist-template-grid">
+                  <Field label="Ngày áp dụng">
+                    <input
+                      type="date"
+                      required
+                      value={dailyDate}
+                      onChange={(e) => setDailyDate(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Ca áp dụng">
+                    <select
+                      value={dailyShiftTemplateId}
+                      onChange={(e) => setDailyShiftTemplateId(e.target.value)}
+                    >
+                      {dailyTask === 'new' && shiftOptions.length > 1 && (
+                        <option value="ALL">Tất cả ca trong ngày ({shiftOptions.length} ca)</option>
+                      )}
+                      {shiftOptions.map((opt) => (
+                        <option key={opt.templateId} value={opt.templateId}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+                {!targetDayShifts.length && (
+                  <p className="muted">
+                    Ngày {date(dailyDate)} chưa có ca trong lịch. Công việc sẽ tự hiển thị khi ca được tạo.
+                  </p>
+                )}
+                <div className="checklist-template-grid">
+                  <Field label="Giao cho">
+                    <select
+                      value={dailyAssignedEmployeeId}
+                      onChange={(e) => setDailyAssignedEmployeeId(e.target.value)}
+                    >
+                      <option value="">Cả ca</option>
+                      {data.employees
+                        .filter((employee) => employee.active && employee.role !== 'OWNER')
+                        .map((employee) => (
+                          <option key={employee.id} value={employee.id}>
+                            {employee.name}
+                            {teamNames.has(employee.name) ? ' (Trong ca)' : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </Field>
+                  <Field label="Hạn hoàn thành (tùy chọn)">
+                    <input
+                      type="time"
+                      value={dailyDueTime}
+                      onChange={(e) => setDailyDueTime(e.target.value)}
+                    />
+                  </Field>
+                </div>
+                <Field label="Hướng dẫn (tùy chọn)">
+                  <textarea
+                    maxLength={1000}
+                    placeholder="Ghi chú cách thực hiện cho nhân viên..."
+                    value={dailyInstructions}
+                    onChange={(e) => setDailyInstructions(e.target.value)}
+                  />
+                </Field>
+                <div className="checklist-default-rules">
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={dailyRequiresReview}
+                      onChange={(e) => setDailyRequiresReview(e.target.checked)}
+                    />{' '}
+                    Yêu cầu quản lý kiểm tra
+                  </label>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={dailyRequiresPhoto}
+                      onChange={(e) => setDailyRequiresPhoto(e.target.checked)}
+                    />{' '}
+                    Yêu cầu ảnh minh chứng
+                  </label>
+                </div>
+                <FormActions busy={dailyBusy} close={() => setDailyTask(undefined)} />
+              </form>
+            )
+          })()}
+        </Dialog>
+      )}
       {deleteTemplate && (
-        <Dialog title="Xóa mẫu checklist" onClose={() => !deleteBusy && setDeleteTemplate(undefined)}>
+        <Dialog
+          title={isDailyChecklist(deleteTemplate) ? 'Xóa việc riêng ngày' : 'Xóa mẫu checklist'}
+          onClose={() => !deleteBusy && setDeleteTemplate(undefined)}
+        >
           <p className="muted">
-            Bạn có chắc muốn xóa mẫu <strong>{deleteTemplate.name}</strong> (
-            {data.templates.find((t) => t.id === deleteTemplate.templateId)?.name ?? 'Ca làm'} ·{' '}
-            {data.items.filter((i) => i.active && i.checklistId === deleteTemplate.id).length} công việc)?
-            Lịch sử kết quả checklist của các ca trước vẫn được giữ nguyên và bạn có thể khôi phục lại từ mục
-            Đã xóa.
+            {isDailyChecklist(deleteTemplate) ? (
+              <>
+                Bạn có chắc muốn xóa việc riêng ngày <strong>{deleteTemplate.name}</strong> (
+                {deleteTemplate.applyFrom ? date(deleteTemplate.applyFrom) : day} ·{' '}
+                {data.templates.find((t) => t.id === deleteTemplate.templateId)?.name ?? 'Ca làm'})? Mẫu
+                checklist chung vẫn được giữ nguyên.
+              </>
+            ) : (
+              <>
+                Bạn có chắc muốn xóa mẫu <strong>{deleteTemplate.name}</strong> (
+                {data.templates.find((t) => t.id === deleteTemplate.templateId)?.name ?? 'Ca làm'} ·{' '}
+                {data.items.filter((i) => i.active && i.checklistId === deleteTemplate.id).length} công việc)?
+                Lịch sử kết quả checklist của các ca trước vẫn được giữ nguyên và bạn có thể khôi phục lại từ
+                mục Đã xóa.
+              </>
+            )}
           </p>
           <div className="form-actions">
             <Button variant="secondary" disabled={deleteBusy} onClick={() => setDeleteTemplate(undefined)}>
@@ -1277,7 +1687,14 @@ export function Work(props: PageProps & { initialTab?: string }) {
               disabled={deleteBusy}
               onClick={() => {
                 setDeleteBusy(true)
-                void save(`checklists/${deleteTemplate.id}`, { version: deleteTemplate.version }, 'DELETE')
+                void save(
+                  `checklists/${deleteTemplate.id}`,
+                  {
+                    version: deleteTemplate.version,
+                    ...(isDailyChecklist(deleteTemplate) ? { daily: true } : {}),
+                  },
+                  'DELETE',
+                )
                   .then((ok) => {
                     if (ok) setDeleteTemplate(undefined)
                   })
@@ -1291,40 +1708,77 @@ export function Work(props: PageProps & { initialTab?: string }) {
       )}
       {deleteIngredient && (
         <Dialog title="Xóa nguyên liệu" onClose={() => !deleteBusy && setDeleteIngredient(undefined)}>
-          <p className="muted">
-            Ngừng theo dõi nguyên liệu <strong>{deleteIngredient.name}</strong>? Dữ liệu báo cáo cũ vẫn được
-            giữ nguyên và có thể khôi phục lại bất kỳ lúc nào.
-          </p>
-          <div className="form-actions">
-            <Button variant="secondary" disabled={deleteBusy} onClick={() => setDeleteIngredient(undefined)}>
-              Hủy
-            </Button>
-            <Button
-              variant="danger"
-              disabled={deleteBusy}
-              onClick={() => {
-                setDeleteBusy(true)
-                void save(
-                  `ingredients/${deleteIngredient.id}`,
-                  {
-                    name: deleteIngredient.name,
-                    group: deleteIngredient.group,
-                    unit: deleteIngredient.unit,
-                    minimum: deleteIngredient.minimum,
-                    order: deleteIngredient.order,
-                    active: false,
-                    version: deleteIngredient.version,
-                  },
-                  'PATCH',
-                )
-                  .then((ok) => {
-                    if (ok) setDeleteIngredient(undefined)
-                  })
-                  .finally(() => setDeleteBusy(false))
-              }}
-            >
-              {deleteBusy ? 'Đang xóa…' : 'Xác nhận xóa'}
-            </Button>
+          <div className="stack-sm">
+            <p className="muted">
+              Chọn thao tác cho nguyên liệu <strong>{deleteIngredient.name}</strong>:
+            </p>
+            <div className="delete-choice-list">
+              <div className="delete-choice-card">
+                <div className="delete-choice-body">
+                  <strong>1. Ngưng hoạt động</strong>
+                  <p className="muted">
+                    Chỉ dừng theo dõi nguyên liệu, giữ nguyên toàn bộ dữ liệu báo cáo và lịch sử trong DB (không xóa data).
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  disabled={deleteBusy || !deleteIngredient.active}
+                  onClick={() => {
+                    setDeleteBusy(true)
+                    void save(
+                      `ingredients/${deleteIngredient.id}`,
+                      {
+                        name: deleteIngredient.name,
+                        group: deleteIngredient.group,
+                        unit: deleteIngredient.unit,
+                        minimum: deleteIngredient.minimum,
+                        ...(deleteIngredient.order !== undefined ? { order: deleteIngredient.order } : {}),
+                        active: false,
+                        version: deleteIngredient.version,
+                      },
+                      'PATCH',
+                    )
+                      .then((ok) => {
+                        if (ok) setDeleteIngredient(undefined)
+                      })
+                      .finally(() => setDeleteBusy(false))
+                  }}
+                >
+                  {!deleteIngredient.active
+                    ? 'Đã ngưng hoạt động'
+                    : deleteBusy
+                      ? 'Đang cập nhật…'
+                      : 'Ngưng hoạt động'}
+                </Button>
+              </div>
+              <div className="delete-choice-card delete-choice-danger">
+                <div className="delete-choice-body">
+                  <strong>2. Xóa khỏi DB</strong>
+                  <p className="muted">
+                    Xóa hẳn nguyên liệu và dữ liệu liên quan khỏi cơ sở dữ liệu. Thao tác này không thể hoàn tác.
+                  </p>
+                </div>
+                <Button
+                  variant="danger"
+                  disabled={deleteBusy}
+                  onClick={() => {
+                    setDeleteBusy(true)
+                    void save(`ingredients/${deleteIngredient.id}`, { version: deleteIngredient.version }, 'DELETE')
+                      .then((ok) => {
+                        if (ok) setDeleteIngredient(undefined)
+                      })
+                      .finally(() => setDeleteBusy(false))
+                  }}
+                >
+                  {deleteBusy ? 'Đang xóa…' : 'Xóa khỏi DB'}
+                </Button>
+              </div>
+            </div>
+            <div className="form-actions">
+              <Button variant="secondary" disabled={deleteBusy} onClick={() => setDeleteIngredient(undefined)}>
+                Hủy
+              </Button>
+            </div>
           </div>
         </Dialog>
       )}
@@ -1784,11 +2238,12 @@ export function More(
       ) : (
         <div className="admin-more-hub">
           <div className="admin-hub-profile">
-            <strong>{data.me.name}</strong>
+            <span className="admin-hub-avatar" aria-hidden="true">{data.me.name.split(/\s+/).filter(Boolean).slice(-2).map((part) => part[0]).join('').toUpperCase()}</span>
+            <span className="admin-hub-profile-copy"><strong>{data.me.name}</strong>
             <small>
               {data.roles.find((role) => role.code === data.me.role)?.name ?? data.me.role} ·{' '}
               {settings?.name ?? 'Cưng Tea'}
-            </small>
+            </small></span>
           </div>
           <div className="admin-hub-shortcuts">
             {can(data, 'employees') && (
@@ -1797,15 +2252,6 @@ export function More(
                 <span>
                   <strong>Nhân viên</strong>
                   <small>Danh sách &amp; ca</small>
-                </span>
-              </Button>
-            )}
-            {can(data, 'ingredients.edit') && (
-              <Button variant="secondary" onClick={() => go('stock/prepared')}>
-                <Factory size={20} />
-                <span>
-                  <strong>Sản xuất</strong>
-                  <small>Theo dõi sản xuất</small>
                 </span>
               </Button>
             )}
@@ -1822,13 +2268,14 @@ export function More(
           <button
             type="button"
             className="admin-hub-link admin-push-link"
+            role="switch"
+            aria-checked={Boolean(pushDevice.currentDevice)}
             disabled={
               !identity?.push ||
               pushDevice.pushBusy ||
-              pushDevice.devices.isPending ||
-              Boolean(pushDevice.currentDevice)
+              pushDevice.devices.isPending
             }
-            onClick={() => void pushDevice.togglePush()}
+            onClick={() => void pushDevice.togglePush(pushDevice.currentDevice)}
           >
             <span className="admin-push-icon" aria-hidden="true">
               <Bell size={20} />
@@ -1847,22 +2294,18 @@ export function More(
                         : 'Nhận tin trên thiết bị này khi đóng ứng dụng'}
               </small>
             </span>
-            {!pushDevice.currentDevice && identity?.push && <span aria-hidden="true">›</span>}
+            <span className={`admin-push-switch${pushDevice.currentDevice ? ' is-on' : ''}`} aria-hidden="true"><span /></span>
           </button>
           {canReports && (
-            <Button variant="secondary" onClick={() => go('more/reports-v25')}>
-              Kho, sản xuất và lương
-            </Button>
-          )}
-          {canReports && (
             <button type="button" className="admin-report-preview" onClick={() => setTab('Báo cáo')}>
-              <strong>Báo cáo tổng hợp</strong>
+              <span className="admin-hub-icon" aria-hidden="true"><BarChart3 size={21} /></span>
+              <span className="admin-hub-copy"><strong>Báo cáo tổng hợp</strong>
               {data.dashboard && (
                 <span>
                   {number(data.dashboard.hours)} giờ công · {data.dashboard.stockReports} ca gửi báo cáo hôm
                   nay
                 </span>
-              )}
+              )}</span><ChevronRight size={20} aria-hidden="true" />
             </button>
           )}
           {groups
@@ -1874,11 +2317,12 @@ export function More(
                 className="admin-hub-link"
                 onClick={() => (group.pages[0] === 'Cấu hình' ? go('more/settings') : setTab(group.pages[0]))}
               >
-                <span>
+                <span className="admin-hub-icon" aria-hidden="true">{group.name === 'Quy tắc & Tự động hóa' ? <Settings2 size={21} /> : group.name === 'Dữ liệu & Hệ thống' ? <Database size={21} /> : <ShieldCheck size={21} />}</span>
+                <span className="admin-hub-copy">
                   <strong>{group.name}</strong>
                   {group.pages.length > 1 && <small>{group.pages.join(' · ')}</small>}
                 </span>
-                <span aria-hidden="true">›</span>
+                <ChevronRight size={20} aria-hidden="true" />
               </button>
             ))}
         </div>

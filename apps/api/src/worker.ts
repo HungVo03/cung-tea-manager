@@ -27,6 +27,7 @@ type Env = Partial<GoogleConfig> & {
   DRIVE_PHOTOS_REFRESH_TOKEN?: string
   DRIVE_PHOTOS_FOLDER_ID?: string
   DRIVE_PHOTOS_WRITE_ENABLED?: string
+  DRIVE_MENU_FOLDER_ID?: string
   DRIVE_BACKUP_FOLDER_ID?: string
 }
 const jwks = createRemoteJWKSet(
@@ -80,6 +81,9 @@ export class TeaStore extends DurableObject<Env> {
               contentType: stored.contentType,
             }
           },
+          remove: async (fileId) => {
+            await state.storage.delete(`upload:${fileId}`)
+          },
         },
       })
     } else if (
@@ -110,6 +114,10 @@ export class TeaStore extends DurableObject<Env> {
               refreshToken: config.DRIVE_PHOTOS_REFRESH_TOKEN,
               folderId: config.DRIVE_PHOTOS_FOLDER_ID,
             })
+          : undefined
+      const menuDrive =
+        config.DRIVE_PHOTOS_CLIENT_ID && config.DRIVE_PHOTOS_CLIENT_SECRET && config.DRIVE_PHOTOS_REFRESH_TOKEN && config.DRIVE_MENU_FOLDER_ID
+          ? drivePhotos({ clientId: config.DRIVE_PHOTOS_CLIENT_ID, clientSecret: config.DRIVE_PHOTOS_CLIENT_SECRET, refreshToken: config.DRIVE_PHOTOS_REFRESH_TOKEN, folderId: config.DRIVE_MENU_FOLDER_ID }, 'menu-drive-')
           : undefined
       this.driveBackup =
         config.DRIVE_PHOTOS_CLIENT_ID &&
@@ -179,6 +187,10 @@ export class TeaStore extends DurableObject<Env> {
         },
         uploads: {
           save: (filename, contentType, bytes, purpose) => {
+            if (purpose === 'menu') {
+              if (!menuDrive) throw new Error('Google Drive menu storage not configured')
+              return menuDrive.save(filename, contentType, bytes)
+            }
             if (purpose === 'checklist' && config.DRIVE_PHOTOS_WRITE_ENABLED === 'true') {
               if (!photoDrive) throw new Error('Google Drive photo storage not configured')
               return photoDrive.save(filename, contentType, bytes)
@@ -187,6 +199,10 @@ export class TeaStore extends DurableObject<Env> {
             return r2Uploads(config.STORAGE).save(filename, contentType, bytes)
           },
           load: (fileId) => {
+            if (fileId.startsWith('menu-drive-')) {
+              if (!menuDrive) throw new Error('Google Drive menu storage not configured')
+              return menuDrive.load(fileId)
+            }
             if (fileId.startsWith('drive-')) {
               if (!photoDrive) throw new Error('Google Drive photo storage not configured')
               return photoDrive.load(fileId)
@@ -198,10 +214,30 @@ export class TeaStore extends DurableObject<Env> {
             if (!this.google) throw new Error('Google client not initialized')
             return this.google.downloadFile(fileId)
           },
+          remove: async (fileId) => {
+            if (fileId.startsWith('menu-drive-')) {
+              if (!menuDrive) throw new Error('Google Drive menu storage not configured')
+              return menuDrive.remove(fileId)
+            }
+            if (fileId.startsWith('drive-')) {
+              if (!photoDrive) throw new Error('Google Drive photo storage not configured')
+              return photoDrive.remove(fileId)
+            }
+            if (fileId.startsWith('r2-')) {
+              if (!config.STORAGE) throw new Error('R2 storage not configured')
+              return r2Uploads(config.STORAGE).remove(fileId)
+            }
+            if (!this.google) throw new Error('Google client not initialized')
+            return this.google.removeUploadedFile(fileId)
+          },
         },
         provisionEmployee: (email, name, password) => {
           if (!this.google) throw new Error('Google client not initialized')
           return this.google.provisionEmployee(FIREBASE_PROJECT_ID, FIREBASE_API_KEY, email, name, password)
+        },
+        removeEmployeeIdentity: (uid) => {
+          if (!this.google) throw new Error('Google client not initialized')
+          return this.google.removeEmployeeIdentity(FIREBASE_PROJECT_ID, uid)
         },
         signInEmployee: (email, password) => {
           if (!this.google) throw new Error('Google client not initialized')

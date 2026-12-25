@@ -1,5 +1,55 @@
 # Bàn giao Cưng Tea Manager
 
+## POS-FLOOR-1217 — Sơ đồ bàn là màn hình đầu của Bán hàng (17/12/2026)
+
+- Phụ trách: Codex. Trạng thái: hoàn tất trên bản mẫu local; chưa commit, chưa push, chưa triển khai. Nhánh `main`, commit cơ sở `50176ca6` (nhánh local ahead `origin/main`).
+- Phạm vi: `CungTea_POS_May_Order.html` và ghi chú bàn giao. Gộp lối vào sơ đồ bàn vào mục Bán hàng; chọn bàn hoặc bán mang về vẫn mở order; mục Bán hàng vẫn được chọn trong màn hình order.
+- Kiểm thử Chrome headless với dữ liệu demo: mở sơ đồ bàn, chọn bàn, quay lại sơ đồ, mở đơn mang về đều đạt; không có lỗi JavaScript. Chưa kiểm thử thiết bị thật.
+- Bảng theo dõi Google Sheets trả 404/không có quyền truy cập; chưa cập nhật bảng. GitHub connector không trả issue phù hợp; `gh` và `ecc` không có trên máy. Bản mẫu là file chưa được Git theo dõi, có sẵn trước tác vụ; các thay đổi khác được giữ nguyên.
+- Tiếp theo: người dùng xem lại bản mẫu và cập nhật bảng theo dõi khi có quyền truy cập.
+
+## Cập nhật quy tắc dự án, đồng bộ Production & Dọn dẹp Worktree (14/12/2026)
+
+- Phụ trách: Antigravity. Trạng thái: đã hoàn tất tại `E:\cungteamanager` (nhánh `main`, **chưa push `origin/main`**).
+- Quy tắc mới (`AGENTS.md`): `E:\cungteamanager` là thư mục làm việc chính duy nhất; không tạo thêm bản sao repository, checkout hoặc Git worktree nếu không có yêu cầu rõ ràng; giữ quy tắc kiểm tra Git trước khi sửa và không tự ý push trực tiếp lên `main`.
+- Đồng bộ Production:
+  - Production live (`https://cung-tea-manager.cung-tea.workers.dev`, Version ID `39e78555-f1de-47a9-90ca-a077c377e0bf`, deploy `14/12/2026 02:49:08 +07:00`) được build từ `codex/prepared-recipe-sync-1214` (`011c6c1b`) kèm 3 file sửa chưa commit (`apps/web/src/features/inventory-v25.tsx`, `apps/web/src/features/stock-page.tsx`, `apps/web/src/style.css`).
+  - Đã fast-forward `main` lên `011c6c1b` và commit đồng bộ 3 file production nói trên cùng `AGENTS.md`, `docs/HANDOFF.md`.
+  - Xác minh `pnpm typecheck` đạt và `pnpm build` tạo bundle `dist/assets/index-CdxgVtVH.js` (`454.23 kB`) + `dist/assets/index-DxAhgNMk.css` (`165.55 kB`) khớp hoàn toàn với production.
+- Dọn dẹp & Bảo toàn:
+  - Đã dừng Vite demo cổng `3226` (PID `19204`), xóa toàn bộ 54 worktree phụ (`.codex/worktrees/*` trừ `rewards-release`, `E:\cungteamanager\.worktrees\*`, `E:\cungteamanager-t*`) và các nhánh local tương ứng. Chỉ còn duy nhất `E:\cungteamanager` (`main`). Không xóa nhánh `origin/*` hay dữ liệu production/database.
+  - Các thay đổi chưa tích hợp vào production (`inventory-history-separation`, `delete-confirm-1213`, `v25-ui`, `t87`, `t88-payslip`, `t61-admin-set-password`, `storage-and-business`, `t26-spec-completion`, `t59-account-recovery`, `t60-maintenance`, và diff trước đó của `main`) đã được xuất `.patch`/sao lưu file untracked tại:
+    `C:\Users\HUNG VO\.gemini\antigravity\brain\ce42f47b-1fb2-4984-8a5c-d72502034ece\scratch\worktree-backups\`
+- Tồn đọng / Tiếp theo:
+  - `main` cục bộ đang ahead `origin/main` (cần người dùng quyết định khi nào push lên GitHub hoặc mở PR).
+  - `CUNG_TEA_MANAGER_BUSINESS_SPEC_V2.0.md` vẫn giữ nguyên chỉnh sửa có sẵn ngoài phạm vi; `.pnpm-store/` giữ nguyên làm store pnpm local.
+  - Xem xét tích hợp lần lượt các `.patch` đã bảo toàn (`inventory-history-separation`, `delete-confirm-1213`, `v25-ui`, `t87`, `t88-payslip`, `t61`) khi cần.
+
+## Tối ưu giao diện Kho, Sửa/Xóa mặt hàng (14/12/2026)
+
+- Phụ trách: Antigravity. Trạng thái: đã hoàn thiện và kiểm thử bản local (`http://localhost:3000`); chưa commit, chưa push; chưa triển khai lại production (production đang ở bản rollback `91e3ad94-fabd-4986-b73c-f71a123ba1f6` — `STOCK-UNIT-1213`). Nhánh `main`, commit cơ sở `0842f122`.
+- Phạm vi:
+  - `apps/api/src/services.ts`, `apps/api/src/openapi.ts`: thêm endpoint `DELETE /api/v1/ingredients/:id` kiểm tra ràng buộc tham chiếu (`409 CONFLICT` nếu đã có giao dịch/phiếu/công thức/mẫu kiểm kê) và dọn công thức sở hữu.
+  - `apps/web/src/features/stock-page.tsx`: thêm nút `Xóa` và hộp thoại xác nhận (xóa hẳn hoặc chuyển ngừng sử dụng khi đã có lịch sử); đồng bộ hộp thoại `Sửa` theo mẫu `Tạo mới` (hiện đầy đủ quy đổi, tồn kho/giá nhập và công thức); giữ `Chi phí khác mỗi mẻ (đ)` cho Thành phẩm; bỏ `Đơn vị đóng gói` & `Định lượng mỗi gói` ở Thành phẩm, bỏ `Tồn mục tiêu` và `Thứ tự kiểm kê` khỏi form; hiển thị/nhập `Tồn tối thiểu` theo đơn vị đóng gói; đổi nhãn Nguyên liệu sang `Giá tồn kho` và `Giá nhập / gói`; đổi mục `Khả dụng / Vật lý` trên thẻ Thành phẩm và Nguyên liệu sang `Tồn kho / Quy đổi` (hiển thị `đơn vị đóng gói / đơn vị cơ sở`), bỏ `/ Mục tiêu`.
+  - `apps/web/src/features/inventory-v25.tsx`: đổi cột bảng `Tối thiểu / Mục tiêu` thành `Tối thiểu`.
+  - `apps/web/src/style.css`: dùng `grid-template-rows: subgrid` cho `.prepared-stats div` để căn thẳng hàng nhãn và số liệu giữa các cột.
+  - `tests/inventory-catalog.test.ts`: bổ sung test cho `DELETE /api/v1/ingredients/:id`.
+  - Ghi chú: `CUNG_TEA_MANAGER_BUSINESS_SPEC_V2.0.md` có thay đổi từ trước, ngoài phạm vi tác vụ này.
+- Đã kiểm thử sau lần sửa cuối: `pnpm exec tsc --noEmit` đạt; `pnpm vitest run tests/inventory-catalog.test.ts` đạt (4/4); `pnpm build` đạt; `pnpm exec biome format --write` trên các file đã sửa đạt. Chưa chạy lại toàn bộ suite Vitest/Playwright E2E.
+- Nhiệm vụ kế tiếp để deploy:
+  1. Kiểm tra trực tiếp trên local (`http://localhost:3000`), rà soát lại dữ liệu `minimum` của các nguyên liệu hiện có trên production (tránh trường hợp `minimum` bị lưu theo giá trị đã chia hệ số quy đổi như `1/454`).
+  2. Tách nhánh/commit các file trong phạm vi (không commit `.pnpm-store/`, `.worktrees/` hay thay đổi ngoài phạm vi).
+  3. Chạy `pnpm exec wrangler deploy --env production --keep-vars` khi sẵn sàng phát hành.
+
+## T126 — Mẫu kiểm kê theo giờ (13/12/2026)
+
+- Phụ trách: Codex. Trạng thái: đã hoàn thiện và kiểm thử demo local; chưa push, chưa triển khai production theo yêu cầu. Nhánh `codex/t126-stocktake-templates`, worktree `C:/Users/HUNG VO/.codex/worktrees/t126-stocktake-templates/cungteamanager`; commit test RED `da8b04a7`, mã `dd87670b`, cơ sở `308c85b4` (PR #9 chưa gộp vào main).
+- Phạm vi: `packages/contracts/src/index.ts`, API `services`, `inventory-v25`, `views`, `openapi`, adapter Google Sheets; giao diện kho và Hôm nay, `stock-template-dialog.tsx`, thông báo thao tác; `tests/stock-templates.test.ts`, `tests/stock-templates.spec.ts`, `playwright.t126.config.ts`.
+- Chủ quán tạo/sửa/xóa mẫu, chọn nguyên liệu và giờ mở Việt Nam; nhân viên chọn mẫu, không thể lưu nháp hoặc gửi trước giờ (kiểm tra tại API). Mỗi nhân viên có báo cáo riêng theo ca và mẫu; tồn chỉ thay đổi sau duyệt. Giữ snapshot tên/danh sách; không xóa mẫu có báo cáo nháp hoặc đang chờ duyệt. Ca qua đêm: giờ sau 00:00 nằm trong ca tính sang ngày tiếp theo. Mẫu bị thiếu nguyên liệu hoạt động cần chủ quán cập nhật.
+- Đã kiểm thử: 261 Vitest đạt trước các bổ sung cuối; sau thay đổi cuối 10 kiểm thử mục tiêu đạt, TypeScript và build đạt, Playwright Chrome 390px 1/1 đạt (tạo hai mẫu, gửi mẫu đầu, khóa mẫu cuối), kiểm tra Biome các file thay đổi đạt với một cảnh báo có sẵn. Biome toàn repo còn hai lỗi định dạng có sẵn ở `docs/HANDOFF.md` và `tests/payroll-rate-display.test.ts`.
+- Demo local: `http://127.0.0.1:3226`, dữ liệu giả riêng `.data/t126-demo.json`; xác minh `/api/v1/config` trả `mode: demo`. Không dùng dữ liệu production. Vẫn cần người dùng thử nghiệp vụ trên thiết bị thực tế.
+- Nếu về sau được yêu cầu tích hợp/triển khai: đối chiếu nhánh production/PR #9, sao lưu và thử migration trên bản sao; schema Sheets V2.5 cần bổ sung hai cột `StockReports.templateId`, `templateName` (có `upgradeHeaders`), cấu hình mẫu lưu trong Settings dạng JSON. Không nâng cấp hoặc ghi production trong tác vụ này.
+
 ## T101 — Lịch sử vận hành nhân viên, 12/12/2026
 
 - Codex phụ trách; worktree `E:/cungteamanager/.worktrees/v25-ui`, nhánh `codex/t67-v25-ui-flows`, HEAD `9c1c6ec`; chưa commit, chưa push, chưa deploy; bảng theo dõi chưa cập nhật.
@@ -791,8 +841,220 @@
 - Đã kiểm tra các thay đổi Sheets và migration bằng 31 kiểm thử mục tiêu; bộ kiểm thử trước đó 249/249, typecheck và build đạt. Hai luồng trình duyệt được báo đạt; chưa xác minh thao tác thực tế có đăng nhập hoặc thông báo đẩy trên điện thoại.
 - Tiếp theo: xác minh các nghiệp vụ thật bằng tài khoản phù hợp, đặc biệt kiểm kê, duyệt, bảng lương và thông báo đẩy trên điện thoại; theo dõi vận hành sau triển khai.
 
+## T125 — Xóa nhân viên và sửa kiểm kê mobile (12/12/2026)
+
+- Phụ trách Codex. Worktree `C:/Users/HUNG VO/.codex/worktrees/t124-employee-delete/cungteamanager`, nhánh `codex/t124-employee-delete`. Chưa triển khai production.
+- Thêm xóa mềm giữ lịch sử, xóa vĩnh viễn tài khoản và lịch sử cá nhân, giới hạn chủ quán và yêu cầu xác nhận. Giữ giao dịch kho chung, ẩn danh người thực hiện. Các bản sao lưu và lịch sử phiên bản Google Sheets trước đó không bị xóa. Cải thiện bố cục hướng dẫn kiểm kê trên mobile.
+- Kiểm thử đã chạy trước bổ sung kiểm tra kho: 254/254 Vitest, typecheck, build và Wrangler dry-run đạt; 4/4 Playwright mobile đạt sau khi chạy lại riêng (lần đầu một test timeout khi chạy đồng thời với toàn bộ Vitest). Các test API, Drive, R2 và duyệt kiểm kê sau xóa đã chạy mục tiêu và đạt.
+- Quyền production `firebaseauth.users.delete` chưa cấp cho tài khoản dịch vụ Worker. Nếu Firebase hoặc lưu trữ lỗi giữa các bước, có thể cần thao tác lại; các bước xóa được thiết kế để thử lại. Chưa xác minh xóa tài khoản Firebase thật và Sheets thật trên bản sao.
+- Kế tiếp: xác nhận và cấp đúng quyền còn thiếu, kiểm tra lại, triển khai Worker, smoke test, xác minh nghiệp vụ với dữ liệu thử phù hợp; cập nhật bảng theo dõi.
+
+
+### T126 — Cập nhật giao diện mẫu kiểm kê (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Cập nhật hộp thoại theo ảnh: tìm kiếm, chọn tất cả, bỏ chọn, đếm nguyên liệu và bố cục tương thích điện thoại. Giữ thao tác sửa/xóa và quy tắc giờ mở.
+- Kiểm tra: TypeScript, Vite build và Playwright stock-templates (1/1) đạt. Cần người dùng xem lại giao diện local.
+
+### T126 — Danh sách mẫu kiểm kê cho nhân viên (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Hiển thị tất cả mẫu, giờ mở và trạng thái; bấm mở/đóng danh sách nguyên liệu, xác nhận khi có dữ liệu chưa lưu. Giữ chặn kiểm trước giờ.
+- Kiểm tra: TypeScript, Vite build và Playwright stock-templates (1/1) đạt; cần người dùng xem lại bản local.
+
+### T126 — Đối chiếu báo cáo quản lý và nhân viên (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Báo cáo hiển thị đủ nguyên liệu, giữ báo cáo đang chờ kiểm lại trên màn hình quản lý; phía nhân viên phân biệt nháp, chờ duyệt, kiểm lại, đã duyệt và số lượng quản lý xác nhận. Thông báo nêu tên mẫu; nút kiểm lại mở đúng thao tác. Chỉnh hàng mẫu và các nút sửa/xóa gọn trên điện thoại.
+- Kiểm thử: TypeScript, Vite build, Vitest mẫu kiểm kê 3/3 và Playwright 1/1 đối chiếu số lượng, gửi, yêu cầu kiểm lại, gửi lại và duyệt; chưa kiểm thử dữ liệu thật hoặc production.
+
+### T126 — Tách báo cáo theo mẫu tại admin (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Nhóm báo cáo theo ID mẫu, hiển thị số báo cáo/chờ duyệt và nhóm rỗng; giữ báo cáo mẫu đã xóa và báo cáo cũ không theo mẫu.
+- Kiểm tra: TypeScript, Vite build và Playwright 1/1 (nhóm mẫu, kiểm lại và duyệt) đạt; cần người dùng xem bản local.
+
+### T126 — Giao diện trang Kho theo ảnh (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai.
+- Tách khối thiết lập kiểm kê và báo cáo; chỉnh nhóm mẫu, danh sách nguyên liệu, nút chi tiết và khối gửi nhắc theo ảnh, có bố cục điện thoại.
+- Kiểm tra TypeScript và Playwright 1/1 luồng báo cáo, yêu cầu kiểm lại và duyệt đạt; cần người dùng xem bản local.
+
+### T126 — Ẩn báo cáo không theo mẫu tại admin (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Chỉ hiển thị báo cáo có mẫu và số chờ duyệt tương ứng; dữ liệu cũ không bị xóa, kể cả báo cáo chưa duyệt.
+- Kiểm tra TypeScript và Playwright luồng báo cáo theo mẫu 1/1 đạt.
+
+### T126 — Sửa bố cục xác nhận kiểm kê trên điện thoại (13/12/2026)
+- Codex; hoàn thành local trên nhánh `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Đưa ô xác nhận xuống dòng riêng, thể hiện rõ tồn khi đếm và số nhân viên báo.
+- Kiểm tra TypeScript, Vite build, Playwright 1/1 với phép đo vị trí tại 390px và kiểm tra ảnh thực tế; chưa kiểm tra trên thiết bị vật lý.
+
+### T126 — Thu gọn tổng quan kho trên điện thoại (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Thu gọn thẻ thống kê và khối kiểm kê, giữ chọn ngày/ca và nút nhắc.
+- TypeScript và Vite build đạt; ảnh kiểm tra tại 390px không tràn ngang, các khối hiển thị gọn. Chưa kiểm tra trên điện thoại vật lý.
+
+### T126 — Thu gọn nhóm báo cáo kiểm kê (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Bấm tên mẫu để đóng/mở báo cáo, số báo cáo và chờ duyệt vẫn hiển thị.
+- TypeScript và Playwright 1/1 kiểm tra đóng/mở, kiểm lại và duyệt đạt.
+
+### T126 — Hiệu ứng thu gọn báo cáo (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Thêm chuyển động mở/đóng và xoay mũi tên; trình duyệt cũ vẫn đóng/mở bình thường, chế độ giảm chuyển động không chạy hiệu ứng.
+- Vite build đạt; kiểm thử Chrome 390px đóng/mở bằng bàn phím ở cả hai chế độ chuyển động đạt.
+
+### T126 — Chỉnh trang Thêm và nút kiểm kê (13/12/2026)
+- Codex; hoàn thành local trên `codex/t126-stocktake-templates`, chưa push hoặc triển khai. Ẩn lối tắt Sản xuất và nút Kho, sản xuất và lương tại Thêm; đồng bộ các thẻ trang Thêm, đặt Tạo mẫu kiểm kê và Gửi nhắc nhở cùng hàng.
+- TypeScript, Vite build, Playwright login-role và stock-templates 4/4 đạt; ảnh 390px hai màn hình và đường dẫn báo cáo trực tiếp đã kiểm tra. Kiểm thử v25 mở rộng bị dừng vì chạy lâu, chưa hoàn tất.
+
+- T126 / Codex: Cho phép đổi giờ kết thúc ca đã chấm công trong kỳ lương chưa khóa; tính lại chấm công, giữ giờ vào/ra thực tế. Giữ chặn sửa thuộc tính khác và ca thuộc kỳ đã chốt. Kiểm thử business: 68/68. Nhánh codex/t126-stocktake-templates, thay đổi chưa commit/push; chưa triển khai production.
+
+## T127 — Việc checklist riêng theo ngày (không áp dụng toàn bộ mẫu), 13/12/2026
+
+- Phụ trách: Antigravity (`antigravity/t127-daily-checklist` tại `E:/cungteamanager/.worktrees/t127-daily-checklist`, gộp trên nền `codex/t126-stocktake-templates` `f1fc0e02`); trạng thái: **Hoàn thành cục bộ, chưa push, chưa deploy production**.
+- Phạm vi file:
+  - `packages/contracts/src/index.ts`: Bổ sung helper `isDailyChecklist` (`id.startsWith('daily-')`) và trường `daily?: boolean` trong `inputs.checklists` / `patchInputs.checklists` (giữ nguyên 100% cấu trúc bảng Google Sheets V2.5, không cần migration DB).
+  - `apps/api/src/services.ts`: Hỗ trợ `customId` trong `insert`; `POST /api/v1/checklists` khi `daily: true` bắt buộc `applyFrom === applyTo` (HTTP 400 nếu thiếu hoặc khác ngày), sinh `id = daily-<uuid>` và ghi audit `Tạo việc riêng ngày`; `PATCH` khi sửa `isDailyChecklist` tiếp tục khóa `applyFrom === applyTo`; `DELETE` ghi audit `Xóa việc riêng ngày`.
+  - `apps/web/src/features/admin.tsx`: Bổ sung nút `+ Thêm việc riêng ngày` và thanh điều hướng ngày (`Ngày trước`, `Ngày sau`, `Hôm nay`) tại `Công việc → Theo dõi ca`, nút `+ Thêm việc cho ca này` trong từng thẻ ca, nhãn `Riêng ngày`, nút `Sửa`/`Xóa` trực tiếp tại `Theo dõi ca`, khung `Việc riêng ngày ... (chờ tạo ca)` nếu ngày đó chưa sinh ca, và lọc `!isDailyChecklist` khỏi `Danh sách mẫu`.
+  - `apps/web/src/features/operations.tsx`: Lọc `!isDailyChecklist` ở danh sách checklist mặc định của `Mẫu ca`, và hiển thị nhãn `Việc riêng hôm nay` cho nhân viên trên `#today → Vệ sinh`.
+  - `apps/web/src/lib/operation-message.ts`, `apps/web/src/style.css`: Chuẩn hóa toast và CSS responsive mobile/desktop cho `việc riêng ngày`.
+  - `tests/{business.test.ts,operation-message.test.ts,daily-checklist.spec.ts}`: Bổ sung unit test backend/toast và Playwright E2E 390px tạo/sửa/xóa việc riêng ngày, xác minh không xuất hiện ở ngày khác hoặc `Danh sách mẫu`, và nhân viên hoàn thành trên `#today`.
+- Kiểm chứng sau chỉnh sửa cuối:
+  - `pnpm typecheck`: đạt (0 lỗi).
+  - `pnpm exec biome check` trên 9 tệp sửa/thêm: đạt (0 lỗi).
+  - `pnpm test`: **251/251** Vitest đạt trên **49/49** tệp.
+  - `pnpm build`: đạt.
+  - Playwright E2E (`PLAYWRIGHT_CHROMIUM_EXECUTABLE="C:/Program Files/Google/Chrome/Application/chrome.exe"`): `tests/daily-checklist.spec.ts` (**1/1**), `tests/admin-mobile-v5.spec.ts` (**2/2**), `apps/web/tests/layout-overflow.spec.ts` + `a11y-keyboard.spec.ts` (**11/11**).
+- Lưu ý: Có chạy thử `tests/work-navigation.spec.ts` (lỗi do spec cũ tìm nút `'Theo dõi'` thay vì `'Theo dõi ca'`), `tests/qa-plan-e2e.spec.ts` (8/15 đạt, 7 ca cũ kiểm tra chuỗi toast `'Đã lưu'` thay vì `'Đã cập nhật thành công!'`), `tests/staff-v3.spec.ts` & `today-mobile.spec.ts` (spec cũ V2.0). Không sửa các spec ngoài phạm vi T127.
+- Tiếp theo: Rà soát PR từ `antigravity/t127-daily-checklist` vào `main` và kiểm tra trực tiếp trên giao diện khi sẵn sàng.
+
+## STOCK-UNIT-1213 — Đã triển khai production (2026-12-14)
+- Codex; nhánh `codex/stock-pack-production`, worktree `C:/Users/HUNG VO/.codex/worktrees/stock-pack-production/cungteamanager`, commit `6c330f21`, chưa push. Nền `0842f122`: các bundle index, stock-page, operations, inventory, production được đối chiếu khớp production trước triển khai.
+- Đã phát hành Worker `cung-tea-manager` version `91e3ad94-fabd-4986-b73c-f71a123ba1f6`, giữ biến môi trường và cron. Quy đổi tồn, ngưỡng, điều chỉnh, đếm và duyệt theo đóng gói; giá tồn đầu hiển thị theo gói; nhập kg/lít quy đổi gr/ml.
+- Kiểm thử: 268 Vitest đạt trước sửa giao diện duyệt cuối; TypeScript, build và Wrangler dry-run đạt; Playwright demo 3/3 gồm kiểm kê nhân viên, duyệt và kho nhận đúng 454 gr. Production xác nhận 25 nguyên liệu, Rich's 192 hũ và 29.375đ/hũ. Chưa tạo giao dịch thật để kiểm thử ghi trên production.
+- Chú ý: ngưỡng Rich's trước phát hành là 1 gr, sau quy đổi hiển thị khoảng 0,0022 hũ, giá trị lưu không tự đổi. Chủ quán có thể đặt lại theo số hũ mong muốn. Tính năng tách lịch sử khi xóa nguyên liệu ở worktree khác chưa phát hành và không thuộc bản này.
+# POS-PRINTER-REVIEW-1218 — Rà soát máy in, Codex
+
+- Trạng thái: đang mở; rà soát mã, chưa sửa hoặc đóng gói lại POS. POS `E:/cungteamanager-pos`, nhánh `antigravity/pos-v1`, HEAD `3b68cc5d`, thay đổi máy in đã có sẵn chưa commit/push.
+- Phạm vi đã đọc: `apps/pos/src/android-printer.ts`, `PrinterSettings.tsx`, `LabelPrinterSettings.tsx`, `App.tsx`; cầu nối `apps/pos-android`, script build APK và test máy in. Có cấu hình riêng ESC/POS bill, TSPL tem qua USB hoặc LAN; chưa có kiểm thử máy in vật lý.
+- Vấn đề: cấu hình USB lưu `deviceId`, cần xác minh và xử lý đổi ID sau tháo/cắm; lỗi render SVG tem hiện tạo tem dự phòng chỉ có mã đơn; cần ngăn báo thành công đối với tem thiếu thông tin. Luồng in tem Android chạy sau lưu đơn và chưa có hàng đợi bền vững trên thiết bị. Bluetooth chưa thấy triển khai.
+- Kiểm thử mục tiêu chưa chạy được: Vitest lỗi khởi động không resolve được `esbuild` trong `node_modules` POS. APK hiện có là debug, chưa xác minh máy thật hoặc tạo bản release. Không truy cập được bảng Google Sheets.
+- Tiếp theo: phối hợp với người đang sửa cùng các tệp; khôi phục dependency không ghi đè công việc khác, viết test tái hiện và sửa các lỗi trên; kiểm tra với model máy POS, máy in và cổng kết nối thực tế, sau đó build/ký APK và thử cài đặt/in.
+
+
+## POS-DISPLAY-PRINT-1218 — Codex, đang phân tích
+- Phạm vi yêu cầu: tên món mất trên máy POS, chữ bill bị bệt, tem ngược đầu và số thứ tự ly sai. POS nhánh antigravity/pos-v1 HEAD 3b68cc5d; nhiều thay đổi sẵn có, chưa sửa mã.
+- Đã xác định: Android in tem đặt cupNumber theo từng dòng món và cupTotal=item.qty; API in lại và job tự động cũng đánh số theo từng dòng. Bill SVG thêm stroke cho chữ; nguyên nhân mất tên món trên Android chưa xác nhận. Chưa xác nhận hướng mặc định của máy in vật lý.
+- Kiểm thử Vitest chưa khởi động được do thiếu esbuild trong node_modules của POS. Chưa sửa, build, deploy hoặc in thử thiết bị thật. Tiếp theo: khôi phục dependency an toàn; tái hiện UI trên WebView; bổ sung lựa chọn xoay tem 180 độ; sửa đánh số và kiểm thử cả in tự động, in lại và Android, tính đến đơn thêm món nhiều lần.
+
+## POS-CUSTOMER-DISPLAY-1218 — Codex, phân tích
+- Yêu cầu: màn hình phụ hiển thị riêng đơn cho khách; khi rảnh hiển thị ảnh/logo cấu hình, không phản chiếu báo cáo. Chưa triển khai.
+- Hiện đã có CustomerDisplay.tsx và BroadcastChannel nhưng MainActivity chưa có Android Presentation/DisplayManager, nên trang cho khách chưa tự chiếm màn hình phụ. Cần kiểm tra thiết bị có cung cấp màn hình Android độc lập hay chỉ phản chiếu phần cứng; cần model POS. Khi đổi màn hình thu ngân cần xác định chế độ chờ và đồng bộ trạng thái lúc màn phụ kết nối lại, không lộ thông tin thu ngân.
+- Cần khôi phục phụ thuộc kiểm thử esbuild, kiểm thử mô phỏng và build APK; nghiệm thu hai màn hình trên máy thật. Các lỗi giao diện/in ở POS-DISPLAY-PRINT-1218 vẫn chưa sửa.
+
+## POS-DISPLAY-RECEIPT-1218 — Codex, đang kiểm tra
+- POS: nhánh antigravity/pos-v1, HEAD 3b68cc5d; chưa commit/push/deploy. Giữ các thay đổi sẵn có. Phạm vi apps/pos/src/pos.css, packages/pos-domain/src/receipt-svg.ts, pos/tests/receipt-table.test.ts.
+- Chỉnh hàng lưới theo nội dung và ngăn phần chữ thẻ món bị co; bảng chi tiết bill có đường kẻ, tên/giá/số lượng/thành tiền, chữ thường nhẹ hơn. Chưa xác nhận nguyên nhân trên máy thật.
+- Kiểm tra: tạo SVG trực tiếp bằng Node và kiểm tra nội dung/kẻ/chữ đạt; git diff --check đạt. Vitest không khởi động do POS thiếu esbuild trong node_modules; chưa build APK, chưa thử màn hình hoặc máy in thật.
+- Bảng tracker chưa đối chiếu/cập nhật trong lượt này. Tiếp theo: khôi phục dependency an toàn, chạy test và build, thử trên POS thật và in giấy trước khi phát hành.
+
+## POS-SAPO-LAYOUT-1218 — Codex
+- Trạng thái: đã sửa UI, cần build và nghiệm thu trên thiết bị. Phạm vi apps/pos/src/pos.css, apps/pos/src/App.tsx; nhánh antigravity/pos-v1, HEAD 3b68cc5d; chưa commit/push/deploy, giữ thay đổi có sẵn.
+- Thanh bán hàng tách hai hàng ở 961–1280px để tránh chồng chữ, giữ ô tìm và nút không xuống dòng; thẻ món có ảnh cao cố định và phần nội dung không co; đầu giỏ chuyển thông tin đơn sang hàng riêng, nút thao tác gọn, nhãn Đổi đơn. Không đổi logic nghiệp vụ.
+- Chromium kiểm tra fixture mô phỏng cấu trúc và CSS thực tế ở 1024x600, 1180x720, 1280x800 đạt các phép đo vị trí/nội dung; đây không phải kiểm thử ứng dụng đầy đủ hay máy Sapo. Script E:\cungteamanager\.data\check-sapo-layout.mjs. TypeScript POS đạt; git diff --check đạt. Vite build không chạy do node_modules thiếu esbuild/index.js; cần khôi phục dependencies rồi build và chạy ứng dụng thật, thử thiết bị. Chưa tạo APK hoặc cập nhật bản chạy.
+- Tracker Google Sheet chưa đọc/cập nhật được trong lượt này; GitHub CLI không có. Tiếp theo: kiểm tra tracker, sửa môi trường build, test UI thật ba viewport và Android Sapo, sau đó chuẩn bị bản cài nếu được yêu cầu.
+
+## POS-SAPO-OTA-140 — Codex
+- Đã phát hành OTA 1.4.0 (versionCode 4), package com.cungtea.pos, cùng chứng chỉ 1.3.0; Worker cung-tea-pos-updates version 266932fc-6423-4e07-8f19-9417703dc78f, phiên bản trước 0bd1889f-c234-4d6c-99b9-23c50817cb9d. Không triển khai Worker bán hàng.
+- Phạm vi: tăng apps/pos-android/app/build.gradle.kts lên 1.4.0; gói giao diện hiện tại gồm chỉnh layout POS-SAPO-LAYOUT-1218 và receipt SVG vào APK. Nhánh antigravity/pos-v1 HEAD 3b68cc5d; chưa commit/push; workspace có nhiều thay đổi từ trước.
+- APK E:\cungteamanager\.data\pos-ota-setup\cung-tea-pos-1.4.0.apk, SHA256 9128716c651a9eccf0aa4e0d2c0fb7f5fd774c82b15d7fedfbb54fd989b7c7ac, size 11543885; staging public-v140, cấu hình wrangler-v140.jsonc. Manifest và APK 1.3.0 cũ vẫn giữ tại public, Worker mới vẫn phục vụ APK 1.3.0.
+- Kiểm chứng Vite build đạt sau chạy ngoài sandbox; tsc POS đạt ở lượt trước; Gradle testDebugUnitTest và assembleDebug đạt; apksigner xác nhận chứng chỉ khớp 1.3.0; aapt xác nhận version 4; Wrangler dry-run đạt; manifest HTTPS và APK tải lại đối chiếu size/hash đạt. Chưa xác nhận bản cài trên Sapo, OTA/cài đè hoặc in thực tế. Máy phải đang dùng phiên bản có OTA 1.3.0; phiên bản 1.1.0 không mặc nhiên có OTA.
+- Hướng dẫn: Thêm > Cập nhật hệ thống > Kiểm tra & Cập nhật APK; xác nhận Android khi được hỏi, không gỡ ứng dụng. Xác minh phiên bản 1.4.0 và kiểm tra tên/giá món, in thử. Tracker chưa cập nhật. Lần phát hành sau dùng wrangler-v140.jsonc hoặc cập nhật cấu hình để tránh đưa manifest 1.3.0 cũ lên lại.
+
+## POS-RECEIPT-LABEL-141 — Codex
+- Hoàn thành mã và phát hành OTA Android 1.4.1 (versionCode 5), nhánh POS antigravity/pos-v1 HEAD 3b68cc5d, chưa commit/push; giữ thay đổi có sẵn. Phạm vi packages/pos-domain/src/receipt-svg.ts, label-svg.ts, pos/tests/label-printer.test.ts, vietqr-escpos.test.ts, apps/pos-android/app/build.gradle.kts.
+- Hóa đơn bỏ logo lớn, giảm khoảng trắng, độ đậm chữ và nét kẻ; tem đầu trang hiển thị bàn hoặc mã đơn, tên món lớn và tối đa hai dòng. Tên rất dài có thể rút gọn. Máy in qua server cần cập nhật server riêng; bản OTA chỉ cập nhật ứng dụng Android.
+- Vitest 3 file/11 test đạt, TypeScript POS và git diff --check đạt; Vite build, Gradle testDebugUnitTest/assembleDebug đạt. Chữ ký APK khớp bản 1.4.0. Worker cập nhật version 77d7d6c5-bc63-4ca8-91a8-66cd9c8b569a; manifest và APK tải qua HTTPS khớp SHA256 và kích thước. Staging .data/pos-ota-setup/public-v141, wrangler-v141.jsonc.
+- Chưa kiểm tra cài đặt trên Sapo hoặc in giấy/tem thật; cần thử trực tiếp tên món dài và độ đậm trên máy in. Tracker chưa cập nhật. Cập nhật trên POS: Thêm > Cập nhật hệ thống > Kiểm tra & Cập nhật APK; không gỡ ứng dụng.
+
+## POS-COMPACT-142 — Codex
+- Đã chỉnh màn hình Bán hàng POS cho tablet ngang/desktop: rail biểu tượng 60px, header một hàng, lưới bốn cột, danh mục và tiện ích gọn, nút giỏ có icon; giữ điều kiện hiển thị/quyền và các xử lý cũ. File apps/pos/src/App.tsx, pos.css và phiên bản Android build.gradle.kts; nhánh antigravity/pos-v1 HEAD 3b68cc5d, chưa commit/push, giữ thay đổi có sẵn.
+- Đã phát hành OTA 1.4.2 versionCode 6, Worker cập nhật version a66f4622-7ba8-4045-977d-02f5b475c376. Staging .data/pos-ota-setup/public-v142 và wrangler-v142.jsonc. Manifest và APK HTTPS khớp hash/kích thước; chữ ký trùng 1.4.1.
+- Kiểm chứng TypeScript POS, Vitest 2 file/3 test, Vite build, Gradle testDebugUnitTest/assembleDebug, diff check đều đạt. Chromium fixture dùng CSS thực tế tại 1024x600, 1180x720, 1280x800: bốn cột, 12 thẻ, tiện ích và thao tác giỏ một hàng, không cuộn trang; script E:/cungteamanager/.data/check-pos-compact.mjs. Chưa kiểm tra ứng dụng đầy đủ và máy Sapo thật, chưa cập nhật tracker. Tiếp theo: cập nhật qua Thêm > Cập nhật hệ thống và kiểm thử thực tế các thao tác với dữ liệu phù hợp.
+
+## POS-MENU-144 — Codex
+- Đã bỏ nút mở két thủ công, tinh gọn mục Thêm còn máy in, cập nhật (giữ quyền quản trị), đồng bộ cấu hình, làm mới dữ liệu, đăng xuất; đưa thao tác giỏ cùng hàng thông tin bàn trên tablet/desktop. Mục đồng bộ chỉ đổi nhãn, vẫn hiển thị trạng thái đồng bộ offline hiện có, không thực hiện đồng bộ cấu hình mới.
+- Phạm vi POS: apps/pos/src/App.tsx, pos.css, apps/pos-android/app/build.gradle.kts; nhánh antigravity/pos-v1 HEAD 3b68cc5d, chưa commit/push; giữ các thay đổi khác. Build Android debug và TypeScript đạt, mô phỏng CSS 1024x600, 1180x720, 1280x800 đạt; chưa thử thiết bị thật.
+- OTA 1.4.4 versionCode 8 đã deploy Worker cung-tea-pos-updates version dccad9ae-3498-4b2a-afdc-b04837b9edf1; dùng cùng chứng chỉ bản trước. Tracker chưa cập nhật; tiếp theo kiểm tra cập nhật trên máy thực tế.
+
+## POS-CUSTOMER-SLIDES-145 — Codex
+- Đã sửa apps/pos/src/CustomerDisplay.tsx, App.tsx: chọn tối đa 5 ảnh (mỗi ảnh tối đa 2 MB, nén trước khi lưu); ảnh nền màn khách tự đổi mỗi 5 giây và phủ màn hình khi không có đơn. Ảnh cũ một tấm được giữ làm dự phòng. versionCode 9 / 1.4.5; Android debug build, POS TypeScript và chữ ký đạt; chưa thử màn hình phụ thực tế.
+- OTA Worker cung-tea-pos-updates version d7be5097-b21d-4f12-9c41-694578598f51; manifest live đã xác nhận. Lưu ý Android khởi động mặc định giao diện server, do đó APK không đảm bảo giao diện mới xuất hiện khi đang dùng server; chưa triển khai Worker bán hàng vì có thay đổi chung chưa kiểm chứng. Nút giao diện nội bộ trong APK đổi origin/localStorage; cần kiểm tra đăng nhập và dữ liệu trước khi hướng dẫn sử dụng lâu dài.
+- Nhánh POS antigravity/pos-v1, chưa commit/push; tracker chưa cập nhật. Yêu cầu in tem chỉ lúc thanh toán vẫn chờ làm rõ thời điểm, chưa sửa: Android và API đều in khi xác nhận món; không coi đã xử lý.
+
+## POS-CUSTOMER-146-DRAFT — Codex
+- Chưa phát hành 1.4.6 theo yêu cầu. 1.4.5 là bản máy đang chạy; nhánh antigravity/pos-v1 HEAD 3b68cc5d, chưa commit/push. Tracker chưa cập nhật.
+- Đã tăng giới hạn ảnh màn hình khách lên 10 MiB/ảnh, tối đa 5 ảnh; APK 1.4.6 từng build trước các sửa tiếp theo nên chưa bao gồm chúng và không được dùng làm bản cuối.
+- Đã sửa mã địa chỉ trên các đường tạo hóa đơn POS thành Tổ 16 thôn Phước Ấm, Thăng An, Đà Nẵng; khi in tem Android ở các đường đang có, chỉ dùng bàn đang chọn nếu đơn tại bàn. Chưa xác minh trên thiết bị thực.
+- Người dùng yêu cầu chỉ in tem tại quầy POS, nhấn Thanh toán mới in, treo đơn không in. CHƯA THỰC HIỆN: tạo đơn/batch hiện vẫn tự in ở cả Android và server; cần thiết kế chống in trùng khi mở lại thanh toán và xét đơn cũ trước khi sửa đồng bộ, sau đó test. Không coi thay đổi nhãn bàn là giải quyết luồng in.
+- POS TypeScript đạt, Vitest 3 file/14 test đạt; chưa có kiểm thử chuyên biệt cho các thay đổi mới, chưa build lại sau sửa địa chỉ. Giao diện Android mặc định tải server, do đó chỉ phát hành APK không bảo đảm các sửa giao diện/server có hiệu lực; cần xác định cách cập nhật an toàn.
+- Lần thử deploy Worker cập nhật trước khi người dùng dặn dừng không được thực hiện do hệ thống xét duyệt báo workspace hết credits. Không deploy thêm.
+- Bổ sung theo xác nhận: tem Android đơn tại bàn giữ số bàn; đơn mang về dùng mã đơn, kể cả đường in lại. App.tsx đã kiểm tra loại đơn trước khi truyền tableLabel. Vitest label/android 2 file/10 test và TypeScript POS đạt; chưa thử in thật, chưa build lại hay phát hành 1.4.6. Luồng chỉ in khi nhấn Thanh toán vẫn chưa sửa.
+
+## POS-PAYMENT-QR-146 — Codex, đang thực hiện
+- Nhánh antigravity/pos-v1 HEAD 3b68cc5d, chưa commit/push và chưa phát hành 1.4.6. App.tsx và CustomerDisplay.tsx đọc settings.bank_transfer.qrImageUrl từ Admin, hiển thị khi chọn chuyển khoản/chia đôi và ẩn khi tiền mặt hoặc đóng hộp thanh toán; nút in tem trong chi tiết đơn đổi nhãn In lại tem, vẫn giữ quyền pos.reprint. Thiếu ảnh thì có thông báo. Chưa xác minh màn hình khách/máy thật và QR thực tế, chưa build lại APK.
+- CHƯA hoàn thành: Android và API vẫn tự in khi lưu món/treo đơn; chưa chuyển in tem sang sau xác nhận thanh toán thành công. Auto-review từ chối lệnh chỉnh đồng loạt API/UI vì nguy cơ tắt nhầm luồng in, chưa có kiểm chứng đủ; cần triển khai có giới hạn, kiểm thử cả tạo/treo/thanh toán lỗi/thanh toán thành công/in lại và chống in trùng, không phát hành bản này trước khi hoàn thành.
+- Kiểm tra: POS TypeScript đạt; Vitest 3 file/12 test hiện có đạt, không chứng minh toàn bộ luồng QR/in trên thiết bị. Tracker Google Sheet chưa cập nhật; không deploy.
+- Cập nhật POS-PAYMENT-QR-146: đã sửa luồng in chỉ sau API xác nhận đơn completed trên POS Android direct; lưu/treo đơn không in, có in lại thủ công và bảo vệ không tự gửi lại khi kết quả không chắc chắn. TypeScript đạt, 52 file/148 test đạt, Android APK 1.4.6 đã build và kiểm tra chữ ký, chưa phát hành. Chi tiết và rủi ro server/frontend, đơn cũ và kiểm thử thiết bị xem E:\cungteamanager-pos\docs\HANDOFF.md mục POS-PAID-LABEL-146. Tracker chưa cập nhật.
+
+## POS-RELEASE-146-UPDATE-UI — Codex, bị chặn phát hành
+- Nhánh antigravity/pos-v1 HEAD 3b68cc5d; chưa commit/push. Phạm vi bổ sung: apps/pos/src/SystemUpdateView.tsx chỉ giữ nút Cập nhật APK, hiển thị phiên bản và thông báo; Android APK debug 1.4.6 đã build lại, SHA256 13a9a0b65ef7df7c732da8b0350de11c399f54dd667f7143cc800af23e6967dd, bản staged E:\cungteamanager\.data\pos-ota-setup\public-v146-final; chưa phát hành OTA.
+- TypeScript POS đạt, 4 file/8 test tem đạt, build Android và build cloud đạt, Wrangler dry-run đạt. Chưa thử máy POS, máy in hoặc QR thật.
+- Lệnh deploy production Worker cung-tea-pos-admin bị auto-review từ chối vì gói gồm các thay đổi server khác chưa xác minh ngoài phạm vi 1.4.6. Không deploy OTA để tránh phát hành APK thiếu backend/frontend đồng bộ. Cần xác minh/tách thay đổi server đang live và giải quyết từ chối trước khi phát hành đồng bộ. Google Sheet chưa cập nhật.
+
+## POS-ONLY-146 — Codex, chuẩn bị cục bộ
+- Xóa nút Mở trang đặt Online trong apps/pos/src/OnlineOrdersView.tsx; giữ tiếp nhận và xử lý đơn online. App.tsx đổi nhãn Cloud Admin Server thành Máy chủ POS Cloud và tiêu đề cập nhật, không thay URL. Không tìm thấy nút mở Admin trong giao diện POS; thay đổi này không chặn truy cập URL trực tiếp hay thay đổi phân quyền.
+- TypeScript POS và build Android 1.4.6 đạt; chưa kiểm thử thiết bị. Đã cập nhật APK/manifest staging public-v146-final, chưa phát hành. Cloud assets cần build lại sau thay đổi này. Lệnh deploy server bị auto-review từ chối ở POS-RELEASE-146-UPDATE-UI; cần xử lý các thay đổi server ngoài phạm vi trước phát hành.
+
+## POS-RELEASE-146-VERIFIED — Codex, đã phát hành
+- Nhánh antigravity/pos-v1 HEAD 3b68cc5d; chưa commit/push. Phạm vi phát hành: POS 1.4.6, trang cập nhật APK gọn, bỏ liên kết mở trang order, thay đổi tem/QR/màn khách/bill đã ghi ở POS-PAID-LABEL-146.
+- Đối chiếu sourcemap Worker production a6e8d611: 21 module pos-api và 12 module pos-domain/contracts đang dùng, ngoại trừ api.ts đều khớp theo checksum; diff api.ts chỉ bỏ 3 chỗ enqueue/process tem trước thanh toán và chỉnh khoảng trắng. Asset Admin/order/QR build trùng live; chỉ POS asset thay đổi.
+- Đã deploy cung-tea-pos-admin version 9ee9c77b-cf3c-4bf6-bc0b-04bdd47dd6dc; /pos/ và health 200, orders không token 401. Đã deploy cung-tea-pos-updates version 96f286ca-bc09-4206-b3b8-e50723bc3cb2; version.json 1.4.6 code 10, APK tải lại SHA256 9f6944774ddccfac2ff15079ca8199e049eac6973e9e4f5be7bc31609a214744 khớp manifest, chứng chỉ khớp 1.4.5.
+- Kiểm tra TypeScript POS, 52 file/148 test, build Android, build cloud, Wrangler dry-run đạt. Chưa thử OTA, thanh toán, màn khách và in tem/bill trên máy Sapo thực tế. Đơn cũ đã in tem có thể in trùng sau thanh toán. Bảng tracker chưa cập nhật.
+
+## LABEL-X-001 — Codex, chưa hoàn thành
+- Phạm vi dự kiến: in tem POS Android và máy chủ, căn trục ngang, offset cấu hình và kiểm thử TSPL. POS: nhánh `antigravity/pos-v1`, HEAD `3b68cc5d`, chưa commit/push tác vụ này; có nhiều thay đổi sẵn có.
+- Đã khảo sát: SVG dùng viewBox 400 × 240 và tọa độ mép x=14/386; bitmap Android rộng `widthMm * 8`, TSPL dùng `DIRECTION` và `BITMAP 0,0`, chưa có offset X. Đường server dùng bitmap riêng và chưa phát DIRECTION. Không sửa mã sản phẩm.
+- Đã chạy thử Vitest ngoài sandbox: test giả định đổi dấu offset giữa hai hướng thất bại vì hàm chưa tồn tại; test thử nghiệm đã được xóa. Chưa xác minh hướng trục vật lý TSPL hoặc máy in thật, chưa có bản sửa hay kiểm thử đạt. Chưa cập nhật bảng theo dõi.
+- Tiếp theo: xác minh DIRECTION theo tài liệu/model máy in và tem thử thực tế; sau đó triển khai offset có đơn vị rõ ràng, padding theo kích thước tem, cấu hình cho các đường in, và test lệnh/bitmap hai hướng; giữ nguyên thay đổi sẵn có.
+
+## POS-CLEAN-START-1220 — Codex, chưa hoàn thành
+- Yêu cầu: chuẩn bị Admin và APK POS mới, dữ liệu vận hành trống, chỉ giữ danh mục và món từ APK được chỉ định; liên kết qua môi trường mới; không triển khai. Người dùng cho phép tạo bản sao tại E:\Cungtea-pos.
+- Đã kiểm tra Git: Manager main, POS antigravity/pos-v1 đều có thay đổi có sẵn. APK hiện có cấu hình máy chủ POS cũ, không thể chỉ sao chép. Trích riêng categories/products từ APK thành E:\Cungtea-pos\menu-tu-apk.json: 14 danh mục, 91 món; không chép tables/promotions/settings. Chưa xác minh dữ liệu con của từng món, chưa nhập vào cơ sở dữ liệu mới.
+- Chưa làm: mã nguồn sạch, khởi tạo dữ liệu, cấu hình cách ly Admin/POS, xây dựng APK mới, kiểm thử đồng bộ và đăng nhập; chưa triển khai. Không dùng APK gốc như bản sạch. Chưa cập nhật tracker. Manager main và POS antigravity/pos-v1 chưa tạo commit/push cho tác vụ.
+
+## POS-CLEAN-START-1220 — Codex, cần tiếp tục
+- Phạm vi do người dùng yêu cầu: bản sao Admin/POS tại E:\Cungtea-pos\source-clean, APK E:\Cungtea-pos\CungTea-POS-sach-debug.apk; không deploy hay xóa data cũ. Menu trích APK 14 danh mục/91 sản phẩm, không có nhân viên, đơn, khách, bàn, khuyến mãi, cài đặt. Vai trò hệ thống và cấu hình thiết bị sau khi tạo nhân viên để vận hành.
+- Dùng Manager hiện tại xác thực OWNER; Worker dự kiến vẫn dùng tên và địa chỉ cũ nhưng bind lớp Durable Object CleanPosStore mới, cấu hình migration v2; chưa đối chiếu lịch sử migration production. APK package com.cungtea.pos.clean và trỏ URL cũ: không vận hành/đăng nhập trước khi backend mới được triển khai vì sẽ truy cập hệ thống cũ. Dữ liệu cũ vẫn còn nguyên.
+- Đã sửa bản sao offline-outbox-sync.ts: nếu đồng bộ ca bị lỗi, conflict hoặc đang backoff, các sự kiện của ca đó chờ. Thêm clean-start.test.ts, clean-offline-reconnect.test.ts: kết nối lại tạo đúng một thanh toán và Admin thấy đơn. Typecheck, build web/APK, 83 file/242 test đạt; Worker CleanPosStore local 14/91 và bảng nghiệp vụ trống; Playwright login giả 1/1. APK SHA256 1FB0DFA8812965CD50B10D6E1E81BF6D8680A013AE88C70F82285888A00AAC4D.
+- CHƯA xác minh Android, mạng, máy in, Manager thật, production hoặc xử lý mọi xung đột. Thời điểm thanh toán offline trên server vẫn là lúc nhận, có thể sai báo cáo; cần thiết kế/sửa/kiểm thử trước vận hành. Sync cần app đăng nhập và mạng/máy chủ khả dụng. Hiện không có Android kết nối.
+- Nhánh nguồn POS antigravity/pos-v1 HEAD 3b68cc5d và Manager main; bản sao không có Git, chưa commit/push. Theo dõi Google Sheet POS-CLEAN-START-1220 Cần tiếp tục. Xem E:\Cungtea-pos\DOC-BAN-GIAO.md. Trước khi triển khai, đối chiếu migration thực tế, sao lưu và đối soát đồng bộ cũ, xác thực OWNER và kiểm thử end-to-end thiết bị; chỉ xóa dữ liệu cũ khi thực sự thực hiện chuyển đổi theo yêu cầu.
+
+## POS-CLEAN-START-1220 — tiếp tục hoàn thiện đồng bộ
+- Sửa giờ thanh toán offline: POS gửi `occurredAt` trong outbox; Worker chỉ chấp nhận cùng `X-Client-Tx-Id`, từ chối timestamp online không có mã và timestamp quá 5 phút tương lai. Replay giữ giờ thực thu ở payment batch, payments, completed order và hóa đơn, trong khi `created_at` ghi giờ server nhận. TDD đỏ→xanh đã được ghi ở kiểm thử tích hợp.
+- Kiểm tra: POS test 83 files / 242 tests pass; `pnpm exec tsc --noEmit -p pos/tsconfig.pos.json` pass; POS/Admin/unified assets build pass; Wrangler dry-run pass; Gradle `:app:assembleDebug --rerun-tasks` pass; apksigner verify pass, aapt xác nhận package `com.cungtea.pos.clean` version 1.4.27. APK SHA256 `9BE8B5EC35D52ACC59E152A9E9BD3EAC5D12BEAEF75EF3181C9140C0673DED7A`.
+- APK đã nhận bundle frontend mới. APK hiện vẫn dùng endpoint cũ; không mở để vận hành trước cutover. Chưa thử Android thật, mạng thực tế, app restart, nhiều thiết bị, in, OWNER thật hoặc production. Cần backup/đối soát và kiểm tra lịch sử DO migration trước cutover. Chưa deploy hoặc xóa data cũ. Source copy không có Git, không commit/push; task tiếp theo là hoàn thiện kiểm thử thiết bị/cutover và triển khai khi được chỉ định.
+
+## POS-MENU-DRIVE-1220 — Codex (20/12/2026)
+- Trạng thái: đã deploy Manager `37fd43bc-2ab6-418b-9204-25f398dd84ac` và POS `e21cbaca-9441-4c27-a02d-83fc6f1142ae`; chưa xác minh tải ảnh thật, đọc Drive và hiển thị trên POS bằng phiên OWNER.
+- Manager: mở rộng uploads purpose menu, quyền OWNER, lưu riêng trong `DRIVE_MENU_FOLDER_ID`; dùng OAuth ảnh checklist. Worker production trước deploy đối chiếu 21 source-map backend; các tệp views/services khớp nội dung đang chạy; giao diện live được giữ từ assets production. OAuth Client ID và folder ID cấu hình trong `wrangler.jsonc`; secret giữ bằng `--keep-vars`.
+- POS cục bộ: `E:/Cungtea-pos/source-clean`, không có metadata Git; thêm chọn/nén ảnh, gửi qua Manager, lưu URL vào món, sửa khả năng thử lại khi URL ảnh thay đổi. Không đụng các thay đổi có sẵn.
+- Kiểm tra: Manager typecheck đạt, 9 kiểm thử Drive/quyền đạt; POS 88 tệp/252 kiểm thử đạt; build POS/Admin và dry-run hai Worker đạt; sau deploy các trang/API health trả 200, Manager dùng entry production cũ.
+- Tiếp theo: đăng nhập OWNER, tải ảnh thật cho món được chọn, xác nhận file vào đúng thư mục Drive và ảnh hiện trên Admin/POS. Nếu lỗi kiểm tra refresh token OAuth còn hiệu lực và quyền của tài khoản OAuth với thư mục; không ghi secret vào tài liệu. Đồng bộ tracker nếu có quyền. Nhánh Manager main HEAD 50176ca6; thay đổi chưa commit/push.
+
+### POS-MENU-DRIVE-1220 — kiểm tra production tiếp theo
+- User tạo secret OAuth mới và cập nhật `DRIVE_PHOTOS_CLIENT_SECRET` trên Cloudflare. Phiên bản Manager ghi log chẩn đoán `640159fa-47b9-40a8-b6a0-89e5214374e1` trước cập nhật secret.
+- GET kiểm tra metadata ảnh menu sau cập nhật trả 503; log OAuth báo `unauthorized_client`. Chưa tải ảnh thử và chưa xác nhận quyền ghi folder. Client ID/secret đã được nhận theo phản hồi nhưng phiên refresh token cũ không được Google chấp nhận; cần khôi phục ủy quyền Google và xác minh scope truy cập folder. Không ghi hay chia sẻ secret trong tài liệu.
+
+### POS-MENU-DRIVE-1220 — khôi phục kết nối Drive
+- Ngày 20/12/2026: Worker Manager dùng OAuth client thuộc dự án Personal, secret được chủ tài khoản cập nhật trên Cloudflare; biến DRIVE_PHOTOS_CLIENT_ID đồng bộ trong wrangler.jsonc. Phiên bản production 5a340123-49bb-4e02-a0cb-425a11ea0efd. Không ghi giá trị secret/token.
+- Thử trên Admin production bằng món Sữa dừa sốt cốm non: tải ảnh thành công, Drive xác nhận file menu.jpg nằm trong thư mục Menu 1nuvPfTta-qcIF-c9vDcObHX0vs_vS9FA; POS web tải ảnh thành công 1280x960. Ảnh thử hiện vẫn gắn với món; không tạo hoặc xóa đơn hàng.
+- Kiểm thử Manager drive-photos và menu-drive-upload: 2 tệp/9 test đạt. Đã kiểm tra đọc và ghi Drive thực tế; chưa thử tạo món mới qua UI production hoặc thiết bị Android thật. Trước deploy lại, giữ cấu hình biến và secret production; source Manager có các thay đổi khác chưa commit.
+
 ## CT-APP-SWITCH — Antigravity (25/12/2026)
-- Nhánh GitHub của tác vụ trên cả hai repo: feat/app-switch. Chưa triển khai hai Worker production.
+- Trạng thái: hoàn thành triển khai cục bộ; chưa commit/push/deploy; chưa cập nhật bảng tracker ngoài.
 - Phạm vi: `E:\cungteamanager` (nhánh `main`, giữ nguyên thay đổi sẵn có) và `E:\Cungtea-pos\source-clean` (nhánh `main`, giữ nguyên thay đổi sẵn có).
 - Thay đổi Manager:
   - `apps/web/src/lib/app-switch.ts`: hằng origin cố định (`https://cung-tea-manager.cung-tea.workers.dev`, `https://cung-tea-pos-admin.cung-tea.workers.dev`), validate URL nghiêm ngặt (chỉ cho phép `https:` hoặc `http://localhost|127.0.0.1`), giao thức `postMessage` có kiểm tra `origin` + `iframe.contentWindow`, kiểm tra quyền `OWNER` trước khi gửi token, chống vòng lặp refresh.

@@ -33,6 +33,7 @@ const labels: Record<string, string> = {
   'stock-reports': 'báo cáo kiểm kê',
   'stock-report-reviews': 'báo cáo kiểm kê',
   'stock-count-config': 'danh sách kiểm kê',
+  'stock-count-templates': 'mẫu kiểm kê',
   'stock-batches': 'nguyên liệu',
   notifications: 'thông báo',
   devices: 'thiết bị',
@@ -70,7 +71,11 @@ export function operationMessage(path: string, method: Method, body: unknown, sh
       title: 'Đã cập nhật thông báo',
       message: id === 'all' ? 'Đã đánh dấu tất cả thông báo là đã đọc.' : 'Đã đánh dấu thông báo là đã đọc.',
     }
-  const label = labels[resource] ?? 'thông tin'
+  const label =
+    resource === 'checklists' &&
+    ((typeof payload.daily === 'boolean' && payload.daily) || (id?.startsWith('daily-') ?? false))
+      ? 'việc riêng ngày'
+      : (labels[resource] ?? 'thông tin')
   if (
     method === 'PATCH' &&
     ['shift-registrations', 'attendance-requests', 'checklist-results', 'stock-report-reviews'].includes(

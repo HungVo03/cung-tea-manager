@@ -17,7 +17,13 @@ function driveToken(config: Pick<DriveOAuthConfig, 'clientId' | 'clientSecret' |
       }),
       signal: AbortSignal.timeout(8000),
     })
-    if (!response.ok) throw new Error('Không thể xác thực Google Drive.')
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({})) as { error?: unknown }
+      const known = ['invalid_client', 'invalid_grant', 'invalid_request', 'unauthorized_client', 'access_denied']
+      const reason = typeof body.error === 'string' && known.includes(body.error) ? body.error : 'other'
+      console.error('Drive OAuth failed', { status: response.status, reason })
+      throw new Error('Không thể xác thực Google Drive.')
+    }
     const data = (await response.json()) as { access_token?: string; expires_in?: number }
     if (!data.access_token || !data.expires_in)
       throw new Error('Phản hồi xác thực Google Drive không hợp lệ.')
@@ -27,7 +33,7 @@ function driveToken(config: Pick<DriveOAuthConfig, 'clientId' | 'clientSecret' |
 }
 
 /** Private Drive image storage, authenticated as the folder owner. */
-export function drivePhotos(config: DriveOAuthConfig) {
+export function drivePhotos(config: DriveOAuthConfig, prefix = 'drive-') {
   const token = driveToken(config)
   return {
     async save(filename: string, contentType: string, bytes: Uint8Array) {
@@ -53,16 +59,19 @@ export function drivePhotos(config: DriveOAuthConfig) {
       if (!response.ok) throw new Error('Không thể tải ảnh lên Google Drive.')
       const data = (await response.json()) as { id?: string }
       if (!data.id) throw new Error('Google Drive không trả về mã ảnh.')
-      return `drive-${data.id}`
+      return `${prefix}${data.id}`
     },
     async load(id: string) {
-      const fileId = id.slice('drive-'.length)
+      const fileId = id.slice(prefix.length)
       const metadata = await fetch(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=parents,mimeType,trashed`,
         { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(12000) },
       )
       if (metadata.status === 404) return null
-      if (!metadata.ok) throw new Error('Không thể kiểm tra ảnh trên Google Drive.')
+      if (!metadata.ok) {
+        console.error('Drive photo metadata failed', { status: metadata.status })
+        throw new Error('Không thể kiểm tra ảnh trên Google Drive.')
+      }
       const info = (await metadata.json()) as { parents?: string[]; mimeType?: string; trashed?: boolean }
       if (info.trashed || !info.parents?.includes(config.folderId) || !info.mimeType?.startsWith('image/'))
         return null
@@ -79,6 +88,22 @@ export function drivePhotos(config: DriveOAuthConfig) {
         bytes: new Uint8Array(await response.arrayBuffer()),
         contentType: response.headers.get('Content-Type') ?? 'application/octet-stream',
       }
+    },
+    async remove(id: string) {
+      const fileId = id.slice(prefix.length)
+      const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`
+      const headers = { Authorization: `Bearer ${await token()}` }
+      const metadata = await fetch(`${url}?fields=parents,mimeType`, {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      })
+      if (metadata.status === 404) return
+      if (!metadata.ok) throw new Error('Không thể kiểm tra ảnh trên Google Drive.')
+      const info = (await metadata.json()) as { parents?: string[]; mimeType?: string }
+      if (!info.parents?.includes(config.folderId) || !info.mimeType?.startsWith('image/'))
+        throw new Error('Tệp không nằm trong thư mục ảnh được cấu hình.')
+      const response = await fetch(url, { method: 'DELETE', headers, signal: AbortSignal.timeout(12000) })
+      if (!response.ok && response.status !== 404) throw new Error('Không thể xóa ảnh trên Google Drive.')
     },
   }
 }

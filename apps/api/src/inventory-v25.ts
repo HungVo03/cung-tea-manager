@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { inputs, type Actor, type Tables } from '../../../packages/contracts/src/index.ts'
+import {
+  inputs,
+  stockTemplateOpensAt,
+  type Actor,
+  type Tables,
+} from '../../../packages/contracts/src/index.ts'
 import { classify, metadata, stockStatusFromQuantity, vietnamDay } from './domain.ts'
 import { Problem, requireThat, stockReportShift } from './services.ts'
 import { allowed } from './views.ts'
@@ -301,7 +306,16 @@ export function handleStockReportSubmission(
   const mode = req.reportStatus ?? 'SUBMITTED'
   const countedAt = req.countedAt ?? now
 
-  const existing = db.StockReports.find((x) => x.shiftId === shift.id && x.employeeId === me.id)
+  const templates = db.Settings[0]?.stockCountTemplates ?? []
+  const template = templates.find((entry) => entry.id === req.templateId)
+  if (templates.length || req.templateId) {
+    requireThat(template, 'Vui lòng chọn mẫu kiểm kê hợp lệ.', 400)
+    const opensAt = stockTemplateOpensAt(template, shift)
+    requireThat(now >= opensAt, `Mẫu ${template.name} mở lúc ${template.openTime}.`, 409)
+  }
+  const existing = db.StockReports.find(
+    (x) => x.shiftId === shift.id && x.employeeId === me.id && x.templateId === req.templateId,
+  )
   if (existing) {
     requireThat(existing.reportStatus === 'DRAFT', 'Ca này đã có báo cáo nguyên liệu.', 409)
     requireThat(
@@ -317,10 +331,21 @@ export function handleStockReportSubmission(
 
   const assigned = existing?.assignedIngredientIds?.length
     ? db.Ingredients.filter((x) => existing.assignedIngredientIds?.includes(x.id))
-    : db.Ingredients.filter((x) => x.active && x.staffCountEnabled !== false).sort(
-        (a, b) => (a.order ?? 99999) - (b.order ?? 99999),
-      )
+    : template
+      ? db.Ingredients.filter((x) => x.active && template.ingredientIds.includes(x.id)).sort(
+          (a, b) => template.ingredientIds.indexOf(a.id) - template.ingredientIds.indexOf(b.id),
+        )
+      : db.Ingredients.filter((x) => x.active && x.staffCountEnabled !== false).sort(
+          (a, b) => (a.order ?? 99999) - (b.order ?? 99999),
+        )
 
+  if (template && !existing?.assignedIngredientIds?.length) {
+    requireThat(
+      assigned.length === template.ingredientIds.length,
+      'Mẫu có nguyên liệu không còn hoạt động; liên hệ chủ quán cập nhật.',
+      409,
+    )
+  }
   if (mode === 'SUBMITTED') {
     requireThat(req.items.length > 0, 'Vui lòng nhập số lượng kiểm kê trước khi gửi.', 400)
     requireThat(
@@ -341,6 +366,7 @@ export function handleStockReportSubmission(
       reportStatus: mode,
       reviewMode: 'REPORT',
       assignedIngredientIds: assigned.map((i) => i.id),
+      ...(template ? { templateId: template.id, templateName: template.name } : {}),
       countedAt,
     }
     db.StockReports.push(report)
@@ -394,7 +420,7 @@ export function handleStockReportSubmission(
         db,
         person.id,
         alerts ? 'Cảnh báo nguyên liệu' : 'Báo cáo nguyên liệu mới',
-        `${shift.name} · ${summaryParts.join(' · ')}`,
+        `${me.name} · ${shift.name}${template ? ` · ${template.name}` : ''} · ${summaryParts.join(' · ')}`,
         'work',
         now,
       )

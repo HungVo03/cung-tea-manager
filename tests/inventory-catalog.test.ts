@@ -206,4 +206,245 @@ describe('T69 Inventory Catalog & Stocktake Permissions (SEC-01, INV-01/02)', ()
     })
     expect(directStockEdit.status).toBe(409)
   })
+
+  it('deactivates without deleting data, and hard-deletes items with references from DB', async () => {
+    const { app, getDb } = setup()
+
+    const rawRes = await app.request('/api/v1/ingredients', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Bột cacao thử nghiệm',
+        group: 'Bột',
+        unit: 'g',
+        minimum: 100,
+        itemType: 'RAW_MATERIAL',
+        active: true,
+      }),
+    })
+    expect(rawRes.status).toBe(200)
+    const raw = (await rawRes.json()) as { data: { id: string; version: number } }
+
+    const prepRes = await app.request('/api/v1/catalog-create', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        item: {
+          name: 'Sốt cacao thử nghiệm',
+          group: 'Thành phẩm',
+          unit: 'ml',
+          minimum: 100,
+          itemType: 'PREPARED_PRODUCT',
+          replenishMethod: 'PRODUCE',
+          active: true,
+        },
+        recipe: {
+          standardOutputQty: 500,
+          defaultOtherCost: 0,
+          shelfLifeHours: null,
+          instructions: '',
+          storageGuide: '',
+          ingredients: [{ ingredientId: raw.data.id, qty: 50, unit: 'g' }],
+        },
+      }),
+    })
+    expect(prepRes.status).toBe(200)
+    const prep = (await prepRes.json()) as { data: { id: string; version: number } }
+
+    // Seed references for both raw material and prepared product
+    const db = getDb()
+    const ts = now.toISOString()
+    db.InventoryMovements.push({
+      ...metadata('mov-del-raw', ts),
+      txId: 'tx-del-1',
+      itemId: raw.data.id,
+      movementType: 'OPENING_BALANCE',
+      qtyBefore: null,
+      qtyDelta: 100,
+      qtyAfter: 100,
+      unit: 'g',
+      unitCost: null,
+      totalCost: null,
+      costStatus: 'UNKNOWN',
+      actorId: 'owner',
+      reason: 'Khởi tạo',
+    })
+    db.InventoryBatches.push({
+      ...metadata('batch-del-prep', ts),
+      itemId: prep.data.id,
+      batchCode: 'B-DEL-01',
+      sourceType: 'PRODUCTION',
+      receivedAt: ts,
+      expiresAt: null,
+      initialQty: 500,
+      remainingQty: 500,
+      qualityStatus: 'GOOD',
+      unitCost: null,
+      costStatus: 'UNKNOWN',
+      allocationConfidence: 'VERIFIED',
+      note: '',
+    })
+    db.InventoryDocuments.push({
+      ...metadata('doc-del-1', ts),
+      docType: 'STOCK_IN',
+      status: 'CONFIRMED',
+      docDate: '2026-12-09',
+      actorId: 'owner',
+      note: '',
+      lines: [{ itemId: raw.data.id, qty: 100, unit: 'g' }],
+    })
+    db.StockReportDetails.push({
+      ...metadata('srd-del-1', ts),
+      reportId: db.StockReports[0]?.id ?? 'sr-1',
+      ingredientId: raw.data.id,
+      quantity: 100,
+      status: 'ENOUGH',
+      good: true,
+      note: '',
+    })
+    db.Settings[0].stockCountTemplates = [
+      ...(db.Settings[0].stockCountTemplates ?? []),
+      { id: 'tpl-del-1', name: 'Mẫu test xóa', openTime: '08:00', ingredientIds: [raw.data.id] },
+    ]
+
+    // 1. Deactivating (PATCH active: false) keeps item and all related data intact
+    const deactivatePrep = await app.request(`/api/v1/ingredients/${prep.data.id}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Sốt cacao thử nghiệm',
+        group: 'Thành phẩm',
+        unit: 'ml',
+        minimum: 100,
+        active: false,
+        version: prep.data.version,
+      }),
+    })
+    expect(deactivatePrep.status).toBe(200)
+    const deactivated = (await deactivatePrep.json()) as { data: { active: boolean; version: number } }
+    expect(deactivated.data.active).toBe(false)
+    expect(getDb().Ingredients.some((item) => item.id === prep.data.id)).toBe(true)
+    expect(getDb().InventoryBatches.some((b) => b.itemId === prep.data.id)).toBe(true)
+    expect(getDb().Recipes.some((r) => r.outputItemId === prep.data.id)).toBe(true)
+
+    // 2. Hard-deleting the deactivated prepared product removes it and its batches/recipes from DB
+    const delPrep = await app.request(`/api/v1/ingredients/${prep.data.id}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ version: deactivated.data.version }),
+    })
+    expect(delPrep.status).toBe(200)
+    expect(getDb().Ingredients.some((item) => item.id === prep.data.id)).toBe(false)
+    expect(getDb().InventoryBatches.some((b) => b.itemId === prep.data.id)).toBe(false)
+    expect(getDb().Recipes.some((recipe) => recipe.outputItemId === prep.data.id)).toBe(false)
+
+    // 3. Hard-deleting the raw material removes it and cleans up movements, docs, stock details, and empty templates
+    const delRaw = await app.request(`/api/v1/ingredients/${raw.data.id}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ version: raw.data.version }),
+    })
+    expect(delRaw.status).toBe(200)
+    expect(getDb().Ingredients.some((item) => item.id === raw.data.id)).toBe(false)
+    expect(getDb().InventoryMovements.some((m) => m.itemId === raw.data.id)).toBe(false)
+    expect(getDb().InventoryDocuments.some((d) => d.id === 'doc-del-1')).toBe(false)
+    expect(getDb().StockReportDetails.some((s) => s.ingredientId === raw.data.id)).toBe(false)
+    expect((getDb().Settings[0].stockCountTemplates ?? []).some((t) => t.id === 'tpl-del-1')).toBe(false)
+  })
+
+  it('creates prepared product recipe using both conversion unit and package unit', async () => {
+    const { app, getDb } = setup()
+
+    const milkRes = await app.request('/api/v1/ingredients', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Sữa tươi thử nghiệm',
+        group: 'Sữa',
+        unit: 'ml',
+        displayUnit: 'Hộp',
+        conversionFactor: 1000,
+        minimum: 1000,
+        itemType: 'RAW_MATERIAL',
+        active: true,
+      }),
+    })
+    expect(milkRes.status).toBe(200)
+    const milk = (await milkRes.json()) as { data: { id: string } }
+
+    const sugarRes = await app.request('/api/v1/ingredients', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Đường thử nghiệm',
+        group: 'Khác',
+        unit: 'gr',
+        displayUnit: 'Gói',
+        conversionFactor: 1000,
+        minimum: 500,
+        itemType: 'RAW_MATERIAL',
+        active: true,
+      }),
+    })
+    expect(sugarRes.status).toBe(200)
+    const sugar = (await sugarRes.json()) as { data: { id: string } }
+
+    const prepRes = await app.request('/api/v1/catalog-create', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer demo-owner',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        item: {
+          name: 'Trà sữa thử nghiệm',
+          group: 'Thành phẩm',
+          unit: 'can',
+          minimum: 1,
+          itemType: 'PREPARED_PRODUCT',
+          replenishMethod: 'PRODUCE',
+          active: true,
+        },
+        recipe: {
+          standardOutputQty: 2,
+          defaultOtherCost: 0,
+          shelfLifeHours: 24,
+          instructions: '',
+          storageGuide: '',
+          ingredients: [
+            { ingredientId: milk.data.id, qty: 1, unit: 'Hộp' },
+            { ingredientId: sugar.data.id, qty: 250, unit: 'gr' },
+          ],
+        },
+      }),
+    })
+    expect(prepRes.status).toBe(200)
+    const prep = (await prepRes.json()) as { data: { id: string } }
+    const recipe = getDb().Recipes.find((r) => r.outputItemId === prep.data.id)
+    expect(recipe?.ingredients).toEqual([
+      { ingredientId: milk.data.id, qty: 1, unit: 'Hộp' },
+      { ingredientId: sugar.data.id, qty: 250, unit: 'gr' },
+    ])
+  })
 })

@@ -141,7 +141,7 @@ export function RecipeDialog({
                 </select>
               </Field>
               <div className="v25-field-grid">
-                <Field label="Định lượng">
+                <Field label={`Định lượng (${line.unit || item?.unit || ''})`}>
                   <input
                     type="number"
                     min="0.000001"
@@ -169,13 +169,26 @@ export function RecipeDialog({
                       )
                     }
                   >
-                    <option>{item?.unit}</option>
-                    {item?.displayUnit && item.displayUnit !== item.unit && (
-                      <option>{item.displayUnit}</option>
-                    )}
+                    <option value={item?.unit ?? ''}>{item?.unit ?? ''} (Đơn vị quy đổi)</option>
+                    {item?.displayUnit &&
+                      item.displayUnit !== item.unit &&
+                      (item.conversionFactor ?? 0) > 0 && (
+                        <option value={item.displayUnit}>
+                          {item.displayUnit} (Đơn vị đóng gói · 1 {item.displayUnit} ={' '}
+                          {displayNumber.format(item.conversionFactor!)} {item.unit})
+                        </option>
+                      )}
                   </select>
                 </Field>
               </div>
+              {item?.displayUnit &&
+                line.unit === item.displayUnit &&
+                item.displayUnit !== item.unit &&
+                item.conversionFactor && (
+                  <small className="muted">
+                    Quy đổi: {displayNumber.format(line.qty * item.conversionFactor)} {item.unit}
+                  </small>
+                )}
               <Button
                 size="sm"
                 variant="ghost"

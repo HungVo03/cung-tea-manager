@@ -16,6 +16,7 @@ export function isStaff(data: Workspace): boolean {
   return !data.permissions.some((p) => p.role === data.me.role && !p.key.includes('.') && p.enabled)
 }
 export function staffName(data: Workspace, employeeId: string): string {
+  if (employeeId === 'system') return 'Nhân viên đã xóa'
   return data.staffNames?.[employeeId] ?? data.employees.find((e) => e.id === employeeId)?.name ?? 'Nhân viên'
 }
 export const roleLabels: Record<Role, string> = {

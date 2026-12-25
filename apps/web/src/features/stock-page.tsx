@@ -5,31 +5,41 @@ import {
   AlertTriangle,
   Bell,
   Box,
+  Calendar,
   Check,
+  ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleHelp,
   ClipboardList,
+  Clock3,
   Download,
   FileText,
   History,
   Inbox,
+  Moon,
+  Sunrise,
   PackageX,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   Settings,
+  Trash2,
   Calculator,
 } from 'lucide-react'
 import type { Tables } from '../../../../packages/contracts/src/index'
 import { isStockBatchShiftId } from '../../../../packages/contracts/src/index'
 import { Badge, Button, Dialog, Empty, Field, Panel, SectionTitle, Tabs } from '../components/ui'
-import { can, money } from '../lib/client'
+import { addDays, can, money } from '../lib/client'
 import { reminderShift } from '../lib/current-shift'
 import { formatStockQty } from './inventory-v25'
+import { latestPurchasePrices } from './stock-prices'
+import { displayStockQty, normalizeBaseUnit, stockToBaseQty, stockUnit, stockUnitPrice, stockQuantityPair } from './stock-unit'
 import { FormActions, type PageProps, useForm } from './operations'
 import { ReceiptDialog } from './receipt-v25'
 import { StockCountConfig } from './stock-count-config'
+import { StockTemplateDialog } from './stock-template-dialog'
 import { StockReviewDialog } from './stock-review-v25'
 import { CookDialog, ProductionPage, RecipeDialog } from './production-page'
 import { SwitchControl } from '../components/lucian'
@@ -48,29 +58,10 @@ const movementLabels: Record<Tables['InventoryMovements'][number]['movementType'
   REVERSAL: 'Đảo giao dịch',
 }
 
-function latestPurchasePrices(data: PageProps['data']) {
-  const receipts = new Map(
-    (data.inventoryDocuments ?? [])
-      .filter((doc) => doc.docType === 'STOCK_IN' && doc.status === 'CONFIRMED')
-      .map((doc) => [doc.id, `${doc.docDate}:${doc.updatedAt}:${doc.id}`]),
-  )
-  const prices = new Map<string, { receipt: string; qty: number; total: number; complete: boolean }>()
-  for (const movement of data.inventoryMovements ?? []) {
-    const receipt = receipts.get(movement.documentId ?? '')
-    if (!receipt || movement.movementType !== 'STOCK_IN' || movement.qtyDelta <= 0) continue
-    const previous = prices.get(movement.itemId)
-    if (previous && previous.receipt > receipt) continue
-    const price = previous?.receipt === receipt ? previous : { receipt, qty: 0, total: 0, complete: true }
-    price.qty += movement.qtyDelta
-    price.total += movement.totalCost ?? 0
-    price.complete &&= movement.totalCost != null
-    prices.set(movement.itemId, price)
-  }
-  return prices
-}
-
 function ItemDialog({
   item,
+  recipe,
+  purchasePrice,
   prepared,
   items,
   today,
@@ -78,181 +69,339 @@ function ItemDialog({
   close,
 }: {
   item?: Item
+  recipe?: Tables['Recipes'][number]
+  purchasePrice?: { qty: number; total: number; complete: boolean }
   prepared: boolean
   items: Item[]
   today: string
   save: PageProps['save']
   close: () => void
 }) {
-  const { busy, submit } = useForm(save, close)
+  const initialPackFactor =
+    item?.displayUnit && item.displayUnit !== item.unit && item.conversionFactor ? item.conversionFactor : 1
+  const initialUnitBasePrice = purchasePrice?.complete
+    ? purchasePrice.total / purchasePrice.qty
+    : (item?.averageUnitCost ?? null)
+  const initialStockQty =
+    item?.onHandQty != null ? String(Number((item.onHandQty / initialPackFactor).toFixed(6))) : ''
+  const initialUnitPrice =
+    initialUnitBasePrice != null ? String(Number((initialUnitBasePrice * initialPackFactor).toFixed(2))) : ''
+  const [busy, setBusy] = useState(false)
   const [packUnit, setPackUnit] = useState(item?.displayUnit ?? '')
   const [baseUnit, setBaseUnit] = useState(item?.unit ?? '')
   const [factor, setFactor] = useState(item?.conversionFactor ?? 1)
-  const [stockQty, setStockQty] = useState('')
-  const [unitPrice, setUnitPrice] = useState('')
-  const [yieldQty, setYieldQty] = useState(1)
-  const [lines, setLines] = useState<{ id: string; qty: number }[]>([])
+  const [stockQty, setStockQty] = useState(initialStockQty)
+  const [unitPrice, setUnitPrice] = useState(initialUnitPrice)
+  const [yieldQty, setYieldQty] = useState(recipe?.standardOutputQty ?? 1)
+  const [otherCost, setOtherCost] = useState(recipe?.defaultOtherCost ?? 0)
+  const [lines, setLines] = useState<{ id: string; qty: number; unit: string }[]>(
+    () => recipe?.ingredients.map((line) => ({ id: line.ingredientId, qty: line.qty, unit: line.unit })) ?? [],
+  )
   const options = items.filter((entry) => entry.active && entry.id !== item?.id)
+  const estimatedCost = lines.reduce<number | null>((total, line) => {
+    const ingredient = items.find((entry) => entry.id === line.id)
+    if (total == null || ingredient?.averageUnitCost == null) return null
+    return total + ingredient.averageUnitCost * line.qty * (line.unit !== ingredient.unit ? (ingredient.conversionFactor ?? 1) : 1)
+  }, otherCost)
+  const packFactor = packUnit && packUnit !== baseUnit && factor > 0 ? factor : 1
   return (
     <Dialog
-      title={item ? 'Sửa mặt hàng' : prepared ? 'Thêm thành phẩm' : 'Thêm nguyên liệu'}
+      title={
+        item
+          ? prepared
+            ? 'Sửa thành phẩm'
+            : 'Sửa nguyên liệu'
+          : prepared
+            ? 'Thêm thành phẩm'
+            : 'Thêm nguyên liệu'
+      }
       onClose={() => !busy && close()}
       className="stock-item-dialog"
     >
       <form
         className="stack-sm stock-item-form"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault()
           const fields = new FormData(event.currentTarget)
           const value = (key: string) => String(fields.get(key) ?? '').trim()
           const payload = {
             name: value('name'),
-            group: prepared && !item ? 'Thành phẩm' : value('group'),
+            group: value('group'),
             unit: value('unit'),
-            displayUnit: value('displayUnit') || value('unit'),
-            conversionFactor: value('displayUnit') ? Number(value('conversionFactor')) : 1,
+            displayUnit: prepared ? (item?.displayUnit || value('unit')) : value('displayUnit') || value('unit'),
+            conversionFactor: prepared ? (item?.conversionFactor ?? 1) : value('displayUnit') ? Number(value('conversionFactor')) : 1,
             itemType: prepared ? 'PREPARED_PRODUCT' : 'RAW_MATERIAL',
             replenishMethod: prepared ? 'PRODUCE' : 'PURCHASE',
-            minimum: prepared && !item ? 0 : Number(value('minimum')),
+            minimum: stockToBaseQty(Number(value('minimum')), {
+                    unit: baseUnit,
+                    displayUnit: packUnit,
+                    conversionFactor: factor,
+                  }),
             defaultSupplier: prepared ? undefined : value('defaultSupplier'),
-            targetQty: value('targetQty') ? Number(value('targetQty')) : null,
-            active: prepared && !item ? true : fields.has('active'),
+            targetQty: item?.targetQty ?? null,
+            active: fields.has('active'),
             trackBatch: prepared || fields.has('trackBatch'),
-            staffCountEnabled: prepared && !item ? true : fields.has('staffCount'),
+            staffCountEnabled: fields.has('staffCount'),
             staffWasteAllowed: fields.has('staffWaste'),
-            order: prepared && !item ? 99999 : Number(value('order')),
+            order: item?.order ?? 99999,
             version: item?.version,
           }
-          if (item) submit(`ingredients/${item.id}`, payload, 'PATCH')
-          else
-            submit('catalog-create', {
-              item: payload,
-              recipe: prepared
-                ? {
-                    standardOutputQty: yieldQty,
-                    defaultOtherCost: 0,
-                    shelfLifeHours: value('shelf') ? Number(value('shelf')) : null,
-                    instructions: value('instructions'),
-                    storageGuide: value('storage'),
-                    ingredients: lines.map((line) => ({
-                      ingredientId: line.id,
-                      qty: line.qty,
-                      unit: items.find((entry) => entry.id === line.id)?.unit ?? '',
-                    })),
+          setBusy(true)
+          try {
+            if (item) {
+              const ok = await save(`ingredients/${item.id}`, payload, 'PATCH')
+              if (!ok) return
+              if (!prepared && stockQty !== '') {
+                if (item.onHandQty == null) {
+                  const receiptOk = await save(
+                    'inventory-receipts',
+                    {
+                      docDate: today,
+                      status: 'CONFIRMED',
+                      supplier: payload.defaultSupplier,
+                      lines: [
+                        {
+                          itemId: item.id,
+                          qty: Number(stockQty),
+                          unit: payload.displayUnit || payload.unit,
+                          unitPrice: Number(unitPrice),
+                          confirmOpeningZero: true,
+                        },
+                      ],
+                    },
+                    'POST',
+                  )
+                  if (!receiptOk) return
+                } else {
+                  const nextBaseQty = Number(stockQty) * packFactor
+                  const deltaBase = nextBaseQty - item.onHandQty
+                  if (Math.abs(deltaBase) > 1e-6) {
+                    if (deltaBase > 0 && unitPrice !== '') {
+                      const receiptOk = await save(
+                        'inventory-receipts',
+                        {
+                          docDate: today,
+                          status: 'CONFIRMED',
+                          supplier: payload.defaultSupplier,
+                          lines: [
+                            {
+                              itemId: item.id,
+                              qty: Number((deltaBase / packFactor).toFixed(6)),
+                              unit: payload.displayUnit || payload.unit,
+                              unitPrice: Number(unitPrice),
+                              confirmOpeningZero: true,
+                            },
+                          ],
+                        },
+                        'POST',
+                      )
+                      if (!receiptOk) return
+                    } else {
+                      const adjOk = await save(
+                        'inventory-adjustments',
+                        {
+                          itemId: item.id,
+                          movementType: 'ADJUSTMENT',
+                          qtyDelta: deltaBase,
+                          reason: 'Điều chỉnh từ mục sửa mặt hàng',
+                        },
+                        'POST',
+                      )
+                      if (!adjOk) return
+                    }
                   }
-                : undefined,
-              openingReceipt:
-                !prepared && stockQty !== ''
-                  ? { qty: Number(stockQty), unitPrice: Number(unitPrice), docDate: today }
+                }
+              }
+              if (prepared && lines.length > 0) {
+                const nextIngredients = lines.map((line) => ({
+                  ingredientId: line.id,
+                  qty: line.qty,
+                  unit: line.unit,
+                }))
+                const recipeChanged =
+                  !recipe ||
+                  recipe.standardOutputQty !== yieldQty ||
+                  recipe.outputUnit !== payload.unit ||
+                  recipe.defaultOtherCost !== otherCost ||
+                  recipe.shelfLifeHours !== (value('shelf') ? Number(value('shelf')) : null) ||
+                  recipe.instructions !== value('instructions') ||
+                  recipe.storageGuide !== value('storage') ||
+                  JSON.stringify(recipe.ingredients) !== JSON.stringify(nextIngredients)
+                if (recipeChanged) {
+                  const recipeOk = await save(
+                    recipe ? `recipes/${recipe.id}` : 'recipes',
+                    {
+                      outputItemId: item.id,
+                      standardOutputQty: yieldQty,
+                      outputUnit: payload.unit,
+                      defaultOtherCost: otherCost,
+                      shelfLifeHours: value('shelf') ? Number(value('shelf')) : null,
+                      instructions: value('instructions'),
+                      storageGuide: value('storage'),
+                      ingredients: nextIngredients,
+                      version: recipe?.version,
+                    },
+                    recipe ? 'PATCH' : 'POST',
+                  )
+                  if (!recipeOk) return
+                }
+              }
+              close()
+            } else {
+              const ok = await save('catalog-create', {
+                item: payload,
+                recipe: prepared
+                  ? {
+                      standardOutputQty: yieldQty,
+                      defaultOtherCost: otherCost,
+                      shelfLifeHours: value('shelf') ? Number(value('shelf')) : null,
+                      instructions: value('instructions'),
+                      storageGuide: value('storage'),
+                      ingredients: lines.map((line) => ({
+                        ingredientId: line.id,
+                        qty: line.qty,
+                        unit: line.unit,
+                      })),
+                    }
                   : undefined,
-            })
+                openingReceipt:
+                  !prepared && stockQty !== ''
+                    ? { qty: Number(stockQty), unitPrice: Number(unitPrice), docDate: today }
+                    : undefined,
+              })
+              if (ok) close()
+            }
+          } finally {
+            setBusy(false)
+          }
         }}
       >
         <h3>Thông tin cơ bản</h3>
         <Field label={prepared ? 'Tên thành phẩm' : 'Tên nguyên liệu'}>
           <input name="name" defaultValue={item?.name} required />
         </Field>
-        {(!prepared || item) && (
-          <>
-            <div className="v25-field-grid stock-basic-grid">
-              <Field label="Nhóm">
-                <input name="group" defaultValue={item?.group} required />
-              </Field>
-              {!prepared && (
-                <Field label="Nhà cung cấp mặc định">
-                  <input name="defaultSupplier" maxLength={150} defaultValue={item?.defaultSupplier} />
-                </Field>
-              )}
-            </div>
-            <h3 className="stock-item-section">{prepared ? 'Đơn vị & tồn kho' : 'Định lượng & nhập kho'}</h3>
-            <div className="v25-field-grid">
-              <Field label="Đơn vị cơ sở">
-                <input
-                  name="unit"
-                  list="stock-base-units"
-                  placeholder="Chọn đơn vị"
-                  value={baseUnit}
-                  onChange={(e) => setBaseUnit(e.target.value)}
-                  readOnly={item?.onHandQty != null}
-                  required
-                />
-              </Field>
-              <Field label="Đơn vị đóng gói">
-                <input
-                  name="displayUnit"
-                  list="stock-pack-units"
-                  placeholder="Chọn đơn vị"
-                  value={packUnit}
-                  onChange={(e) => setPackUnit(e.target.value)}
-                />
-              </Field>
-              <Field label="Định lượng mỗi gói">
-                <div className="stock-quantity-unit">
-                  <input
-                    name="conversionFactor"
-                    type="number"
-                    min="0.000001"
-                    step="any"
-                    value={factor}
-                    onChange={(e) => setFactor(Number(e.target.value))}
-                    required
-                  />
-                  <span>{baseUnit || 'đơn vị'}</span>
-                </div>
-              </Field>
-              <Field label="Tồn tối thiểu">
-                <input
-                  name="minimum"
-                  type="number"
-                  min="0"
-                  step="any"
-                  defaultValue={item?.minimum ?? 0}
-                  required
-                />
-              </Field>
-              <Field label="Tồn mục tiêu">
-                <input
-                  name="targetQty"
-                  placeholder="Nhập số lượng"
-                  type="number"
-                  min="0"
-                  step="any"
-                  defaultValue={item?.targetQty ?? ''}
-                />
-              </Field>
-              <Field label="Thứ tự kiểm kê">
-                <input
-                  name="order"
-                  type="number"
-                  min="0"
-                  max="99999"
-                  defaultValue={item?.order ?? 99999}
-                  required
-                />
-              </Field>
-            </div>
-            <datalist id="stock-base-units">
-              <option value="g" />
-              <option value="kg" />
-              <option value="ml" />
-              <option value="lít" />
-              <option value="cái" />
+        <div className="v25-field-grid stock-basic-grid">
+          <Field label="Nhóm">
+            <input
+              name="group"
+              list={prepared ? 'prepared-groups' : 'raw-groups'}
+              defaultValue={item?.group ?? (prepared ? 'Thành phẩm' : '')}
+              required
+            />
+            <datalist id={prepared ? 'prepared-groups' : 'raw-groups'}>
+              {[
+                ...new Set(
+                  items
+                    .filter(
+                      (entry) =>
+                        entry.active &&
+                        (prepared
+                          ? entry.itemType === 'PREPARED_PRODUCT'
+                          : entry.itemType !== 'PREPARED_PRODUCT'),
+                    )
+                    .map((entry) => entry.group.trim())
+                    .filter(Boolean),
+                ),
+              ].map((group) => (
+                <option key={group} value={group} />
+              ))}
             </datalist>
-            <datalist id="stock-pack-units">
-              <option value="Gói" />
-              <option value="Hộp" />
-              <option value="Chai" />
-              <option value="Túi" />
-              <option value="Thùng" />
-            </datalist>
-            {packUnit && baseUnit && factor > 0 && (
-              <small>
-                1 {packUnit} = {number.format(factor)} {baseUnit} (đơn vị tính công thức)
-              </small>
-            )}
-          </>
+          </Field>
+          {!prepared && (
+            <Field label="Nhà cung cấp mặc định">
+              <input name="defaultSupplier" maxLength={150} defaultValue={item?.defaultSupplier} />
+            </Field>
+          )}
+        </div>
+        <h3 className="stock-item-section">{prepared ? 'Đơn vị & tồn kho' : 'Định lượng & nhập kho'}</h3>
+        <div className="v25-field-grid">
+          <Field label="Đơn vị cơ sở">
+            <input
+              name="unit"
+              list={prepared ? 'prepared-output-units' : 'stock-base-units'}
+              placeholder={prepared ? 'Ví dụ: khay, can' : 'Chọn đơn vị'}
+              value={baseUnit}
+              onChange={(e) => setBaseUnit(e.target.value)}
+              onBlur={() => {
+                if (item?.onHandQty != null) return
+                const normalized = normalizeBaseUnit(baseUnit, factor)
+                if (normalized.unit !== baseUnit) {
+                  if (!packUnit) setPackUnit(baseUnit)
+                  setBaseUnit(normalized.unit)
+                  setFactor(normalized.factor)
+                }
+              }}
+              readOnly={item?.onHandQty != null}
+              required
+            />
+          </Field>
+          {!prepared && <>
+          <Field label="Đơn vị đóng gói">
+            <input
+              name="displayUnit"
+              list="stock-pack-units"
+              placeholder="Chọn đơn vị"
+              value={packUnit}
+              onChange={(e) => setPackUnit(e.target.value)}
+            />
+          </Field>
+          <Field label="Định lượng mỗi gói">
+            <div className="stock-quantity-unit">
+              <input
+                name="conversionFactor"
+                type="number"
+                min="0.000001"
+                step="any"
+                value={factor}
+                onChange={(e) => setFactor(Number(e.target.value))}
+                required
+              />
+              <span>{baseUnit || 'đơn vị'}</span>
+            </div>
+          </Field>
+          </>}
+          <Field label={`Tồn tối thiểu (${packUnit || baseUnit || 'đơn vị'})`}>
+            <div className="stock-quantity-unit">
+              <input
+                name="minimum"
+                type="number"
+                min="0"
+                step="any"
+                defaultValue={
+                  item?.minimum != null ? Number((item.minimum / initialPackFactor).toFixed(6)) : 0
+                }
+                required
+              />
+              <span>{packUnit || baseUnit || 'đơn vị'}</span>
+            </div>
+          </Field>
+        </div>
+        <datalist id="stock-base-units">
+          <option value="g" />
+          <option value="kg" />
+          <option value="ml" />
+          <option value="lít" />
+          <option value="cái" />
+        </datalist>
+        <datalist id="stock-pack-units">
+          <option value="Gói" />
+          <option value="Hộp" />
+          <option value="Chai" />
+          <option value="Túi" />
+          <option value="Thùng" />
+        </datalist>
+        <datalist id="prepared-output-units">
+          <option value="khay" />
+          <option value="can" />
+          <option value="nồi" />
+          <option value="hộp" />
+        </datalist>
+        {packUnit && baseUnit && factor > 0 && (
+          <small>
+            1 {packUnit} = {number.format(factor)} {baseUnit} (đơn vị tính công thức)
+          </small>
         )}
-        {prepared && !item && (
+        {prepared && (
           <>
             <div className="v25-field-grid">
               <Field label="Số thành phẩm từ 1 mẻ">
@@ -265,30 +414,20 @@ function ItemDialog({
                   onChange={(e) => setYieldQty(Number(e.target.value))}
                 />
               </Field>
-              <Field label="Đơn vị">
-                <input
-                  name="unit"
-                  list="prepared-output-units"
-                  placeholder="Ví dụ: khay, can"
-                  value={baseUnit}
-                  onChange={(e) => setBaseUnit(e.target.value)}
-                  required
-                />
+              <Field label="Chi phí khác mỗi mẻ (₫)">
+                <input type="number" min="0" step="any" value={otherCost} onChange={(e) => setOtherCost(Number(e.target.value))} required />
+              </Field>
+              <Field label="Hạn dùng (giờ)">
+                <input name="shelf" type="number" min="1" step="1" defaultValue={recipe?.shelfLifeHours ?? ''} />
               </Field>
             </div>
-            <datalist id="prepared-output-units">
-              <option value="khay" />
-              <option value="can" />
-              <option value="nồi" />
-              <option value="hộp" />
-            </datalist>
             <small>
               Ví dụ: 1 nồi tạo ra 5 can thì nhập 5, đơn vị can. Định lượng nguyên liệu bên dưới áp dụng cho cả
               mẻ.
             </small>
           </>
         )}
-        {!prepared && !item && (
+        {!prepared && (
           <>
             <h3 className="stock-item-heading">
               <Box size={20} /> Tồn kho &amp; giá nhập
@@ -298,7 +437,7 @@ function ItemDialog({
                 <input
                   type="number"
                   placeholder="Nhập số lượng"
-                  min="0.000001"
+                  min={item?.onHandQty != null ? '0' : '0.000001'}
                   step="any"
                   value={stockQty}
                   onChange={(e) => setStockQty(e.target.value)}
@@ -310,7 +449,8 @@ function ItemDialog({
                   placeholder="Nhập giá tiền"
                   min="0"
                   step="any"
-                  required={stockQty !== ''}
+                  required={stockQty !== '' && item?.onHandQty == null}
+                  readOnly={item?.onHandQty != null && Number(stockQty) * packFactor <= item.onHandQty}
                   value={unitPrice}
                   onChange={(e) => setUnitPrice(e.target.value)}
                 />
@@ -331,24 +471,22 @@ function ItemDialog({
               <span>
                 Tổng tồn quy đổi{' '}
                 <b>
-                  {stockQty
-                    ? `${number.format(Number(stockQty) * (packUnit ? factor : 1))} ${baseUnit}`
-                    : 'Chưa xác định'}
+                  {stockQty ? `${number.format(Number(stockQty) * packFactor)} ${baseUnit}` : 'Chưa xác định'}
                 </b>
               </span>
               <span>
                 Đơn giá pha chế{' '}
                 <b>
                   {unitPrice !== '' && factor > 0
-                    ? `${number.format(Number(unitPrice) / (packUnit ? factor : 1))} đ/${baseUnit}`
+                    ? `${number.format(Number(unitPrice) / packFactor)} đ/${baseUnit}`
                     : 'Chưa xác định'}
                 </b>
               </span>
             </div>
-            <small>Để trống số lượng nếu chưa xác định tồn đầu. Số lượng nhập sẽ tạo phiếu nhập kho.</small>
+            <small>{item?.onHandQty != null ? 'Giá nhập áp dụng khi tăng số lượng tồn và tạo phiếu nhập mới.' : 'Để trống số lượng nếu chưa xác định tồn đầu. Số lượng nhập sẽ tạo phiếu nhập kho.'}</small>
           </>
         )}
-        {prepared && !item && (
+        {prepared && (
           <>
             <h3>Công thức</h3>
             {lines.map((line, index) => {
@@ -370,7 +508,7 @@ function ItemDialog({
                     <select
                       value={line.id}
                       onChange={(e) =>
-                        setLines(lines.map((x, i) => (i === index ? { ...x, id: e.target.value } : x)))
+                        setLines(lines.map((x, i) => (i === index ? { ...x, id: e.target.value, unit: items.find((entry) => entry.id === e.target.value)?.unit ?? '' } : x)))
                       }
                     >
                       {options
@@ -384,24 +522,57 @@ function ItemDialog({
                         ))}
                     </select>
                   </Field>
-                  <Field label={`Định lượng (${selected?.unit ?? ''})`}>
-                    <input
-                      type="number"
-                      min="0.000001"
-                      step="any"
-                      required
-                      value={line.qty}
-                      onChange={(e) =>
-                        setLines(
-                          lines.map((x, i) => (i === index ? { ...x, qty: Number(e.target.value) } : x)),
-                        )
-                      }
-                    />
-                  </Field>
+                  <div className="v25-field-grid">
+                    <Field label={`Định lượng (${line.unit || selected?.unit || ''})`}>
+                      <input
+                        type="number"
+                        min="0.000001"
+                        step="any"
+                        inputMode="decimal"
+                        required
+                        value={line.qty}
+                        onChange={(e) =>
+                          setLines(
+                            lines.map((x, i) => (i === index ? { ...x, qty: Number(e.target.value) } : x)),
+                          )
+                        }
+                      />
+                    </Field>
+                    <Field label={`Đơn vị nguyên liệu ${index + 1}`}>
+                      <select
+                        value={line.unit}
+                        onChange={(e) =>
+                          setLines(lines.map((x, i) => (i === index ? { ...x, unit: e.target.value } : x)))
+                        }
+                      >
+                        <option value={selected?.unit ?? ''}>
+                          {selected?.unit ?? ''} (Đơn vị quy đổi)
+                        </option>
+                        {selected?.displayUnit &&
+                          selected.displayUnit !== selected.unit &&
+                          (selected.conversionFactor ?? 0) > 0 && (
+                            <option value={selected.displayUnit}>
+                              {selected.displayUnit} (Đơn vị đóng gói · 1 {selected.displayUnit} ={' '}
+                              {number.format(selected.conversionFactor!)} {selected.unit})
+                            </option>
+                          )}
+                      </select>
+                    </Field>
+                  </div>
                   <small>
+                    {selected?.displayUnit &&
+                      line.unit === selected.displayUnit &&
+                      selected.displayUnit !== selected.unit &&
+                      selected.conversionFactor
+                      ? `Quy đổi: ${number.format(line.qty * selected.conversionFactor)} ${selected.unit} · `
+                      : ''}
                     {selected?.averageUnitCost == null
                       ? 'Chưa xác định giá vốn'
-                      : money(selected.averageUnitCost * line.qty)}
+                      : money(
+                          selected.averageUnitCost *
+                            line.qty *
+                            (line.unit !== selected.unit ? (selected.conversionFactor ?? 1) : 1),
+                        )}
                   </small>
                 </div>
               )
@@ -413,37 +584,42 @@ function ItemDialog({
                 variant="secondary"
                 onClick={() => {
                   const next = options.find((entry) => !lines.some((line) => line.id === entry.id))
-                  if (next) setLines([...lines, { id: next.id, qty: 1 }])
+                  if (next) setLines([...lines, { id: next.id, qty: 1, unit: next.unit }])
                 }}
               >
                 <Plus size={18} /> Thêm nguyên liệu
               </Button>
             )}
+            <p aria-live="polite">
+              Giá vốn dự kiến {estimatedCost == null || lines.length === 0 ? 'chưa đủ dữ liệu' : `${money(estimatedCost)}/mẻ${yieldQty > 0 ? ` · ${number.format(estimatedCost / yieldQty)} ₫/${baseUnit}` : ''}`}
+            </p>
+            <Field label="Hướng dẫn nấu">
+              <textarea name="instructions" defaultValue={recipe?.instructions ?? ''} maxLength={1000} />
+            </Field>
+            <Field label="Bảo quản">
+              <textarea name="storage" defaultValue={recipe?.storageGuide ?? ''} maxLength={1000} />
+            </Field>
           </>
         )}
-        {(!prepared || item) && (
-          <>
-            <h3 className="stock-item-heading">
-              <Settings size={20} /> Cảnh báo &amp; cài đặt
-            </h3>
-            <SwitchControl name="active" label="Đang sử dụng" defaultChecked={item?.active ?? true} />
-            <SwitchControl
-              name="staffCount"
-              label="Kiểm kê đầu ca"
-              defaultChecked={item?.staffCountEnabled !== false}
-            />
-            {prepared ? (
-              <label className="v25-check">
-                <input type="checkbox" name="staffWaste" defaultChecked={item?.staffWasteAllowed} /> Cho nhân
-                viên báo hao hụt
-              </label>
-            ) : (
-              <label className="v25-check">
-                <input type="checkbox" name="trackBatch" defaultChecked={item?.trackBatch} /> Theo dõi lô và
-                hạn dùng
-              </label>
-            )}
-          </>
+        <h3 className="stock-item-heading">
+          <Settings size={20} /> Cảnh báo &amp; cài đặt
+        </h3>
+        <SwitchControl name="active" label="Đang sử dụng" defaultChecked={item?.active ?? true} />
+        <SwitchControl
+          name="staffCount"
+          label="Kiểm kê đầu ca"
+          defaultChecked={item?.staffCountEnabled !== false}
+        />
+        {prepared ? (
+          <label className="v25-check">
+            <input type="checkbox" name="staffWaste" defaultChecked={item?.staffWasteAllowed} /> Cho nhân viên
+            báo hao hụt
+          </label>
+        ) : (
+          <label className="v25-check">
+            <input type="checkbox" name="trackBatch" defaultChecked={item?.trackBatch} /> Theo dõi lô và hạn
+            dùng
+          </label>
         )}
         <FormActions
           busy={busy}
@@ -461,7 +637,7 @@ function AdjustmentDialog({ item, save, close }: { item: Item; save: PageProps['
   const [direction, setDirection] = useState('1')
   const [qty, setQty] = useState('')
   const opening = item.onHandQty == null
-  const delta = Number(direction) * Number(qty)
+  const delta = stockToBaseQty(Number(direction) * Number(qty), item)
   const after = (item.onHandQty ?? 0) + delta
   return (
     <Dialog title={opening ? 'Xác nhận tồn đầu' : 'Điều chỉnh tồn kho'} onClose={() => !busy && close()}>
@@ -489,7 +665,7 @@ function AdjustmentDialog({ item, save, close }: { item: Item; save: PageProps['
             </select>
           </Field>
         )}
-        <Field label={`Số lượng (${item.unit})`}>
+        <Field label={`Số lượng (${stockUnit(item)})`}>
           <input
             type="number"
             required
@@ -511,7 +687,11 @@ function AdjustmentDialog({ item, save, close }: { item: Item; save: PageProps['
           <textarea name="note" maxLength={900} />
         </Field>
         <p aria-live="polite">
-          Trước {formatStockQty(item.onHandQty, item.unit)} → Sau {formatStockQty(after, item.unit)}
+          Trước{' '}
+          {item.onHandQty == null
+            ? 'Chưa xác định tồn'
+            : formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}{' '}
+          → Sau {formatStockQty(displayStockQty(after, item), stockUnit(item))}
         </p>
         <FormActions busy={busy} disabled={after < 0} close={close} label="Xác nhận điều chỉnh" />
       </form>
@@ -536,13 +716,16 @@ export function StockPage({
   const [movementType, setMovementType] = useState('')
   const [receipt, setReceipt] = useState(false)
   const [editing, setEditing] = useState<Item | 'new'>()
+  const [deleting, setDeleting] = useState<Item>()
+  const [deleteBusy, setDeleteBusy] = useState(false)
   const [adjusting, setAdjusting] = useState<Item>()
   const [recipeItem, setRecipeItem] = useState<Item>()
   const [cookItem, setCookItem] = useState<Item>()
   const [rawFilter, setRawFilter] = useState('all')
-  const [preparedFilter, setPreparedFilter] = useState<'all' | 'unknown' | 'no-recipe'>('all')
+  const [preparedFilter, setPreparedFilter] = useState('all')
   const [showProductionHistory, setShowProductionHistory] = useState(false)
   const [countConfig, setCountConfig] = useState<Item[]>()
+  const [templateDialog, setTemplateDialog] = useState(false)
   const [review, setReview] = useState<Tables['StockReports'][number]>()
   const [reviewQuantities, setReviewQuantities] = useState<Record<string, string>>({})
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
@@ -570,26 +753,62 @@ export function StockPage({
       report.date === day &&
       (shift === '' || report.shiftId === shift) &&
       !isStockBatchShiftId(report.shiftId) &&
-      report.reportStatus !== 'DRAFT',
+      Boolean(report.templateId) &&
+      (report.reportStatus !== 'DRAFT' ||
+        data.stock.some(
+          (line) => line.reportId === report.id && line.reconcileStatus === 'RECOUNT_REQUIRED',
+        )),
   )
+  const reportGroups: Array<{ id: string | undefined; name: string; reports: typeof reports }> = (
+    data.stockCountTemplates ?? []
+  ).map((template) => ({ id: template.id, name: template.name, reports: [] }))
+  for (const report of reports) {
+    let group = reportGroups.find((item) => item.id === report.templateId)
+    if (!group) {
+      group = { id: report.templateId, name: report.templateName || 'Kiểm kê không theo mẫu', reports: [] }
+      reportGroups.push(group)
+    }
+    group.reports.push(report)
+  }
   const pending = new Set(
     data.stock.filter((line) => line.reconcileStatus === 'PENDING_REVIEW').map((line) => line.reportId),
   )
   const visiblePending = reports.filter((report) => pending.has(report.id)).length
   const rawItems = raws.filter((item) => find(`${item.name} ${item.group}`))
-  const rawGroups = [...new Set(rawItems.map((item) => item.group).filter(Boolean))]
+  const rawGroups = [...new Set(rawItems.map((item) => item.group.trim()).filter(Boolean))]
+  const unknownRawCount = rawItems.filter((item) => item.availableQty == null).length
+  const effectiveRawFilter =
+    (rawFilter === 'unknown' && unknownRawCount === 0) ||
+    (rawFilter.startsWith('group:') && !rawGroups.includes(rawFilter.slice(6)))
+      ? 'all'
+      : rawFilter
   const visibleRaw = rawItems.filter(
     (item) =>
-      rawFilter === 'all' ||
-      (rawFilter === 'unknown' ? item.availableQty == null : `group:${item.group}` === rawFilter),
+      effectiveRawFilter === 'all' ||
+      (effectiveRawFilter === 'unknown'
+        ? item.availableQty == null
+        : `group:${item.group.trim()}` === effectiveRawFilter),
   )
   const preparedItems = data.ingredients.filter(
     (item) => item.itemType === 'PREPARED_PRODUCT' && find(`${item.name} ${item.group}`),
   )
+  const preparedGroups = [...new Set(preparedItems.map((item) => item.group.trim()).filter(Boolean))]
+  const unknownPreparedCount = preparedItems.filter((item) => item.availableQty == null).length
+  const noRecipePreparedCount = preparedItems.filter((item) => !recipes.has(item.id)).length
+  const effectivePreparedFilter =
+    (preparedFilter === 'unknown' && unknownPreparedCount === 0) ||
+    (preparedFilter === 'no-recipe' && noRecipePreparedCount === 0) ||
+    (preparedFilter.startsWith('group:') && !preparedGroups.includes(preparedFilter.slice(6)))
+      ? 'all'
+      : preparedFilter
   const visiblePrepared = preparedItems.filter(
     (item) =>
-      preparedFilter === 'all' ||
-      (preparedFilter === 'unknown' ? item.availableQty == null : !recipes.has(item.id)),
+      effectivePreparedFilter === 'all' ||
+      (effectivePreparedFilter === 'unknown'
+        ? item.availableQty == null
+        : effectivePreparedFilter === 'no-recipe'
+          ? !recipes.has(item.id)
+          : `group:${item.group.trim()}` === effectivePreparedFilter),
   )
   const receiptItems = raws.filter((item) => item.active)
   const close = () => setEditing(undefined)
@@ -669,26 +888,39 @@ export function StockPage({
             )}
           </div>
           <div className="prepared-filters">
-            {(
-              [
-                ['all', `Tất cả (${preparedItems.length})`],
-                [
-                  'unknown',
-                  `Chưa xác định (${preparedItems.filter((item) => item.availableQty == null).length})`,
-                ],
-                [
-                  'no-recipe',
-                  `Chưa có công thức (${preparedItems.filter((item) => !recipes.has(item.id)).length})`,
-                ],
-              ] as const
-            ).map(([filter, label]) => (
+            <button
+              type="button"
+              aria-pressed={effectivePreparedFilter === 'all'}
+              onClick={() => setPreparedFilter('all')}
+            >
+              Tất cả ({preparedItems.length})
+            </button>
+            {unknownPreparedCount > 0 && (
               <button
-                key={filter}
                 type="button"
-                aria-pressed={preparedFilter === filter}
-                onClick={() => setPreparedFilter(filter)}
+                aria-pressed={effectivePreparedFilter === 'unknown'}
+                onClick={() => setPreparedFilter('unknown')}
               >
-                {label}
+                Chưa xác định ({unknownPreparedCount})
+              </button>
+            )}
+            {noRecipePreparedCount > 0 && (
+              <button
+                type="button"
+                aria-pressed={effectivePreparedFilter === 'no-recipe'}
+                onClick={() => setPreparedFilter('no-recipe')}
+              >
+                Chưa có công thức ({noRecipePreparedCount})
+              </button>
+            )}
+            {preparedGroups.map((group) => (
+              <button
+                key={group}
+                type="button"
+                aria-pressed={effectivePreparedFilter === `group:${group}`}
+                onClick={() => setPreparedFilter(`group:${group}`)}
+              >
+                {group} ({preparedItems.filter((item) => item.group.trim() === group).length})
               </button>
             ))}
           </div>
@@ -696,6 +928,7 @@ export function StockPage({
           {visiblePrepared.map((item) => {
             const recipe = recipes.get(item.id)
             const qty = item.availableQty
+            const quantityPair = stockQuantityPair(qty, item)
             return (
               <article className="prepared-card" key={item.id}>
                 <div className="prepared-card-head">
@@ -732,18 +965,18 @@ export function StockPage({
                 )}
                 <div className="prepared-stats">
                   <div>
-                    <span>Khả dụng / Vật lý</span>
+                    <span>Tồn kho / Quy đổi</span>
                     <strong>
-                      {qty == null ? '—' : formatStockQty(qty, item.unit)} /{' '}
-                      {item.onHandQty == null ? '—' : formatStockQty(item.onHandQty, item.unit)}
+                      {quantityPair.pack == null ? '—' : formatStockQty(quantityPair.pack, stockUnit(item))} /{' '}
+                      {quantityPair.base == null ? '—' : formatStockQty(quantityPair.base, item.unit)}
                     </strong>
+                    {item.onHandQty != null && qty != null && item.onHandQty !== qty && (
+                      <small>Tồn vật lý: {formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}</small>
+                    )}
                   </div>
                   <div>
-                    <span>Tối thiểu / Mục tiêu</span>
-                    <strong>
-                      {formatStockQty(item.minimum, item.unit)} /{' '}
-                      {item.targetQty == null ? '—' : formatStockQty(item.targetQty, item.unit)}
-                    </strong>
+                    <span>Tối thiểu</span>
+                    <strong>{formatStockQty(displayStockQty(item.minimum, item), stockUnit(item))}</strong>
                   </div>
                   <div>
                     <span>Giá vốn BQ</span>
@@ -768,6 +1001,14 @@ export function StockPage({
                       )}
                       <Button size="sm" variant="secondary" onClick={() => setAdjusting(item)}>
                         <Box size={17} /> Điều chỉnh tồn
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Xóa ${item.name}`}
+                        onClick={() => setDeleting(item)}
+                      >
+                        <Trash2 size={17} /> Xóa
                       </Button>
                     </div>
                   </div>
@@ -810,30 +1051,37 @@ export function StockPage({
             </div>
           )}
           <div className="prepared-filters">
-            <button type="button" aria-pressed={rawFilter === 'all'} onClick={() => setRawFilter('all')}>
-              Tất cả ({rawItems.length})
-            </button>
             <button
               type="button"
-              aria-pressed={rawFilter === 'unknown'}
-              onClick={() => setRawFilter('unknown')}
+              aria-pressed={effectiveRawFilter === 'all'}
+              onClick={() => setRawFilter('all')}
             >
-              Chưa xác định ({rawItems.filter((item) => item.availableQty == null).length})
+              Tất cả ({rawItems.length})
             </button>
+            {unknownRawCount > 0 && (
+              <button
+                type="button"
+                aria-pressed={effectiveRawFilter === 'unknown'}
+                onClick={() => setRawFilter('unknown')}
+              >
+                Chưa xác định ({unknownRawCount})
+              </button>
+            )}
             {rawGroups.map((group) => (
               <button
                 key={group}
                 type="button"
-                aria-pressed={rawFilter === `group:${group}`}
+                aria-pressed={effectiveRawFilter === `group:${group}`}
                 onClick={() => setRawFilter(`group:${group}`)}
               >
-                {group} ({rawItems.filter((item) => item.group === group).length})
+                {group} ({rawItems.filter((item) => item.group.trim() === group).length})
               </button>
             ))}
           </div>
           {visibleRaw.length === 0 && <Empty>Chưa tìm thấy nguyên liệu.</Empty>}
           {visibleRaw.map((item) => {
             const qty = item.availableQty
+            const quantityPair = stockQuantityPair(qty, item)
             const price = purchasePrices.get(item.id)
             return (
               <article className="prepared-card" key={item.id}>
@@ -857,32 +1105,33 @@ export function StockPage({
                 )}
                 <div className="prepared-stats raw-stats">
                   <div>
-                    <span>Khả dụng / Vật lý</span>
+                    <span>Tồn kho / Quy đổi</span>
                     <strong>
-                      {qty == null ? '—' : formatStockQty(qty, item.unit)} /{' '}
-                      {item.onHandQty == null ? '—' : formatStockQty(item.onHandQty, item.unit)}
+                      {quantityPair.pack == null ? '—' : formatStockQty(quantityPair.pack, stockUnit(item))} /{' '}
+                      {quantityPair.base == null ? '—' : formatStockQty(quantityPair.base, item.unit)}
+                    </strong>
+                    {item.onHandQty != null && qty != null && item.onHandQty !== qty && (
+                      <small>Tồn vật lý: {formatStockQty(displayStockQty(item.onHandQty, item), stockUnit(item))}</small>
+                    )}
+                  </div>
+                  <div>
+                    <span>Tối thiểu</span>
+                    <strong>{formatStockQty(displayStockQty(item.minimum, item), stockUnit(item))}</strong>
+                  </div>
+                  <div>
+                    <span>Giá nhập / gói</span>
+                    <strong>
+                      {price?.complete
+                        ? `${number.format(stockUnitPrice(price.total / price.qty, item))} ₫/${stockUnit(item)}`
+                        : '—'}{' '}
                     </strong>
                   </div>
                   <div>
-                    <span>Tối thiểu / Mục tiêu</span>
+                    <span>Giá tồn kho</span>
                     <strong>
-                      {formatStockQty(item.minimum, item.unit)} /{' '}
-                      {item.targetQty == null ? '—' : formatStockQty(item.targetQty, item.unit)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Giá nhập / NCC</span>
-                    <strong>
-                      {price?.complete ? `${number.format(price.total / price.qty)} ₫/${item.unit}` : '—'} /{' '}
-                      {item.defaultSupplier || 'Chưa thiết lập'}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Giá vốn bình quân</span>
-                    <strong>
-                      {item.averageUnitCost == null
+                      {item.averageUnitCost == null || item.onHandQty == null
                         ? 'Chưa xác định'
-                        : `${number.format(item.averageUnitCost)} ₫/${item.unit}`}
+                        : money(item.averageUnitCost * item.onHandQty)}
                     </strong>
                   </div>
                 </div>
@@ -893,6 +1142,14 @@ export function StockPage({
                     </Button>
                     <Button size="sm" variant="secondary" onClick={() => setAdjusting(item)}>
                       <Box size={17} /> Điều chỉnh tồn
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      aria-label={`Xóa ${item.name}`}
+                      onClick={() => setDeleting(item)}
+                    >
+                      <Trash2 size={17} /> Xóa
                     </Button>
                   </div>
                 )}
@@ -927,58 +1184,143 @@ export function StockPage({
           <Panel className="stack-sm stock-overview-panel stock-count-panel">
             <header className="stock-count-title">
               <h2>
-                <ClipboardList size={22} /> Kiểm kê đầu ca
+                <span className="stock-count-title-icon" aria-hidden="true">
+                  <ClipboardList size={18} />
+                </span>
+                {data.stockCountTemplates?.length ? 'Kiểm kê theo mẫu' : 'Kiểm kê đầu ca'}
               </h2>
               <Badge status={visiblePending > 0 ? 'PENDING' : 'ENOUGH'}>{visiblePending} chờ duyệt</Badge>
             </header>
-            <div className="v25-field-grid stock-count-fields">
-              <Field label="Ngày kiểm kê">
-                <input
-                  type="date"
-                  value={day}
-                  onChange={(e) => {
-                    setDay(e.target.value)
-                    setShift('')
+            {(() => {
+              const parsed = new Date(`${day}T00:00:00+07:00`)
+              const formattedDate = Number.isNaN(parsed.getTime())
+                ? day
+                : new Intl.DateTimeFormat('vi-VN', {
+                    timeZone: 'Asia/Ho_Chi_Minh',
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                  }).format(parsed)
+              const weekday = Number.isNaN(parsed.getTime())
+                ? ''
+                : new Intl.DateTimeFormat('vi-VN', {
+                    timeZone: 'Asia/Ho_Chi_Minh',
+                    weekday: 'long',
+                  }).format(parsed)
+              const weekdayLabel = weekday ? weekday.replace(/^./, (c) => c.toUpperCase()) : ''
+              return (
+                <div className="v25-field-grid stock-count-fields">
+                  <div className="field stock-count-date-field">
+                    <div className="stock-count-field-head">
+                      <span>Ngày kiểm kê</span>
+                      <small>(Ngày/Tháng/Năm)</small>
+                    </div>
+                    <div className="stock-date-control">
+                      <Calendar size={17} aria-hidden="true" className="stock-date-icon" />
+                      <span className="stock-date-display">
+                        {formattedDate}
+                        {weekdayLabel ? ` (${weekdayLabel})` : ''}
+                      </span>
+                      {day === data.today && <span className="stock-today-pill">Hôm nay</span>}
+                      <div className="stock-date-nav">
+                        <button
+                          type="button"
+                          className="stock-date-step"
+                          aria-label="Ngày trước"
+                          onClick={() => {
+                            setDay(addDays(day, -1))
+                            setShift('')
+                          }}
+                        >
+                          <ChevronLeft size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="stock-date-step"
+                          aria-label="Ngày sau"
+                          onClick={() => {
+                            setDay(addDays(day, 1))
+                            setShift('')
+                          }}
+                        >
+                          <ChevronRight size={16} />
+                        </button>
+                        <span className="stock-date-picker-wrap">
+                          <ChevronDown size={16} aria-hidden="true" />
+                          <input
+                            type="date"
+                            aria-label="Ngày kiểm kê"
+                            value={day}
+                            onChange={(e) => {
+                              if (!e.target.value) return
+                              setDay(e.target.value)
+                              setShift('')
+                            }}
+                          />
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="field stock-count-shift-field">
+                    <label htmlFor="stock-count-shift-select">Ca làm</label>
+                    <div className="stock-select-control">
+                      <Clock3 size={17} aria-hidden="true" className="stock-select-icon" />
+                      <select
+                        id="stock-count-shift-select"
+                        value={shift}
+                        onChange={(e) => setShift(e.target.value)}
+                      >
+                        <option value="">Tất cả ca</option>
+                        {data.shifts
+                          .filter((item) => item.date === day)
+                          .map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name}
+                            </option>
+                          ))}
+                      </select>
+                      <ChevronDown size={16} aria-hidden="true" className="stock-select-chevron" />
+                    </div>
+                  </div>
+                </div>
+              )
+            })()}
+            <div className="stock-count-actions">
+              {data.me.role === 'OWNER' && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="stock-template-create-btn"
+                  onClick={() => setTemplateDialog(true)}
+                >
+                  <Plus size={18} /> Tạo mẫu kiểm kê
+                </Button>
+              )}
+              {(edit || can(data, 'work.review')) && (
+                <Button
+                  className="stock-count-remind-button"
+                  disabled={!targetShift || reminding}
+                  onClick={() => {
+                    if (!targetShift) return
+                    setReminding(true)
+                    void save('notifications', { kind: 'stock-count', shiftId: targetShift.id }).finally(() =>
+                      setReminding(false),
+                    )
                   }}
-                />
-              </Field>
-              <Field label="Ca làm">
-                <select value={shift} onChange={(e) => setShift(e.target.value)}>
-                  <option value="">Tất cả ca</option>
-                  {data.shifts
-                    .filter((item) => item.date === day)
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                </select>
-              </Field>
+                >
+                  <span className="stock-count-remind-icon">
+                    <Bell size={18} aria-hidden="true" />
+                  </span>
+                  <span className="stock-count-remind-copy">
+                    <strong>{reminding ? 'Đang gửi...' : 'Gửi nhắc nhở'}</strong>
+                    <small>
+                      {targetShift ? `${targetShift.name}${!shift ? ' đang diễn ra' : ''}` : 'Chọn ca làm'}
+                    </small>
+                  </span>
+                </Button>
+              )}
             </div>
-            {(edit || can(data, 'work.review')) && (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!targetShift || reminding}
-                onClick={() => {
-                  if (!targetShift) return
-                  setReminding(true)
-                  void save('notifications', { kind: 'stock-count', shiftId: targetShift.id }).finally(() =>
-                    setReminding(false),
-                  )
-                }}
-              >
-                <Bell size={18} /> {reminding ? 'Đang gửi...' : 'Nhắc nhân viên kiểm kê'}
-              </Button>
-            )}
-            {(edit || can(data, 'work.review')) && (
-              <small>
-                {targetShift
-                  ? `Gửi nhắc đến nhân viên ${targetShift.name}${!shift ? ' đang diễn ra' : ''}.`
-                  : 'Không xác định được một ca đang diễn ra. Vui lòng chọn ca làm để gửi nhắc.'}
-              </small>
-            )}
-            {edit && active.length > 0 && (
+            {edit && active.length > 0 && !data.stockCountTemplates?.length && (
               <Button
                 className="stock-config-button"
                 size="sm"
@@ -989,7 +1331,9 @@ export function StockPage({
                 Cấu hình danh sách kiểm kê
               </Button>
             )}
-            <div className="v25-row-heading">
+          </Panel>
+          <Panel className="stack-sm stock-overview-panel stock-report-panel-v2">
+            <div className="stock-report-section-heading">
               <h3 className="stock-count-reports-title">
                 <FileText size={20} /> Báo cáo của nhân viên
               </h3>
@@ -1001,193 +1345,254 @@ export function StockPage({
                 <RefreshCw size={16} /> Làm mới
               </Button>
             </div>
-            {reports.map((report) => {
-              const employee = actors.get(report.employeeId) ?? 'Nhân viên'
-              const lines = data.stock.filter((line) => line.reportId === report.id)
-              const canReview = pending.has(report.id) && (edit || can(data, 'work.review'))
-              const pendingLines = lines.filter((line) => line.reconcileStatus === 'PENDING_REVIEW')
-              const edited = pendingLines.some(
-                (line) =>
-                  reviewQuantities[line.id] !== undefined &&
-                  Number(reviewQuantities[line.id]) !== line.quantity,
-              )
-              const changed = pendingLines.some(
-                (line) =>
-                  line.referenceVersion !== undefined &&
-                  data.ingredients.find((item) => item.id === line.ingredientId)?.version !==
-                    line.referenceVersion,
-              )
-              const sentAt = report.countedAt ?? report.createdAt
-              const sentDate = sentAt ? new Date(sentAt) : null
-              const sentLabel =
-                sentDate && !Number.isNaN(sentDate.getTime())
-                  ? new Intl.DateTimeFormat('vi-VN', {
-                      timeZone: 'Asia/Ho_Chi_Minh',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      day: '2-digit',
-                      month: '2-digit',
-                    }).format(sentDate)
-                  : ''
-              return (
-                <form
-                  key={report.id}
-                  className="stock-report-card"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    if (
-                      !canReview ||
-                      reviewBusy ||
-                      (edited && !reviewNotes[report.id]?.trim()) ||
-                      (changed && !reviewVerified[report.id])
+            {reportGroups.map((group) => (
+              <section
+                className="stock-report-group"
+                key={group.id ?? 'legacy'}
+                aria-label={`Báo cáo mẫu ${group.name}`}
+              >
+                <details className="stock-report-group-toggle" open>
+                  <summary className="stock-report-group-heading">
+                    <h4>
+                      {/cuối|tối/i.test(group.name) ? (
+                        <Moon size={20} aria-hidden="true" />
+                      ) : /đầu|sáng/i.test(group.name) ? (
+                        <Sunrise size={20} aria-hidden="true" />
+                      ) : (
+                        <ClipboardList size={20} aria-hidden="true" />
+                      )}
+                      {group.name}
+                    </h4>
+                    <span>
+                      {group.reports.length} báo cáo ·{' '}
+                      {group.reports.filter((report) => pending.has(report.id)).length} chờ duyệt
+                    </span>
+                    <ChevronRight className="stock-report-group-chevron" size={18} aria-hidden="true" />
+                  </summary>
+                  {!group.reports.length && (
+                    <p className="stock-report-group-empty">Chưa có báo cáo cho mẫu này.</p>
+                  )}
+                  {group.reports.map((report) => {
+                    const employee = actors.get(report.employeeId) ?? 'Nhân viên'
+                    const lines = data.stock.filter((line) => line.reportId === report.id)
+                    const recountRequested = lines.some((line) => line.reconcileStatus === 'RECOUNT_REQUIRED')
+                    const canReview = pending.has(report.id) && (edit || can(data, 'work.review'))
+                    const pendingLines = lines.filter((line) => line.reconcileStatus === 'PENDING_REVIEW')
+                    const edited = pendingLines.some(
+                      (line) =>
+                        reviewQuantities[line.id] !== undefined &&
+                        stockToBaseQty(
+                          Number(reviewQuantities[line.id]),
+                          data.ingredients.find((item) => item.id === line.ingredientId) ?? { unit: '' },
+                        ) !== line.quantity,
                     )
-                      return
-                    setReviewBusy(report.id)
-                    void save(`stock-report-reviews/${report.id}`, {
-                      action: 'APPROVE',
-                      version: report.version,
-                      note: reviewNotes[report.id] ?? '',
-                      confirmInterimTransactions: !!reviewVerified[report.id],
-                      lines: pendingLines.map((line) => ({
-                        id: line.id,
-                        quantity: Number(reviewQuantities[line.id] ?? line.quantity),
-                        itemVersion: data.ingredients.find((item) => item.id === line.ingredientId)?.version,
-                      })),
-                    }).finally(() => setReviewBusy(undefined))
-                  }}
-                >
-                  <div className="stock-report-header">
-                    <span className="stock-report-avatar" aria-hidden="true">
-                      {employee
-                        .trim()
-                        .split(/\s+/)
-                        .slice(-2)
-                        .map((part) => part[0])
-                        .join('')
-                        .toLocaleUpperCase('vi')}
-                    </span>
-                    <div className="stock-report-person">
-                      <strong>{employee}</strong> ·{' '}
-                      {data.shifts.find((item) => item.id === report.shiftId)?.name ?? report.date}
-                      {sentLabel && <small>Gửi lúc {sentLabel}</small>}
-                    </div>
-                    <span
-                      className={
-                        pending.has(report.id) ? 'stock-report-status pending' : 'stock-report-status'
-                      }
-                    >
-                      {pending.has(report.id) ? '● Chờ duyệt' : '✓ Đã xử lý'}
-                    </span>
-                  </div>
-                  <table className="stock-report-table" aria-label={`Báo cáo của ${employee}`}>
-                    <thead>
-                      <tr className="stock-report-row stock-report-labels">
-                        <th scope="col">Mặt hàng</th>
-                        <th scope="col">Tồn khi đếm</th>
-                        <th scope="col">Nhân viên báo</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(canReview ? lines : lines.slice(0, 4)).map((line) => (
-                        <tr className="stock-report-row" key={line.id}>
-                          <td>
-                            <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>
-                          </td>
-                          <td>
-                            {line.referenceQty == null ? 'Chưa xác định' : number.format(line.referenceQty)}
-                          </td>
-                          <td>
-                            <b>
-                              {number.format(line.quantity)}{' '}
-                              {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ?? ''}
-                            </b>
-                            {canReview && line.reconcileStatus === 'PENDING_REVIEW' && (
-                              <label className="stock-report-edit">
-                                Quản lý xác nhận{' '}
-                                <input
-                                  aria-label={`Số lượng xác nhận ${names.get(line.ingredientId) ?? line.ingredientId}`}
-                                  type="number"
-                                  min="0"
-                                  step="any"
-                                  required
-                                  value={reviewQuantities[line.id] ?? line.quantity}
-                                  onChange={(event) =>
-                                    setReviewQuantities((previous) => ({
-                                      ...previous,
-                                      [line.id]: event.target.value,
-                                    }))
-                                  }
-                                />{' '}
-                                <span>
-                                  {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ?? ''}
-                                </span>
-                              </label>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {canReview && edited && (
-                    <Field label="Lý do điều chỉnh (bắt buộc)">
-                      <textarea
-                        required
-                        maxLength={1000}
-                        value={reviewNotes[report.id] ?? ''}
-                        onChange={(event) =>
-                          setReviewNotes((previous) => ({ ...previous, [report.id]: event.target.value }))
-                        }
-                      />
-                    </Field>
-                  )}
-                  {canReview && changed && (
-                    <label className="v25-check">
-                      <input
-                        type="checkbox"
-                        required
-                        checked={!!reviewVerified[report.id]}
-                        onChange={(event) =>
-                          setReviewVerified((previous) => ({
-                            ...previous,
-                            [report.id]: event.target.checked,
-                          }))
-                        }
-                      />{' '}
-                      Tôi đã đối soát giao dịch phát sinh sau khi kiểm kê
-                    </label>
-                  )}
-                  <div className="stock-report-footer">
-                    <details>
-                      <summary>
-                        Xem chi tiết <span aria-hidden="true">→</span>
-                      </summary>
-                      <div className="stock-report-details">
-                        {lines.map((line) => (
-                          <div key={line.id}>
-                            <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>:{' '}
-                            {number.format(line.quantity)}{' '}
-                            {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ?? ''}
-                            {line.confirmedQuantity != null &&
-                              ` · Đã xác nhận ${number.format(line.confirmedQuantity)}`}
-                            {line.deltaQty != null && ` · Chênh lệch ${number.format(line.deltaQty)}`}
+                    const changed = pendingLines.some(
+                      (line) =>
+                        line.referenceVersion !== undefined &&
+                        data.ingredients.find((item) => item.id === line.ingredientId)?.version !==
+                          line.referenceVersion,
+                    )
+                    const sentAt = report.countedAt ?? report.createdAt
+                    const sentDate = sentAt ? new Date(sentAt) : null
+                    const sentLabel =
+                      sentDate && !Number.isNaN(sentDate.getTime())
+                        ? new Intl.DateTimeFormat('vi-VN', {
+                            timeZone: 'Asia/Ho_Chi_Minh',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            day: '2-digit',
+                            month: '2-digit',
+                          }).format(sentDate)
+                        : ''
+                    return (
+                      <form
+                        key={report.id}
+                        className="stock-report-card"
+                        onSubmit={(event) => {
+                          event.preventDefault()
+                          if (
+                            !canReview ||
+                            reviewBusy ||
+                            (edited && !reviewNotes[report.id]?.trim()) ||
+                            (changed && !reviewVerified[report.id])
+                          )
+                            return
+                          setReviewBusy(report.id)
+                          void save(`stock-report-reviews/${report.id}`, {
+                            action: 'APPROVE',
+                            version: report.version,
+                            note: reviewNotes[report.id] ?? '',
+                            confirmInterimTransactions: !!reviewVerified[report.id],
+                            lines: pendingLines.map((line) => ({
+                              id: line.id,
+                              quantity:
+                                reviewQuantities[line.id] === undefined
+                                  ? line.quantity
+                                  : stockToBaseQty(
+                                      Number(reviewQuantities[line.id]),
+                                      data.ingredients.find((item) => item.id === line.ingredientId) ?? {
+                                        unit: '',
+                                      },
+                                    ),
+                              itemVersion: data.ingredients.find((item) => item.id === line.ingredientId)
+                                ?.version,
+                            })),
+                          }).finally(() => setReviewBusy(undefined))
+                        }}
+                      >
+                        <div className="stock-report-header">
+                          <span className="stock-report-avatar" aria-hidden="true">
+                            {employee
+                              .trim()
+                              .split(/\s+/)
+                              .slice(-2)
+                              .map((part) => part[0])
+                              .join('')
+                              .toLocaleUpperCase('vi')}
+                          </span>
+                          <div className="stock-report-person">
+                            <strong>{employee}</strong> ·{' '}
+                            {data.shifts.find((item) => item.id === report.shiftId)?.name ?? report.date}
+                            {report.templateName && <> · {report.templateName}</>}
+                            {sentLabel && <small>Gửi lúc {sentLabel}</small>}
                           </div>
-                        ))}
-                      </div>
-                    </details>
-                    {canReview && (
-                      <Button type="submit" size="sm" disabled={reviewBusy === report.id}>
-                        <Check size={18} /> {reviewBusy === report.id ? 'Đang duyệt...' : 'Duyệt báo cáo'}
-                      </Button>
-                    )}
-                  </div>
-                  {canReview && (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setReview(report)}>
-                      Yêu cầu kiểm kê lại
-                    </Button>
-                  )}
-                </form>
-              )
-            })}
+                          <span
+                            className={
+                              pending.has(report.id) ? 'stock-report-status pending' : 'stock-report-status'
+                            }
+                          >
+                            {pending.has(report.id)
+                              ? '● Chờ duyệt'
+                              : recountRequested
+                                ? '↻ Chờ kiểm lại'
+                                : '✓ Đã duyệt'}
+                          </span>
+                        </div>
+                        <table className="stock-report-table" aria-label={`Báo cáo của ${employee}`}>
+                          <thead>
+                            <tr className="stock-report-row stock-report-labels">
+                              <th scope="col">Mặt hàng</th>
+                              <th scope="col">Tồn khi đếm</th>
+                              <th scope="col">Nhân viên báo</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {lines.map((line) => {
+                              const unitItem = data.ingredients.find(
+                                (item) => item.id === line.ingredientId,
+                              ) ?? { unit: '' }
+                              return (
+                                <tr className="stock-report-row" key={line.id}>
+                                  <td>
+                                    <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>
+                                  </td>
+                                  <td>
+                                    {line.referenceQty == null
+                                      ? 'Chưa xác định'
+                                      : number.format(displayStockQty(line.referenceQty, unitItem))}
+                                  </td>
+                                  <td>
+                                    <b>
+                                      {number.format(displayStockQty(line.quantity, unitItem))}{' '}
+                                      {stockUnit(unitItem)}
+                                    </b>
+                                    {canReview && line.reconcileStatus === 'PENDING_REVIEW' && (
+                                      <label className="stock-report-edit">
+                                        Quản lý xác nhận{' '}
+                                        <input
+                                          aria-label={`Số lượng xác nhận ${names.get(line.ingredientId) ?? line.ingredientId}`}
+                                          type="number"
+                                          min="0"
+                                          step="any"
+                                          required
+                                          value={
+                                            reviewQuantities[line.id] ??
+                                            displayStockQty(line.quantity, unitItem)
+                                          }
+                                          onChange={(event) =>
+                                            setReviewQuantities((previous) => ({
+                                              ...previous,
+                                              [line.id]: event.target.value,
+                                            }))
+                                          }
+                                        />{' '}
+                                        <span>{stockUnit(unitItem)}</span>
+                                      </label>
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                        {canReview && edited && (
+                          <Field label="Lý do điều chỉnh (bắt buộc)">
+                            <textarea
+                              required
+                              maxLength={1000}
+                              value={reviewNotes[report.id] ?? ''}
+                              onChange={(event) =>
+                                setReviewNotes((previous) => ({
+                                  ...previous,
+                                  [report.id]: event.target.value,
+                                }))
+                              }
+                            />
+                          </Field>
+                        )}
+                        {canReview && changed && (
+                          <label className="v25-check">
+                            <input
+                              type="checkbox"
+                              required
+                              checked={!!reviewVerified[report.id]}
+                              onChange={(event) =>
+                                setReviewVerified((previous) => ({
+                                  ...previous,
+                                  [report.id]: event.target.checked,
+                                }))
+                              }
+                            />{' '}
+                            Tôi đã đối soát giao dịch phát sinh sau khi kiểm kê
+                          </label>
+                        )}
+                        <div className="stock-report-footer">
+                          <details>
+                            <summary>
+                              Xem chi tiết <span aria-hidden="true">→</span>
+                            </summary>
+                            <div className="stock-report-details">
+                              {lines.map((line) => (
+                                <div key={line.id}>
+                                  <strong>{names.get(line.ingredientId) ?? line.ingredientId}</strong>:{' '}
+                                  {number.format(line.quantity)}{' '}
+                                  {data.ingredients.find((item) => item.id === line.ingredientId)?.unit ?? ''}
+                                  {line.confirmedQuantity != null &&
+                                    ` · Đã xác nhận ${number.format(line.confirmedQuantity)}`}
+                                  {line.deltaQty != null && ` · Chênh lệch ${number.format(line.deltaQty)}`}
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                          {canReview && (
+                            <Button type="submit" size="sm" disabled={reviewBusy === report.id}>
+                              <Check size={18} />{' '}
+                              {reviewBusy === report.id ? 'Đang duyệt...' : 'Duyệt báo cáo'}
+                            </Button>
+                          )}
+                        </div>
+                        {canReview && (
+                          <Button type="button" size="sm" variant="ghost" onClick={() => setReview(report)}>
+                            Yêu cầu kiểm kê lại
+                          </Button>
+                        )}
+                      </form>
+                    )
+                  })}
+                </details>
+              </section>
+            ))}
+            {!reportGroups.length && <Empty>Chưa có báo cáo kiểm kê.</Empty>}
           </Panel>
           <Panel className="stack-sm stock-overview-panel">
             <SectionTitle title="Mặt hàng cần bổ sung" />
@@ -1197,8 +1602,11 @@ export function StockPage({
                 <span>
                   {item.itemType === 'PREPARED_PRODUCT' ? 'Nấu thêm' : 'Nhập thêm'}{' '}
                   {formatStockQty(
-                    Math.max(0, (item.targetQty ?? item.minimum) - (item.availableQty ?? 0)),
-                    item.unit,
+                    displayStockQty(
+                      Math.max(0, (item.targetQty ?? item.minimum) - (item.availableQty ?? 0)),
+                      item,
+                    ),
+                    stockUnit(item),
                   )}
                 </span>
               </div>
@@ -1243,12 +1651,17 @@ export function StockPage({
       {editing && (
         <ItemDialog
           item={editing === 'new' ? undefined : editing}
+          recipe={editing === 'new' ? undefined : recipes.get(editing.id)}
+          purchasePrice={editing === 'new' ? undefined : purchasePrices.get(editing.id)}
           prepared={sub === 'prepared'}
           items={data.ingredients}
           today={data.today}
           save={save}
           close={close}
         />
+      )}
+      {templateDialog && data.settings && (
+        <StockTemplateDialog data={data} save={save} close={() => setTemplateDialog(false)} />
       )}
       {countConfig && (
         <StockCountConfig items={countConfig} save={save} close={() => setCountConfig(undefined)} />
@@ -1265,6 +1678,98 @@ export function StockPage({
           save={save}
           close={() => setRecipeItem(undefined)}
         />
+      )}
+      {deleting && (
+        <Dialog
+          title={deleting.itemType === 'PREPARED_PRODUCT' ? 'Xóa thành phẩm' : 'Xóa nguyên liệu'}
+          onClose={() => !deleteBusy && setDeleting(undefined)}
+        >
+          {(() => {
+            const hasHistory =
+              (data.inventoryMovements ?? []).some((m) => m.itemId === deleting.id) ||
+              (data.inventoryBatches ?? []).some((b) => b.itemId === deleting.id) ||
+              data.stock.some((s) => s.ingredientId === deleting.id) ||
+              (data.stockCountTemplates ?? []).some((t) => t.ingredientIds.includes(deleting.id)) ||
+              deleting.onHandQty != null
+            return (
+              <div className="stack-sm">
+                <p className="muted">
+                  Chọn thao tác cho{' '}
+                  {deleting.itemType === 'PREPARED_PRODUCT' ? 'thành phẩm' : 'nguyên liệu'}{' '}
+                  <strong>{deleting.name}</strong>:
+                </p>
+                <div className="delete-choice-list">
+                  <div className="delete-choice-card">
+                    <div className="delete-choice-body">
+                      <strong>1. Ngưng hoạt động</strong>
+                      <p className="muted">
+                        Chỉ dừng sử dụng mặt hàng, giữ nguyên toàn bộ dữ liệu tồn kho và lịch sử trong DB (không xóa data).
+                      </p>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      disabled={deleteBusy || !deleting.active}
+                      onClick={() => {
+                        setDeleteBusy(true)
+                        void save(
+                          `ingredients/${deleting.id}`,
+                          {
+                            name: deleting.name,
+                            group: deleting.group,
+                            unit: deleting.unit,
+                            minimum: deleting.minimum,
+                            ...(deleting.order !== undefined ? { order: deleting.order } : {}),
+                            active: false,
+                            version: deleting.version,
+                          },
+                          'PATCH',
+                        )
+                          .then((ok) => {
+                            if (ok) setDeleting(undefined)
+                          })
+                          .finally(() => setDeleteBusy(false))
+                      }}
+                    >
+                      {!deleting.active
+                        ? 'Đã ngưng hoạt động'
+                        : deleteBusy
+                          ? 'Đang cập nhật…'
+                          : 'Ngưng hoạt động'}
+                    </Button>
+                  </div>
+                  <div className="delete-choice-card delete-choice-danger">
+                    <div className="delete-choice-body">
+                      <strong>2. Xóa khỏi DB</strong>
+                      <p className="muted">
+                        Xóa hẳn mặt hàng khỏi cơ sở dữ liệu. Thao tác này không thể hoàn tác.
+                        {hasHistory && ' Toàn bộ lịch sử tồn kho, công thức và tham chiếu liên quan cũng sẽ bị xóa khỏi DB.'}
+                      </p>
+                    </div>
+                    <Button
+                      variant="danger"
+                      disabled={deleteBusy}
+                      onClick={() => {
+                        setDeleteBusy(true)
+                        void save(`ingredients/${deleting.id}`, { version: deleting.version }, 'DELETE')
+                          .then((ok) => {
+                            if (ok) setDeleting(undefined)
+                          })
+                          .finally(() => setDeleteBusy(false))
+                      }}
+                    >
+                      {deleteBusy ? 'Đang xóa…' : 'Xóa khỏi DB'}
+                    </Button>
+                  </div>
+                </div>
+                <div className="form-actions">
+                  <Button variant="secondary" disabled={deleteBusy} onClick={() => setDeleting(undefined)}>
+                    Hủy
+                  </Button>
+                </div>
+              </div>
+            )
+          })()}
+        </Dialog>
       )}
     </div>
   )

@@ -59,6 +59,7 @@ type Options = {
     push?: { apiKey: string; projectId: string; appId: string; messagingSenderId: string; vapidKey: string }
   }
   provisionEmployee?: (email: string, name: string, password?: string) => Promise<string>
+  removeEmployeeIdentity?: (uid: string) => Promise<void>
   signInEmployee?: (
     email: string,
     password: string,
@@ -77,8 +78,9 @@ type Options = {
     recover?: (id: string) => Promise<{ recovered: boolean; committed: boolean }>
   }
   uploads?: {
-    save: (filename: string, contentType: string, bytes: Uint8Array, purpose?: 'checklist') => Promise<string>
+    save: (filename: string, contentType: string, bytes: Uint8Array, purpose?: 'checklist' | 'menu') => Promise<string>
     load: (id: string) => Promise<{ bytes: Uint8Array; contentType: string } | null>
+    remove?: (id: string) => Promise<void>
   }
 }
 const demoUsers = ['owner', 'manager', 'employee-1']
@@ -138,6 +140,9 @@ export function createApi(options: Options) {
       return fileId
     },
     load: async (fileId) => memoryUploads.get(fileId) ?? null,
+    remove: async (fileId) => {
+      memoryUploads.delete(fileId)
+    },
   }
   app.get('/uploads/:id', async (c) => {
     const fileId = c.req.param('id')
@@ -303,12 +308,13 @@ export function createApi(options: Options) {
     requireThat(!op || /^[A-Za-z0-9_.-]{1,100}$/.test(op), 'Mã thao tác không hợp lệ.', 400)
     if (resource === 'uploads' && !id) {
       requireThat(method === 'POST', 'Phương thức không được hỗ trợ.', 404)
+      const payload = extraInputs.uploads.parse(body)
       await repository.run(false, (db) => {
         const row = db.Employees.find((e) => e.active && (mode === 'demo' ? e.id === uid : e.uid === uid))
         requireThat(row, 'Tài khoản chưa được cấp quyền hoặc đã ngừng hoạt động.', 403)
         assertSessionValid(row)
+        if (payload.purpose === 'menu') requireThat(row.role === 'OWNER', 'Chỉ chủ quán có thể tải ảnh món.', 403)
       })
-      const payload = extraInputs.uploads.parse(body)
       const raw = Uint8Array.from(atob(payload.data), (ch) => ch.charCodeAt(0))
       requireThat(raw.length > 0 && raw.length <= 2 * 1024 * 1024, 'Tệp ảnh vượt quá 2 MB.', 413)
       const fileId = await uploads.save(payload.filename, payload.contentType, raw, payload.purpose)
@@ -429,7 +435,34 @@ export function createApi(options: Options) {
           'Thao tác không tồn tại.',
           404,
         )
+        const deleteEmployee =
+          resource === 'account-delete' ? db.Employees.find((employee) => employee.id === id) : undefined
+        const employeeUid = deleteEmployee?.uid
+        const personalImages =
+          resource === 'account-delete'
+            ? [
+                deleteEmployee?.avatarUrl,
+                ...db.ChecklistResults.filter((entry) => entry.employeeId === id).map(
+                  (entry) => entry.evidenceUrl,
+                ),
+              ].filter((url): url is string => Boolean(url))
+            : []
         const result = mutate(db, { method, resource, id, body, me, clock: now, ip, mode })
+        const imagesToRemove: string[] = []
+        if (resource === 'account-delete') {
+          const remaining = JSON.stringify(db)
+          for (const url of new Set(personalImages)) {
+            const match = /^\/api\/v1\/uploads\/([A-Za-z0-9_.-]{1,120})$/.exec(url)
+            if (!match || remaining.includes(url)) continue
+            requireThat(uploads.remove, 'Chưa cấu hình xóa ảnh nhân viên.', 503)
+            imagesToRemove.push(match[1])
+          }
+        }
+        if (mode === 'production' && resource === 'account-delete' && employeeUid) {
+          requireThat(options.removeEmployeeIdentity, 'Chưa cấu hình xóa tài khoản Firebase.', 503)
+          await options.removeEmployeeIdentity(employeeUid)
+        }
+        for (const fileId of imagesToRemove) await uploads.remove?.(fileId)
         if (mode === 'production' && resource === 'employees') {
           const employee = result as Tables['Employees'][number]
           if (employeeCredentials?.password)

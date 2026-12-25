@@ -64,6 +64,7 @@ const v20SettingsExtra = new Set([
   'payslipTemplate',
   'registrationNotifyEnabled',
   'automationRules',
+  'stockCountTemplates',
   'staffWasteEnabled',
   'abnormalDropPercent',
   'aiAssistantEnabled',
@@ -75,6 +76,8 @@ const v20SettingsExtra = new Set([
 const v20StockExtra = new Set([
   'reportStatus',
   'assignedIngredientIds',
+  'templateId',
+  'templateName',
   'countedAt',
   'reviewedBy',
   'reviewedAt',
@@ -185,6 +188,7 @@ export const v4SettingsSpec: {
   { key: 'closeTime', valueType: 'string', meaning: 'Giờ đóng cửa' },
   { key: 'registrationNotifyEnabled', valueType: 'boolean', meaning: 'Thông báo mở đăng ký ca' },
   { key: 'automationRules', valueType: 'json-string', meaning: 'Quy tắc thông báo tự động' },
+  { key: 'stockCountTemplates', valueType: 'json-string', meaning: 'Mẫu kiểm kê' },
   { key: 'payslipTemplate', valueType: 'json-string', meaning: 'Mẫu phiếu lương' },
   {
     key: 'staffWasteEnabled',
@@ -639,7 +643,9 @@ export function upgradeHeaders(sheet: Sheet, current: unknown[]): string[] | nul
         : sheet.title === 'PayrollDetails'
           ? ['rateSegments']
           : []
+  const addedT126 = sheet.title === 'StockReports' ? ['templateId', 'templateName'] : []
   if (
+    !matches(addedT126) &&
     !matches(addedT79) &&
     !matches([...addedFda71d5, ...addedT79]) &&
     !matches([...added85374ab, ...addedT79]) &&
@@ -763,6 +769,7 @@ const v4JsonCols = new Set([
   'weekdays',
   'allowedRoles',
   'automationRules',
+  'stockCountTemplates',
   'assignedIngredientIds',
   'lines',
   'recipeSnapshot',
@@ -985,6 +992,10 @@ function decodeRow(sheet: Sheet, table: Table, cells: unknown[], headers = sheet
         row[column] = ''
       }
     }
+    if (table === 'Recipes') {
+      row.instructions ??= ''
+      row.storageGuide ??= ''
+    }
     if (table === 'StockReportDetails') {
       const qtyStatus = (row.quantityStatus ?? 'ENOUGH') as 'ENOUGH' | 'LOW' | 'OUT'
       row.quantityStatus = qtyStatus
@@ -1172,6 +1183,18 @@ export class GoogleClient {
     }
     throw unavailable('Không thể tạo tài khoản đăng nhập Firebase. Hãy thử lại.')
   }
+  async removeEmployeeIdentity(project: string, localId: string) {
+    const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(project)}/accounts:delete`
+    const response = await this.request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ localId }),
+    })
+    if (response.ok) return
+    const detail = (await response.json().catch(() => null)) as { error?: { message?: string } } | null
+    if (response.status === 400 && detail?.error?.message === 'USER_NOT_FOUND') return
+    throw unavailable('Không thể xóa tài khoản Firebase. Kiểm tra quyền hoặc thử lại.')
+  }
   async batch(requests: unknown[], responseRanges: string[] = []) {
     const responseOptions = responseRanges.length
       ? { includeSpreadsheetInResponse: true, responseRanges, responseIncludeGridData: true }
@@ -1249,6 +1272,18 @@ export class GoogleClient {
       contentType: response.headers.get('Content-Type') ?? 'application/octet-stream',
     }
   }
+  async removeUploadedFile(fileId: string) {
+    if (!this.env.DRIVE_FOLDER_ID) throw unavailable('Chưa cấu hình thư mục tệp Google Drive.')
+    const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`
+    const metadata = await this.request(`${url}?fields=parents,mimeType&supportsAllDrives=true`)
+    if (metadata.status === 404) return
+    if (!metadata.ok) throw unavailable('Không thể kiểm tra tệp Google Drive.')
+    const info = (await metadata.json()) as { parents?: string[]; mimeType?: string }
+    if (!info.parents?.includes(this.env.DRIVE_FOLDER_ID) || !info.mimeType?.startsWith('image/'))
+      throw unavailable('Tệp không nằm trong thư mục tải lên được cấu hình.')
+    const response = await this.request(`${url}?supportsAllDrives=true`, { method: 'DELETE' })
+    if (!response.ok && response.status !== 404) throw unavailable('Không thể xóa tệp Google Drive.')
+  }
   async push(project: string, token: string, item: Tables['Notifications'][number]) {
     const response = await this.request(
       `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(project)}/messages:send`,
@@ -1290,7 +1325,13 @@ export class SheetsStore {
       if (!match) throw unavailable('Google Sheets thiếu bảng. Hãy chạy lệnh kiểm tra schema.')
       const columnCount = match.gridProperties?.columnCount ?? sheet.headers.length
       if (sheet.format === 'v4' || sheet.format === 'v4-settings') {
-        if (match.gridProperties && columnCount < sheet.headers.length)
+        if (
+          match.gridProperties &&
+          columnCount <
+            sheet.headers.filter(
+              (column) => sheet.title !== 'StockReports' || !['templateId', 'templateName'].includes(column),
+            ).length
+        )
           throw unavailable(`Số cột không khớp ở bảng ${sheet.title}.`)
       } else if (sheet.format !== 'legacy' && match.gridProperties && columnCount !== sheet.headers.length) {
         throw unavailable(`Số cột không khớp ở bảng ${sheet.title}.`)
@@ -1332,7 +1373,9 @@ export class SheetsStore {
           if (
             !sheet.headers.every(
               (required) =>
-                headerSet.has(required) || ['approval', 'effectiveAt', 'rateSegments'].includes(required),
+                headerSet.has(required) ||
+                ['approval', 'effectiveAt', 'rateSegments'].includes(required) ||
+                (sheet.title === 'StockReports' && ['templateId', 'templateName'].includes(required)),
             )
           )
             throw unavailable(`Google Sheets thiếu cột bắt buộc ở bảng ${sheet.title}.`)
@@ -1563,6 +1606,8 @@ export class SheetsStore {
     for (const [table, column, required] of [
       ['Ingredients', 'defaultSupplier', db.Ingredients.some((row) => Boolean(row.defaultSupplier))],
       ['StockReports', 'reviewMode', db.StockReports.some((row) => row.reviewMode === 'REPORT')],
+      ['StockReports', 'templateId', db.StockReports.some((row) => row.templateId !== undefined)],
+      ['StockReports', 'templateName', db.StockReports.some((row) => row.templateName !== undefined)],
       [
         'StockReportDetails',
         'confirmedQuantity',
@@ -1584,6 +1629,15 @@ export class SheetsStore {
         throw unavailable('Cần nâng cấp cột Google Sheets V2.5 trước khi ghi thay đổi.')
       }
     }
+    if (
+      db.Settings[0]?.stockCountTemplates?.length &&
+      !snapshot.sheets.some(
+        (sheet) =>
+          sheet.tables.includes('Settings') &&
+          (sheet.format === 'v4-settings' || sheet.actualHeaders.includes('stockCountTemplates')),
+      )
+    )
+      throw unavailable('Cần nâng cấp bảng Settings trước khi lưu mẫu kiểm kê.')
     const previousMarker = before.Operations.find(isCommitMarker)?.request
     const marker = isV4
       ? `ctm_tx_${crypto.randomUUID().replaceAll('-', '')}`

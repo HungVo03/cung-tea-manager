@@ -17,7 +17,7 @@
   "env": {
     "production": {
       "name": "cung-tea-manager",
-      "vars": { "MODE": "production" },
+      "vars": { "MODE": "production", "DRIVE_MENU_FOLDER_ID": "1nuvPfTta-qcIF-c9vDcObHX0vs_vS9FA", "DRIVE_PHOTOS_CLIENT_ID": "466183208268-r7054c0kkm65qln6in3oasbknnak829r.apps.googleusercontent.com" },
       "r2_buckets": [{ "binding": "STORAGE", "bucket_name": "cung-tea-manager-production" }],
       "durable_objects": { "bindings": [{ "name": "TEA_STORE", "class_name": "TeaStore" }] },
       "triggers": { "crons": ["*/15 * * * *"] },

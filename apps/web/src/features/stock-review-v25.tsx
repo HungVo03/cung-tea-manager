@@ -1,3 +1,4 @@
+import { displayStockQty, stockToBaseQty, stockUnit } from './stock-unit'
 import { useState } from 'react'
 import type { Tables } from '../../../../packages/contracts/src/index'
 import { Dialog, Field } from '../components/ui'
@@ -18,7 +19,7 @@ export function StockReviewDialog({
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [note, setNote] = useState('')
   const [verified, setVerified] = useState(false)
-  const [action, setAction] = useState<'APPROVE' | 'RECOUNT'>('APPROVE')
+  const [action, setAction] = useState<'APPROVE' | 'RECOUNT'>('RECOUNT')
   const items = new Map(data.ingredients.map((item) => [item.id, item]))
   const details = data.stock.filter(
     (line) => line.reportId === report.id && line.reconcileStatus === 'PENDING_REVIEW',
@@ -28,7 +29,10 @@ export function StockReviewDialog({
       line.referenceVersion !== undefined && items.get(line.ingredientId)?.version !== line.referenceVersion,
   )
   const edited = details.some(
-    (line) => quantities[line.id] !== undefined && Number(quantities[line.id]) !== line.quantity,
+    (line) =>
+      quantities[line.id] !== undefined &&
+      stockToBaseQty(Number(quantities[line.id]), items.get(line.ingredientId) ?? { unit: '' }) !==
+        line.quantity,
   )
   const requiresNote = edited || action === 'RECOUNT'
 
@@ -48,7 +52,13 @@ export function StockReviewDialog({
               action === 'APPROVE'
                 ? details.map((line) => ({
                     id: line.id,
-                    quantity: Number(quantities[line.id] ?? line.quantity),
+                    quantity:
+                      quantities[line.id] === undefined
+                        ? line.quantity
+                        : stockToBaseQty(
+                            Number(quantities[line.id]),
+                            items.get(line.ingredientId) ?? { unit: '' },
+                          ),
                     itemVersion: items.get(line.ingredientId)?.version,
                   }))
                 : [],
@@ -57,6 +67,7 @@ export function StockReviewDialog({
       >
         <strong>
           {data.employees.find((employee) => employee.id === report.employeeId)?.name} · {report.date}
+          {report.templateName && ` · ${report.templateName}`}
         </strong>
         <p>
           Kiểm tra và điều chỉnh số lượng từng mặt hàng trước khi duyệt. Số lượng chỉ cập nhật vào kho sau khi
@@ -73,17 +84,21 @@ export function StockReviewDialog({
         </Field>
         {details.map((line) => {
           const item = items.get(line.ingredientId)
-          const quantity = quantities[line.id] ?? line.quantity
+          const unitItem = item ?? { unit: 'đơn vị' }
+          const quantity = quantities[line.id] ?? displayStockQty(line.quantity, unitItem)
           return (
             <div className="v25-list-row" key={line.id}>
               <strong>{item?.name ?? line.ingredientId}</strong>
               <small>
-                Nhân viên báo {line.quantity} · Tồn khi đếm {line.referenceQty ?? 'chưa xác định'} · Tồn hiện
-                tại {item?.onHandQty ?? 'chưa xác định'} {item?.unit}
+                Nhân viên báo {displayStockQty(line.quantity, unitItem)} · Tồn khi đếm{' '}
+                {line.referenceQty == null ? 'chưa xác định' : displayStockQty(line.referenceQty, unitItem)} ·
+                Tồn hiện tại{' '}
+                {item?.onHandQty == null ? 'chưa xác định' : displayStockQty(item.onHandQty, unitItem)}{' '}
+                {stockUnit(unitItem)}
               </small>
               {action === 'APPROVE' && (
                 <Field
-                  label={`Số lượng quản lý xác nhận: ${item?.name ?? line.ingredientId} (${item?.unit ?? 'đơn vị'})`}
+                  label={`Số lượng quản lý xác nhận: ${item?.name ?? line.ingredientId} (${stockUnit(unitItem)})`}
                 >
                   <input
                     type="number"
