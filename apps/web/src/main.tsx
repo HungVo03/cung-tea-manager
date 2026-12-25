@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowLeft,
   Bell,
   CalendarDays,
   ChevronDown,
@@ -44,6 +45,9 @@ import {
   time,
 } from './lib/client'
 import { resolveAuthorizedRoute, resolveNotificationRoute, visibleNavIds } from './lib/navigation'
+import { isAppSwitchRoute } from './lib/app-switch'
+import { AppSelectorPage, PosAdminEmbedPage } from './features/app-switch'
+import { defaultRoute } from './lib/navigation'
 import { playBrandSound } from './lib/brand-sound'
 import { operationMessage } from './lib/operation-message'
 import type { PushConfig } from './lib/push'
@@ -324,6 +328,13 @@ function App() {
   }, [])
   useEffect(() => {
     if (!info.data) return
+    if (isAppSwitchRoute(page)) {
+      if (page === 'pos-admin' && info.data.me.role !== 'OWNER') {
+        window.history.replaceState(null, '', '#home')
+        setPage('home')
+      }
+      return
+    }
     const next = resolveAuthorizedRoute(info.data, page)
     if (next !== page) {
       window.history.replaceState(null, '', `#${next}`)
@@ -534,6 +545,41 @@ function App() {
     )
   }
   const data = info.data
+  const routeKey = page.replace(/^#/, '').trim()
+  if (data && (routeKey === '' || routeKey === 'home' || routeKey === 'login')) {
+    return (
+      <AppSelectorPage
+        data={data}
+        onSelectManager={() => go(defaultRoute(data))}
+        onSelectPosAdmin={() => go('pos-admin')}
+        onLogout={logout}
+        toastView={toastView}
+      />
+    )
+  }
+  if (data && routeKey === 'pos-admin') {
+    if (data.me.role !== 'OWNER') {
+      return (
+        <AppSelectorPage
+          data={data}
+          onSelectManager={() => go(defaultRoute(data))}
+          onSelectPosAdmin={() => go('pos-admin')}
+          onLogout={logout}
+          toastView={toastView}
+        />
+      )
+    }
+    return (
+      <PosAdminEmbedPage
+        data={data}
+        token={active}
+        onBack={() => go('home')}
+        onLogout={logout}
+        onRefreshSession={refreshSession}
+        toastView={toastView}
+      />
+    )
+  }
   const meEmployee = data?.employees.find((e) => e.id === data.me.id)
   const staff = data ? isStaff(data) : false
   const authorizedPage = data ? resolveAuthorizedRoute(data, page) : page
@@ -620,6 +666,10 @@ function App() {
           </span>
         </div>
         <div className="nav-label">Không gian làm việc</div>
+        <button type="button" className="sidebar-switch-btn" onClick={() => go('home')}>
+          <ArrowLeft size={15} aria-hidden="true" />
+          <span>Về trang chọn</span>
+        </button>
         <nav aria-label="Điều hướng chính" className="nav">
           {nav.map(({ id, label, icon: Icon }) => {
             const count = navBadges[id] ?? 0
@@ -725,6 +775,16 @@ function App() {
             </div>
           )}
           <div className="header-actions">
+            <button
+              type="button"
+              className="topbar-switch-btn"
+              onClick={() => go('home')}
+              aria-label="Về trang chọn phân hệ"
+              title="Về trang chọn"
+            >
+              <ArrowLeft size={16} aria-hidden="true" />
+              <span>Chọn mục</span>
+            </button>
             {data?.mode === 'demo' && (
               <button
                 type="button"

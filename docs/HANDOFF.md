@@ -791,3 +791,21 @@
 - Đã kiểm tra các thay đổi Sheets và migration bằng 31 kiểm thử mục tiêu; bộ kiểm thử trước đó 249/249, typecheck và build đạt. Hai luồng trình duyệt được báo đạt; chưa xác minh thao tác thực tế có đăng nhập hoặc thông báo đẩy trên điện thoại.
 - Tiếp theo: xác minh các nghiệp vụ thật bằng tài khoản phù hợp, đặc biệt kiểm kê, duyệt, bảng lương và thông báo đẩy trên điện thoại; theo dõi vận hành sau triển khai.
 
+## CT-APP-SWITCH — Antigravity (25/12/2026)
+- Nhánh GitHub của tác vụ trên cả hai repo: feat/app-switch. Chưa triển khai hai Worker production.
+- Phạm vi: `E:\cungteamanager` (nhánh `main`, giữ nguyên thay đổi sẵn có) và `E:\Cungtea-pos\source-clean` (nhánh `main`, giữ nguyên thay đổi sẵn có).
+- Thay đổi Manager:
+  - `apps/web/src/lib/app-switch.ts`: hằng origin cố định (`https://cung-tea-manager.cung-tea.workers.dev`, `https://cung-tea-pos-admin.cung-tea.workers.dev`), validate URL nghiêm ngặt (chỉ cho phép `https:` hoặc `http://localhost|127.0.0.1`), giao thức `postMessage` có kiểm tra `origin` + `iframe.contentWindow`, kiểm tra quyền `OWNER` trước khi gửi token, chống vòng lặp refresh.
+  - `apps/web/src/features/app-switch.tsx`, `apps/web/src/features/app-switch.css`: trang chọn `Quản lý tài nguyên` / `Quản lý bán hàng` (responsive 375px–desktop theo token hiện có) và host iframe `PosAdminEmbedPage` có nút `Quay lại`, timeout tải 12s, xử lý lỗi/refresh/logout sạch, token chỉ giữ trong bộ nhớ.
+  - `apps/web/src/main.tsx`: hiển thị trang chọn tại `#`, `#home`, `#login` (giữ nguyên deep link & thông báo như `#shifts/requests`, `#work/stock`), route `#pos-admin` chỉ cho `OWNER`, thêm nút quay lại trang chọn ở sidebar/topbar.
+  - `tests/app-switch.test.ts`: 7 test protocol/validation/role/refresh-loop/route.
+- Thay đổi POS Admin (`E:\Cungtea-pos\source-clean`):
+  - `web/pos-admin/src/app-switch.ts`: phát hiện chế độ nhúng (`window.parent !== window` và `?embedded=manager`), validate origin cố định, kiểm tra `origin` + `window.parent`.
+  - `web/pos-admin/src/App.tsx`: chế độ nhúng lắng nghe trước khi gửi `POS_READY`, xác thực token in-memory qua `/api/v1/auth/me` (chỉ `OWNER`), không đọc/ghi `sessionStorage`, không hiện form đăng nhập riêng, xử lý timeout/lỗi/thử lại/quay lại. Chế độ standalone giữ nguyên đăng nhập và thêm link `Về Cưng Tea Manager`.
+  - `web/pos-admin/src/PosAdminApp.tsx`, `web/pos-admin/src/api.ts`: thêm tùy chọn `embeddedMode`, `managerHomeUrl`, `onAuthError` (yêu cầu Manager làm mới phiên khi API trả 401, tối đa một lần tự động mỗi lần mở POS).
+  - `web/pos-admin/src/app-switch.test.ts`: 4 test origin/embedded/receiver/message.
+- Kiểm thử:
+  - Manager: `vitest run tests/app-switch.test.ts tests/navigation.test.ts` (2 file / 13 test đạt), `pnpm typecheck` (đạt), `pnpm build` (đạt).
+  - POS Admin: `vitest run web/pos-admin/src/app-switch.test.ts --config web/pos/vite.config.ts --root .` (1 file / 4 test đạt), `pnpm --filter @cung-tea/pos-admin build` (đạt). `pnpm typecheck` toàn repo POS báo lỗi có sẵn ở các file ngoài phạm vi (`vite.config.ts`, `HomeSettingsTab.tsx`, `SurchargesTab.tsx`, `web/pos-api/src/api.ts`, `web/pos-online/*`, `web/pos/src/App.tsx`); không có lỗi trong các file CT-APP-SWITCH.
+- Codex kiểm thử hai origin bằng Chrome và dữ liệu giả lập tại 375 px và 1280 px. Đăng nhập mới, mở lại bằng phiên lưu, mở POS, quay về trang chọn, làm mới phiên sau HTTP 401 và chặn quyền nhân viên đều đạt. 29 test liên quan đạt và hai giao diện build thành công.
+- Chưa kiểm tra PWA đã cài trên thiết bị thật hoặc phiên Firebase production. Cần phát hành đồng bộ hai Worker để bật luồng mới.
